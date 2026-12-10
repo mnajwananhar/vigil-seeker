@@ -23,8 +23,8 @@
 
 - **Installable Signed Android APK (`1.97 MB` R8-optimized native release with bundled custom fonts, vector icons & bespoke artwork):**  
   Included at [`release/vigil-seeker-v3.0.0.apk`](release/vigil-seeker-v3.0.0.apk) *(attach to your GitHub Release before submitting on Superteam Earn)*.
-- **Full Feature-by-Feature Demo Video (`1920x1080`, `1m 32s`, Live Emulator + Fake Wallet):**  
-  Included at [`demo/vigil-seeker-demo.mp4`](demo/vigil-seeker-demo.mp4) *(upload publicly to YouTube / Loom / X and paste the public URL into your Superteam Earn submission)*.
+- **Full Feature-by-Feature Demo Video (`1920x1080`, `2m 12s`, `24.9 MB`, Live Emulator + Fake Wallet):**  
+  Included at [`demo/vigil-seeker-demo.mp4`](demo/vigil-seeker-demo.mp4) *(9 complete scenes covering every live screen and feature — upload publicly to YouTube / Loom / X and paste the public URL into your Superteam Earn submission)*.
 
 ---
 
@@ -110,7 +110,7 @@ cd android
 adb install -r -g app/build/outputs/apk/release/app-release.apk
 ```
 
-### 3. Test All v2.0 Features on Emulator + Fake Wallet
+### 3. Test All v3.0 Features on Emulator + Fake Wallet
 1. Install Fake Wallet: `npx solana-mobile@latest device install fakewallet --grant`
 2. Open **VIGIL** → **Seeker** tab → tap **Pin Live Radar Widget to Home Screen** → test live `REFRESH` and 1-tap launch from Android home screen.
 3. On **Radar**, scroll live Solana pools, search `BONK`, and tap `JUP` → switch `1H` / `24H` / `7D` → **drag across the OHLCV chart to scrub candles** → inspect the **CoinGecko Global vs Solana DEX Spread** bar → tap **Arm -10% Drop Guard Alert**.
@@ -134,7 +134,7 @@ vigil-seeker/
 │       ├── data/           # VigilApiClient, SolanaRpcClient, RiskScorer, GuardAlertStore
 │       ├── widget/         # VigilHomeWidgetProvider (Native Android AppWidget)
 │       ├── util/           # HapticEngine, ShakeDetector, NotificationHelper
-│       └── ui/             # Obsidian Ledger Theme, Interactive OHLCV Canvas, 4 native screens
+│       └── ui/             # Swiss Hardware Instrument Theme, Interactive OHLCV Canvas, 4 native screens
 ├── release/                # Signed R8-minified APK (vigil-seeker-v3.0.0.apk, 1.97 MB)
 ├── docs/screenshots/       # 6 verified live emulator screenshots
 ├── demo/                   # 1080p cinematic feature-by-feature demo video
