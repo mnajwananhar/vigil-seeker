@@ -1,20 +1,38 @@
-import type { WalletSgtStatus } from "./types.js";
+import { fetchMarketOverview, fetchMultiTokenMetrics } from "./coingecko.js";
+import { assessPoolRisk } from "./riskEngine.js";
+import type { WalletHoldingXray, WalletSgtStatus, WalletXrayResponse } from "./types.js";
 
 // Official Solana Mobile Seeker Genesis Token (SGT) Token-2022 Group Address
 export const SGT_GROUP_ADDRESS = "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te";
+const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112";
+const ATTRIBUTION = "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal";
 
-async function rpcCall<T>(rpcUrl: string, method: string, params: unknown[]): Promise<T> {
-  const res = await fetch(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`Solana RPC HTTP ${res.status}`);
-  const body = (await res.json()) as { result?: T; error?: { message?: string } };
-  if (body.error) throw new Error(body.error.message ?? "Solana RPC error");
-  return body.result as T;
+const MAINNET_RPCS = [
+  process.env.SOLANA_MAINNET_RPC_URL ?? "https://api.mainnet-beta.solana.com",
+  "https://solana-rpc.publicnode.com",
+];
+
+async function rpcCall<T>(rpcUrls: string[], method: string, params: unknown[]): Promise<T> {
+  let lastErr: unknown;
+  for (const rpcUrl of rpcUrls) {
+    try {
+      const res = await fetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new Error(`Solana RPC HTTP ${res.status}`);
+      const body = (await res.json()) as { result?: T; error?: { message?: string } };
+      if (body.error) throw new Error(body.error.message ?? "Solana RPC error");
+      return body.result as T;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr ?? new Error("All Solana RPC endpoints failed");
 }
 
 /**
@@ -25,10 +43,10 @@ export async function verifySeekerGenesisToken(
   address: string,
   network: "mainnet" | "devnet" = "mainnet"
 ): Promise<WalletSgtStatus> {
-  const rpcUrl =
+  const rpcs =
     network === "mainnet"
-      ? process.env.SOLANA_MAINNET_RPC_URL ?? "https://api.mainnet-beta.solana.com"
-      : process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
+      ? MAINNET_RPCS
+      : [process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com"];
 
   try {
     const accountsRes = await rpcCall<{
@@ -44,7 +62,7 @@ export async function verifySeekerGenesisToken(
           };
         };
       }>;
-    }>(rpcUrl, "getTokenAccountsByOwner", [
+    }>(rpcs, "getTokenAccountsByOwner", [
       address,
       { programId: TOKEN_2022_PROGRAM_ID },
       { encoding: "jsonParsed" },
@@ -70,7 +88,7 @@ export async function verifySeekerGenesisToken(
             };
           };
         } | null>;
-      }>(rpcUrl, "getMultipleAccounts", [candidateMints, { encoding: "jsonParsed" }]);
+      }>(rpcs, "getMultipleAccounts", [candidateMints, { encoding: "jsonParsed" }]);
 
       for (let i = 0; i < (mintAccounts?.value?.length ?? 0); i++) {
         const extensions = mintAccounts.value[i]?.data?.parsed?.info?.extensions ?? [];
@@ -91,7 +109,7 @@ export async function verifySeekerGenesisToken(
       }
     }
   } catch {
-    // Non-fatal: return unverified status cleanly when RPC is rate-limited
+    // Non-fatal fallback
   }
 
   return {
@@ -101,5 +119,150 @@ export async function verifySeekerGenesisToken(
     checkedGroupAddress: SGT_GROUP_ADDRESS,
     network,
     verifiedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Full Portfolio X-Ray: fetches live SOL + SPL + Token-2022 balances for ANY Solana wallet,
+ * values every holding via CoinGecko / GeckoTerminal, and computes a value-weighted Portfolio Health Score.
+ */
+export async function scanWalletPortfolioXray(
+  address: string,
+  network: "mainnet" | "devnet" = "mainnet"
+): Promise<WalletXrayResponse> {
+  const rpcs =
+    network === "mainnet"
+      ? MAINNET_RPCS
+      : [process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com"];
+
+  const [marketRes, balRes, splRes, t22Res] = await Promise.all([
+    fetchMarketOverview(),
+    rpcCall<{ value: number }>(rpcs, "getBalance", [address]),
+    rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
+      address,
+      { programId: SPL_TOKEN_PROGRAM_ID },
+      { encoding: "jsonParsed" },
+    ]).catch(() => ({ value: [] })),
+    rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
+      address,
+      { programId: TOKEN_2022_PROGRAM_ID },
+      { encoding: "jsonParsed" },
+    ]).catch(() => ({ value: [] })),
+  ]);
+
+  const solPrice = marketRes.data.solPriceUsd;
+  const solBalance = (balRes?.value ?? 0) / 1_000_000_000;
+  const solValueUsd = solBalance * solPrice;
+
+  // Aggregate non-zero fungible SPL balances by mint
+  const balanceByMint = new Map<string, number>();
+  for (const acc of [...(splRes?.value ?? []), ...(t22Res?.value ?? [])]) {
+    const info = acc?.account?.data?.parsed?.info;
+    const mint: string | undefined = info?.mint;
+    const decimals: number = Number(info?.tokenAmount?.decimals ?? 0);
+    const uiAmount: number = Number(info?.tokenAmount?.uiAmount ?? 0);
+    // Exclude NFTs (decimals == 0 && amount == 1) and dust
+    if (!mint || !Number.isFinite(uiAmount) || uiAmount <= 0 || (decimals === 0 && uiAmount === 1)) {
+      continue;
+    }
+    balanceByMint.set(mint, (balanceByMint.get(mint) ?? 0) + uiAmount);
+  }
+
+  // Prioritize well-known Solana blue-chips first, then remaining SPL accounts (up to 30)
+  const priorityMints = new Set([
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", // JUP
+    "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", // BONK
+    "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", // RAY
+    "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", // WIF
+    "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
+    "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  ]);
+  const allMints = Array.from(balanceByMint.keys());
+  const prioritized = [
+    ...allMints.filter((m) => priorityMints.has(m)),
+    ...allMints.filter((m) => !priorityMints.has(m)),
+  ];
+  const mintList = prioritized.slice(0, 30);
+  const tokenMetrics = await fetchMultiTokenMetrics(mintList);
+
+  const holdings: WalletHoldingXray[] = [];
+
+  if (solBalance > 0) {
+    holdings.push({
+      mint: NATIVE_SOL_MINT,
+      symbol: "SOL",
+      name: "Solana",
+      balance: solBalance,
+      priceUsd: solPrice,
+      valueUsd: solValueUsd,
+      priceChange24h: marketRes.data.solChange24h,
+      liquidityUsd: marketRes.data.solVolume24hUsd,
+      riskScore: 0,
+      healthScore: 100,
+      riskLevel: "LOW",
+      isNativeSol: true,
+    });
+  }
+
+  for (const [mint, balance] of balanceByMint.entries()) {
+    const m = tokenMetrics.get(mint);
+    if (!m || m.priceUsd <= 0) continue;
+    const valueUsd = balance * m.priceUsd;
+    if (valueUsd < 0.05) continue; // ignore sub-5-cent spam airdrops
+    const assessment = assessPoolRisk({
+      liquidityUsd: m.liquidityUsd,
+      volume24hUsd: m.volume24hUsd,
+      fdvUsd: m.fdvUsd,
+      priceChange5m: 0,
+      priceChange1h: 0,
+      priceChange24h: 0,
+      buys1h: 0,
+      sells1h: 0,
+      poolAgeHours: null,
+      hasCoingeckoId: Boolean(m.coingeckoCoinId),
+    });
+    holdings.push({
+      mint,
+      symbol: m.symbol,
+      name: m.name,
+      balance,
+      priceUsd: m.priceUsd,
+      valueUsd,
+      priceChange24h: 0,
+      liquidityUsd: m.liquidityUsd,
+      riskScore: assessment.riskScore,
+      healthScore: assessment.healthScore,
+      riskLevel: assessment.riskLevel,
+      isNativeSol: false,
+    });
+  }
+
+  holdings.sort((a, b) => b.valueUsd - a.valueUsd);
+  const topHoldings = holdings.slice(0, 10);
+  const totalValueUsd = topHoldings.reduce((acc, h) => acc + h.valueUsd, 0);
+  const weightedHealth =
+    totalValueUsd > 0
+      ? Math.round(
+          topHoldings.reduce((acc, h) => acc + h.healthScore * (h.valueUsd / totalValueUsd), 0)
+        )
+      : 100;
+  const highRiskCount = topHoldings.filter(
+    (h) => h.riskLevel === "HIGH" || h.riskLevel === "CRITICAL"
+  ).length;
+
+  return {
+    address,
+    network,
+    solBalance,
+    solValueUsd,
+    totalValueUsd,
+    portfolioHealthScore: weightedHealth,
+    highRiskCount,
+    tokenCount: topHoldings.length,
+    holdings: topHoldings,
+    scannedAt: new Date().toISOString(),
+    attribution: ATTRIBUTION,
   };
 }

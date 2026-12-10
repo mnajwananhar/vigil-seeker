@@ -1,5 +1,11 @@
-import { assessPoolRisk } from "./riskEngine.js";
-import type { MarketOverview, PoolRadarItem, RadarResponse, TokenAuditResponse } from "./types.js";
+import { assessPoolRisk, classifyRiskLevel } from "./riskEngine.js";
+import type {
+  MarketOverview,
+  OhlcvPoint,
+  PoolRadarItem,
+  RadarResponse,
+  TokenAuditResponse,
+} from "./types.js";
 
 const ATTRIBUTION = "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal";
 
@@ -22,7 +28,7 @@ async function fetchJson<T>(url: string, headers: Record<string, string> = {}): 
   const res = await fetch(url, {
     headers: {
       Accept: "application/json",
-      "User-Agent": "VIGIL-Seeker-Proxy/1.0",
+      "User-Agent": "VIGIL-Seeker-Proxy/2.0",
       ...headers,
     },
     signal: AbortSignal.timeout(12_000),
@@ -53,7 +59,7 @@ async function withCache<T>(key: string, fetcher: () => Promise<T>): Promise<{ d
   }
 }
 
-function buildCoinGeckoRequest(path: string): { url: string; headers: Record<string, string> } {
+export function buildCoinGeckoRequest(path: string): { url: string; headers: Record<string, string> } {
   const { apiKey, tier } = getConfig();
   if (tier === "pro" && apiKey) {
     return {
@@ -71,7 +77,7 @@ function buildCoinGeckoRequest(path: string): { url: string; headers: Record<str
   };
 }
 
-function buildOnchainRequest(path: string): { url: string; headers: Record<string, string> } {
+export function buildOnchainRequest(path: string): { url: string; headers: Record<string, string> } {
   const { apiKey, tier } = getConfig();
   if (tier === "pro" && apiKey) {
     return {
@@ -207,7 +213,6 @@ export async function fetchMarketOverview(): Promise<{ data: MarketOverview; cac
     const rawSpark: number[] = Array.isArray(sol?.sparkline_in_7d?.price)
       ? sol.sparkline_in_7d.price.filter((x: unknown) => typeof x === "number" && Number.isFinite(x))
       : [];
-    // Downsample to 24 clean points for mobile Canvas rendering
     const step = Math.max(1, Math.floor(rawSpark.length / 24));
     const solSparkline7d = rawSpark.filter((_, i) => i % step === 0).slice(-24);
 
@@ -261,9 +266,26 @@ export async function fetchSolanaRadar(): Promise<RadarResponse> {
   };
 }
 
-export async function fetchTokenAudit(tokenAddress: string): Promise<TokenAuditResponse> {
+async function fetchCoinGeckoSimplePrice(coinId: string): Promise<number | null> {
+  try {
+    const { data } = await withCache<number | null>(`cg_spot_${coinId}`, async () => {
+      const req = buildCoinGeckoRequest(`/simple/price?ids=${encodeURIComponent(coinId)}&vs_currencies=usd`);
+      const json = await fetchJson<Record<string, { usd?: number }>>(req.url, req.headers);
+      const p = json[coinId]?.usd;
+      return typeof p === "number" && Number.isFinite(p) && p > 0 ? p : null;
+    });
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchTokenAudit(
+  tokenAddress: string,
+  timeframe: "1h" | "24h" | "7d" = "24h"
+): Promise<TokenAuditResponse> {
   const clean = tokenAddress.trim();
-  const { data } = await withCache<TokenAuditResponse>(`token_audit_${clean}`, async () => {
+  const { data } = await withCache<TokenAuditResponse>(`token_audit_${clean}_${timeframe}`, async () => {
     const req = buildOnchainRequest(
       `/networks/solana/tokens/${encodeURIComponent(clean)}?include=top_pools`
     );
@@ -282,25 +304,31 @@ export async function fetchTokenAudit(tokenAddress: string): Promise<TokenAuditR
       .map((p) => parsePoolResource(p, tokenMap, dexMap));
 
     const primaryPool = topPools[0];
-    let ohlcvClose: number[] = primaryPool?.sparkline ?? [];
+    let ohlcvPoints: OhlcvPoint[] = [];
     if (primaryPool?.poolAddress) {
       try {
+        const tfSpec =
+          timeframe === "1h"
+            ? "minute?aggregate=5&limit=14"
+            : timeframe === "7d"
+              ? "hour?aggregate=4&limit=42"
+              : "hour?aggregate=1&limit=24";
         const ohlcvReq = buildOnchainRequest(
-          `/networks/solana/pools/${encodeURIComponent(primaryPool.poolAddress)}/ohlcv/hour?aggregate=1&limit=24`
+          `/networks/solana/pools/${encodeURIComponent(primaryPool.poolAddress)}/ohlcv/${tfSpec}`
         );
         const ohlcvJson = await fetchJson<{
           data?: { attributes?: { ohlcv_list?: number[][] } };
         }>(ohlcvReq.url, ohlcvReq.headers);
         const rows = ohlcvJson.data?.attributes?.ohlcv_list ?? [];
         if (rows.length >= 2) {
-          ohlcvClose = rows
+          ohlcvPoints = rows
             .slice()
             .reverse()
-            .map((r) => toNum(r[4]))
-            .filter((x) => x > 0);
+            .map((r) => ({ ts: toNum(r[0]), close: toNum(r[4]) }))
+            .filter((p) => p.close > 0);
         }
       } catch {
-        // Keep sparkline fallback if OHLCV rate-limits
+        // Fallback to sparkline below
       }
     }
 
@@ -310,6 +338,14 @@ export async function fetchTokenAudit(tokenAddress: string): Promise<TokenAuditR
       topPools.reduce((acc, p) => acc + p.volume24hUsd, 0);
     const priceUsd = toNum(tokenRes.attributes?.price_usd) || primaryPool?.priceUsd || 0;
     const fdvUsd = toNum(tokenRes.attributes?.fdv_usd) || primaryPool?.fdvUsd || 0;
+    const cgId: string | null = tokenRes.attributes?.coingecko_coin_id ?? null;
+
+    // Cross-source CoinGecko Global Spot vs Solana DEX Pool Execution Spread
+    const coingeckoGlobalPriceUsd = cgId ? await fetchCoinGeckoSimplePrice(cgId) : null;
+    const dexSpreadPct =
+      coingeckoGlobalPriceUsd && coingeckoGlobalPriceUsd > 0 && priceUsd > 0
+        ? Number((((priceUsd - coingeckoGlobalPriceUsd) / coingeckoGlobalPriceUsd) * 100).toFixed(2))
+        : null;
 
     const assessment = assessPoolRisk({
       liquidityUsd: totalLiquidityUsd || primaryPool?.liquidityUsd || 0,
@@ -321,8 +357,32 @@ export async function fetchTokenAudit(tokenAddress: string): Promise<TokenAuditR
       buys1h: primaryPool?.buys1h ?? 0,
       sells1h: primaryPool?.sells1h ?? 0,
       poolAgeHours: primaryPool?.poolAgeHours ?? null,
-      hasCoingeckoId: Boolean(tokenRes.attributes?.coingecko_coin_id),
+      hasCoingeckoId: Boolean(cgId),
     });
+
+    const signals = [...assessment.signals];
+    let riskScore = assessment.riskScore;
+    if (dexSpreadPct !== null && Math.abs(dexSpreadPct) >= 2.5) {
+      const p = Math.abs(dexSpreadPct) >= 8 ? 18 : 10;
+      riskScore = Math.min(100, riskScore + p);
+      signals.unshift({
+        code: "DEX_PRICE_DISLOCATION",
+        label: "CoinGecko vs DEX Price Spread",
+        severity: Math.abs(dexSpreadPct) >= 8 ? "HIGH" : "MODERATE",
+        detail: `Solana DEX trades ${dexSpreadPct >= 0 ? "+" : ""}${dexSpreadPct.toFixed(2)}% vs CoinGecko global spot ($${coingeckoGlobalPriceUsd?.toFixed(4)}).`,
+        penalty: p,
+      });
+    }
+
+    const ohlcvClose =
+      ohlcvPoints.length >= 2 ? ohlcvPoints.map((p) => p.close) : primaryPool?.sparkline ?? [];
+    if (ohlcvPoints.length < 2 && ohlcvClose.length >= 2) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      ohlcvPoints = ohlcvClose.map((c, idx) => ({
+        ts: nowSec - (ohlcvClose.length - 1 - idx) * 3600,
+        close: c,
+      }));
+    }
 
     return {
       tokenAddress: clean,
@@ -330,16 +390,20 @@ export async function fetchTokenAudit(tokenAddress: string): Promise<TokenAuditR
       name: tokenRes.attributes?.name ?? primaryPool?.name ?? clean,
       imageUrl: tokenRes.attributes?.image_url ?? null,
       priceUsd,
+      coingeckoGlobalPriceUsd,
+      dexSpreadPct,
       priceChange24h: primaryPool?.priceChange24h ?? 0,
       totalLiquidityUsd,
       volume24hUsd,
       fdvUsd,
-      riskScore: assessment.riskScore,
-      healthScore: assessment.healthScore,
-      riskLevel: assessment.riskLevel,
-      signals: assessment.signals,
+      riskScore,
+      healthScore: 100 - riskScore,
+      riskLevel: classifyRiskLevel(riskScore),
+      signals,
       topPools,
+      timeframe,
       ohlcvClose,
+      ohlcvPoints,
       fetchedAt: new Date().toISOString(),
       attribution: ATTRIBUTION,
     };
@@ -369,4 +433,47 @@ export async function searchSolanaPools(query: string): Promise<PoolRadarItem[]>
       .map((p) => parsePoolResource(p, includedTokens, includedDexes));
   });
   return data;
+}
+
+export async function fetchMultiTokenMetrics(
+  mints: string[]
+): Promise<Map<string, { symbol: string; name: string; priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; coingeckoCoinId: string | null }>> {
+  const result = new Map<
+    string,
+    { symbol: string; name: string; priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; coingeckoCoinId: string | null }
+  >();
+  const clean = mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)).slice(0, 30);
+  if (clean.length === 0) return result;
+
+  const key = `multi_tokens_${clean.slice().sort().join(",")}`;
+  const { data } = await withCache(key, async () => {
+    const req = buildOnchainRequest(
+      `/networks/solana/tokens/multi/${encodeURIComponent(clean.join(","))}`
+    );
+    const json = await fetchJson<{ data?: RawGtResource[] }>(req.url, req.headers);
+    const entries: Array<[string, any]> = [];
+    for (const item of json.data ?? []) {
+      const a = item.attributes ?? {};
+      const addr = String(a.address ?? "");
+      if (!addr) continue;
+      entries.push([
+        addr,
+        {
+          symbol: String(a.symbol ?? addr.slice(0, 4)),
+          name: String(a.name ?? a.symbol ?? addr),
+          priceUsd: toNum(a.price_usd),
+          liquidityUsd: toNum(a.total_reserve_in_usd),
+          volume24hUsd: toNum(a.volume_usd?.h24),
+          fdvUsd: toNum(a.fdv_usd ?? a.market_cap_usd),
+          coingeckoCoinId: a.coingecko_coin_id ?? null,
+        },
+      ]);
+    }
+    return entries;
+  });
+
+  for (const [k, v] of data) {
+    result.set(k, v);
+  }
+  return result;
 }

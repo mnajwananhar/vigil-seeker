@@ -26,8 +26,8 @@ export interface PoolRadarItem {
   sells1h: number;
   poolAgeHours: number | null;
   sparkline: number[];
-  riskScore: number; // 0 = safest, 100 = extreme rug risk
-  healthScore: number; // 100 - riskScore (higher = healthier)
+  riskScore: number;
+  healthScore: number;
   riskLevel: RiskLevel;
   signals: RiskSignal[];
   coingeckoCoinId?: string | null;
@@ -60,12 +60,19 @@ export interface RadarResponse {
   attribution: string;
 }
 
+export interface OhlcvPoint {
+  ts: number;
+  close: number;
+}
+
 export interface TokenAuditResponse {
   tokenAddress: string;
   symbol: string;
   name: string;
   imageUrl: string | null;
   priceUsd: number;
+  coingeckoGlobalPriceUsd: number | null;
+  dexSpreadPct: number | null;
   priceChange24h: number;
   totalLiquidityUsd: number;
   volume24hUsd: number;
@@ -75,7 +82,9 @@ export interface TokenAuditResponse {
   riskLevel: RiskLevel;
   signals: RiskSignal[];
   topPools: PoolRadarItem[];
+  timeframe: "1h" | "24h" | "7d";
   ohlcvClose: number[];
+  ohlcvPoints: OhlcvPoint[];
   fetchedAt: string;
   attribution: string;
 }
@@ -87,4 +96,33 @@ export interface WalletSgtStatus {
   checkedGroupAddress: string;
   network: string;
   verifiedAt: string;
+}
+
+export interface WalletHoldingXray {
+  mint: string;
+  symbol: string;
+  name: string;
+  balance: number;
+  priceUsd: number;
+  valueUsd: number;
+  priceChange24h: number;
+  liquidityUsd: number;
+  riskScore: number;
+  healthScore: number;
+  riskLevel: RiskLevel;
+  isNativeSol: boolean;
+}
+
+export interface WalletXrayResponse {
+  address: string;
+  network: "mainnet" | "devnet";
+  solBalance: number;
+  solValueUsd: number;
+  totalValueUsd: number;
+  portfolioHealthScore: number;
+  highRiskCount: number;
+  tokenCount: number;
+  holdings: WalletHoldingXray[];
+  scannedAt: string;
+  attribution: string;
 }

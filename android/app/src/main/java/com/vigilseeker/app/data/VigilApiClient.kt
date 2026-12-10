@@ -15,10 +15,9 @@ import java.time.Instant
  * Fetches live CoinGecko & GeckoTerminal Solana market intelligence.
  *
  * Security Architecture: ZERO API keys are ever stored in this APK.
- * Calls are routed first through the configurable VIGIL backend proxy (which holds any
- * CoinGecko Analyst/Demo key server-side). If a reviewer sideloads the standalone APK
- * without starting the proxy locally, the client falls back cleanly to keyless public
- * CoinGecko / GeckoTerminal endpoints so live data works out of the box.
+ * Calls route first through the configurable VIGIL backend proxy (holding any
+ * CoinGecko Analyst/Demo key server-side) and fall back cleanly to keyless public
+ * CoinGecko / GeckoTerminal endpoints when sideloaded standalone.
  */
 class VigilApiClient {
 
@@ -56,8 +55,6 @@ class VigilApiClient {
                 return@withContext RadarBundle(market, pools, DataSourceMode.PROXY_CONNECTED)
             }
         }
-
-        // Keyless public fallback so standalone APK installs always show live CoinGecko data
         val market = fetchPublicMarket()
         val pools = fetchPublicTrendingPools()
         RadarBundle(market, pools, DataSourceMode.DIRECT_PUBLIC_FALLBACK)
@@ -68,7 +65,7 @@ class VigilApiClient {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
             for (proxy in candidateProxies(proxyBaseUrl)) {
                 runCatching {
-                    val raw = httpGet("$proxy/api/v1/search?q=$encoded", timeoutMs = 2_500)
+                    val raw = httpGet("$proxy/api/v1/search?q=$encoded", timeoutMs = 3_000)
                     return@withContext parseProxyPools(JSONObject(raw).getJSONArray("pools"))
                 }
             }
@@ -79,87 +76,206 @@ class VigilApiClient {
             parseGeckoTerminalPoolList(JSONObject(raw))
         }
 
-    suspend fun auditToken(proxyBaseUrl: String, tokenAddress: String): TokenAuditResult =
-        withContext(Dispatchers.IO) {
-            val cleanAddr = tokenAddress.trim()
-            val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
-            for (proxy in candidateProxies(proxyBaseUrl)) {
-                runCatching {
-                    val raw = httpGet("$proxy/api/v1/token/$encoded", timeoutMs = 3_500)
-                    val j = JSONObject(raw)
-                    return@withContext TokenAuditResult(
-                        tokenAddress = j.optString("tokenAddress", cleanAddr),
-                        symbol = j.optString("symbol", "TOKEN"),
-                        name = j.optString("name", cleanAddr),
-                        priceUsd = j.optDouble("priceUsd", 0.0),
-                        priceChange24h = j.optDouble("priceChange24h", 0.0),
-                        totalLiquidityUsd = j.optDouble("totalLiquidityUsd", 0.0),
-                        volume24hUsd = j.optDouble("volume24hUsd", 0.0),
-                        fdvUsd = j.optDouble("fdvUsd", 0.0),
-                        riskScore = j.optInt("riskScore", 0),
-                        healthScore = j.optInt("healthScore", 100),
-                        riskLevel = parseRiskLevel(j.optString("riskLevel", "LOW")),
-                        signals = parseSignals(j.optJSONArray("signals")),
-                        topPools = parseProxyPools(j.optJSONArray("topPools") ?: JSONArray()),
-                        ohlcvClose = parseDoubleList(j.optJSONArray("ohlcvClose")),
-                        attribution = j.optString("attribution", ATTRIBUTION),
+    suspend fun scanWalletXray(
+        proxyBaseUrl: String,
+        address: String,
+        network: String = "mainnet",
+    ): WalletXrayResult = withContext(Dispatchers.IO) {
+        val cleanAddr = address.trim()
+        val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpGet("$proxy/api/v1/wallet/$encoded/xray?network=$network", timeoutMs = 10_000)
+                val j = JSONObject(raw)
+                val arr = j.optJSONArray("holdings") ?: JSONArray()
+                val holdings = mutableListOf<WalletHoldingXray>()
+                for (i in 0 until arr.length()) {
+                    val h = arr.getJSONObject(i)
+                    holdings += WalletHoldingXray(
+                        mint = h.optString("mint"),
+                        symbol = h.optString("symbol", "TOKEN"),
+                        name = h.optString("name", "Solana Token"),
+                        balance = h.optDouble("balance", 0.0),
+                        priceUsd = h.optDouble("priceUsd", 0.0),
+                        valueUsd = h.optDouble("valueUsd", 0.0),
+                        liquidityUsd = h.optDouble("liquidityUsd", 0.0),
+                        riskScore = h.optInt("riskScore", 0),
+                        healthScore = h.optInt("healthScore", 100),
+                        riskLevel = parseRiskLevel(h.optString("riskLevel", "LOW")),
+                        isNativeSol = h.optBoolean("isNativeSol", false),
                     )
                 }
+                return@withContext WalletXrayResult(
+                    address = j.optString("address", cleanAddr),
+                    network = j.optString("network", network),
+                    solBalance = j.optDouble("solBalance", 0.0),
+                    solValueUsd = j.optDouble("solValueUsd", 0.0),
+                    totalValueUsd = j.optDouble("totalValueUsd", 0.0),
+                    portfolioHealthScore = j.optInt("portfolioHealthScore", 100),
+                    highRiskCount = j.optInt("highRiskCount", 0),
+                    tokenCount = j.optInt("tokenCount", holdings.size),
+                    holdings = holdings,
+                    attribution = j.optString("attribution", ATTRIBUTION),
+                )
             }
-
-            // Keyless public GeckoTerminal fallback
-            val raw = httpGet(
-                "$GECKOTERMINAL_PUBLIC/networks/solana/tokens/$encoded?include=top_pools",
-                timeoutMs = 10_000,
+        }
+        // Direct standalone fallback: query Solana Mainnet SOL balance + CoinGecko SOL price
+        val rpc = SolanaRpcClient()
+        val solBal = rpc.getSolBalance(cleanAddr, SolanaRpcClient.MAINNET_RPC)
+        val market = fetchPublicMarket()
+        val solVal = solBal * market.solPriceUsd
+        val holdings = if (solBal > 0) {
+            listOf(
+                WalletHoldingXray(
+                    mint = "So11111111111111111111111111111111111111112",
+                    symbol = "SOL",
+                    name = "Solana",
+                    balance = solBal,
+                    priceUsd = market.solPriceUsd,
+                    valueUsd = solVal,
+                    liquidityUsd = market.solVolume24hUsd,
+                    riskScore = 0,
+                    healthScore = 100,
+                    riskLevel = RiskLevel.LOW,
+                    isNativeSol = true,
+                ),
             )
-            val root = JSONObject(raw)
-            val tokenRes = root.getJSONObject("data")
-            val attr = tokenRes.getJSONObject("attributes")
-            val tokenMap = mapOf(tokenRes.getString("id") to tokenRes)
-            val pools = mutableListOf<PoolRadarItem>()
-            val included = root.optJSONArray("included") ?: JSONArray()
-            for (i in 0 until included.length()) {
-                val item = included.getJSONObject(i)
-                if (item.optString("type") == "pool") {
-                    pools += parseGeckoTerminalPool(item, tokenMap, emptyMap())
+        } else {
+            emptyList()
+        }
+        WalletXrayResult(
+            address = cleanAddr,
+            network = network,
+            solBalance = solBal,
+            solValueUsd = solVal,
+            totalValueUsd = solVal,
+            portfolioHealthScore = 100,
+            highRiskCount = 0,
+            tokenCount = holdings.size,
+            holdings = holdings,
+            attribution = ATTRIBUTION,
+        )
+    }
+
+    suspend fun auditToken(
+        proxyBaseUrl: String,
+        tokenAddress: String,
+        timeframe: ChartTimeframe = ChartTimeframe.H24,
+    ): TokenAuditResult = withContext(Dispatchers.IO) {
+        val cleanAddr = tokenAddress.trim()
+        val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpGet(
+                    "$proxy/api/v1/token/$encoded?tf=${timeframe.apiValue}",
+                    timeoutMs = 5_000,
+                )
+                val j = JSONObject(raw)
+                val pts = parseOhlcvPoints(j.optJSONArray("ohlcvPoints"))
+                val closeList = parseDoubleList(j.optJSONArray("ohlcvClose"))
+                return@withContext TokenAuditResult(
+                    tokenAddress = j.optString("tokenAddress", cleanAddr),
+                    symbol = j.optString("symbol", "TOKEN"),
+                    name = j.optString("name", cleanAddr),
+                    priceUsd = j.optDouble("priceUsd", 0.0),
+                    coingeckoGlobalPriceUsd = if (j.isNull("coingeckoGlobalPriceUsd")) null else j.optDouble("coingeckoGlobalPriceUsd"),
+                    dexSpreadPct = if (j.isNull("dexSpreadPct")) null else j.optDouble("dexSpreadPct"),
+                    priceChange24h = j.optDouble("priceChange24h", 0.0),
+                    totalLiquidityUsd = j.optDouble("totalLiquidityUsd", 0.0),
+                    volume24hUsd = j.optDouble("volume24hUsd", 0.0),
+                    fdvUsd = j.optDouble("fdvUsd", 0.0),
+                    riskScore = j.optInt("riskScore", 0),
+                    healthScore = j.optInt("healthScore", 100),
+                    riskLevel = parseRiskLevel(j.optString("riskLevel", "LOW")),
+                    signals = parseSignals(j.optJSONArray("signals")),
+                    topPools = parseProxyPools(j.optJSONArray("topPools") ?: JSONArray()),
+                    timeframe = timeframe,
+                    ohlcvClose = closeList,
+                    ohlcvPoints = pts,
+                    attribution = j.optString("attribution", ATTRIBUTION),
+                )
+            }
+        }
+
+        // Keyless public GeckoTerminal fallback
+        val raw = httpGet(
+            "$GECKOTERMINAL_PUBLIC/networks/solana/tokens/$encoded?include=top_pools",
+            timeoutMs = 10_000,
+        )
+        val root = JSONObject(raw)
+        val tokenRes = root.getJSONObject("data")
+        val attr = tokenRes.getJSONObject("attributes")
+        val tokenMap = mapOf(tokenRes.getString("id") to tokenRes)
+        val pools = mutableListOf<PoolRadarItem>()
+        val included = root.optJSONArray("included") ?: JSONArray()
+        for (i in 0 until included.length()) {
+            val item = included.getJSONObject(i)
+            if (item.optString("type") == "pool") {
+                pools += parseGeckoTerminalPool(item, tokenMap, emptyMap())
+            }
+        }
+        val primary = pools.firstOrNull()
+        val ohlcvPoints = mutableListOf<OhlcvPoint>()
+        if (primary != null && primary.poolAddress.isNotBlank()) {
+            runCatching {
+                val tfSpec = when (timeframe) {
+                    ChartTimeframe.H1 -> "minute?aggregate=5&limit=14"
+                    ChartTimeframe.D7 -> "hour?aggregate=4&limit=42"
+                    ChartTimeframe.H24 -> "hour?aggregate=1&limit=24"
+                }
+                val oRaw = httpGet(
+                    "$GECKOTERMINAL_PUBLIC/networks/solana/pools/${URLEncoder.encode(primary.poolAddress, "UTF-8")}/ohlcv/$tfSpec",
+                    timeoutMs = 8_000,
+                )
+                val rows = JSONObject(oRaw).optJSONObject("data")
+                    ?.optJSONObject("attributes")
+                    ?.optJSONArray("ohlcv_list") ?: JSONArray()
+                for (i in rows.length() - 1 downTo 0) {
+                    val row = rows.optJSONArray(i) ?: continue
+                    val ts = row.optLong(0, 0L)
+                    val cl = row.optDouble(4, 0.0)
+                    if (cl > 0) ohlcvPoints += OhlcvPoint(ts, cl)
                 }
             }
-            val primary = pools.firstOrNull()
-            val totalLiq = pools.sumOf { it.liquidityUsd }
-            val vol24 = attr.optJSONObject("volume_usd")?.optString("h24")?.toDoubleOrNull()
-                ?: pools.sumOf { it.volume24hUsd }
-            val price = attr.optString("price_usd").toDoubleOrNull() ?: primary?.priceUsd ?: 0.0
-            val fdv = attr.optString("fdv_usd").toDoubleOrNull() ?: primary?.fdvUsd ?: 0.0
-            val assessment = RiskScorer.assess(
-                liquidityUsd = if (totalLiq > 0) totalLiq else primary?.liquidityUsd ?: 0.0,
-                volume24hUsd = vol24,
-                fdvUsd = fdv,
-                priceChange1h = primary?.priceChange1h ?: 0.0,
-                priceChange24h = primary?.priceChange24h ?: 0.0,
-                buys1h = primary?.buys1h ?: 0,
-                sells1h = primary?.sells1h ?: 0,
-                poolAgeHours = primary?.poolAgeHours,
-                hasCoingeckoId = !attr.isNull("coingecko_coin_id") &&
-                    attr.optString("coingecko_coin_id").isNotBlank(),
-            )
-            TokenAuditResult(
-                tokenAddress = cleanAddr,
-                symbol = attr.optString("symbol", primary?.symbol ?: "TOKEN"),
-                name = attr.optString("name", primary?.name ?: cleanAddr),
-                priceUsd = price,
-                priceChange24h = primary?.priceChange24h ?: 0.0,
-                totalLiquidityUsd = totalLiq,
-                volume24hUsd = vol24,
-                fdvUsd = fdv,
-                riskScore = assessment.riskScore,
-                healthScore = assessment.healthScore,
-                riskLevel = assessment.riskLevel,
-                signals = assessment.signals,
-                topPools = pools,
-                ohlcvClose = primary?.sparkline ?: emptyList(),
-                attribution = ATTRIBUTION,
-            )
         }
+        val totalLiq = pools.sumOf { it.liquidityUsd }
+        val vol24 = attr.optJSONObject("volume_usd")?.optString("h24")?.toDoubleOrNull()
+            ?: pools.sumOf { it.volume24hUsd }
+        val price = attr.optString("price_usd").toDoubleOrNull() ?: primary?.priceUsd ?: 0.0
+        val fdv = attr.optString("fdv_usd").toDoubleOrNull() ?: primary?.fdvUsd ?: 0.0
+        val assessment = RiskScorer.assess(
+            liquidityUsd = if (totalLiq > 0) totalLiq else primary?.liquidityUsd ?: 0.0,
+            volume24hUsd = vol24,
+            fdvUsd = fdv,
+            priceChange1h = primary?.priceChange1h ?: 0.0,
+            priceChange24h = primary?.priceChange24h ?: 0.0,
+            buys1h = primary?.buys1h ?: 0,
+            sells1h = primary?.sells1h ?: 0,
+            poolAgeHours = primary?.poolAgeHours,
+            hasCoingeckoId = !attr.isNull("coingecko_coin_id") &&
+                attr.optString("coingecko_coin_id").isNotBlank(),
+        )
+        val close = if (ohlcvPoints.size >= 2) ohlcvPoints.map { it.closeUsd } else primary?.sparkline ?: emptyList()
+        TokenAuditResult(
+            tokenAddress = cleanAddr,
+            symbol = attr.optString("symbol", primary?.symbol ?: "TOKEN"),
+            name = attr.optString("name", primary?.name ?: cleanAddr),
+            priceUsd = price,
+            priceChange24h = primary?.priceChange24h ?: 0.0,
+            totalLiquidityUsd = totalLiq,
+            volume24hUsd = vol24,
+            fdvUsd = fdv,
+            riskScore = assessment.riskScore,
+            healthScore = assessment.healthScore,
+            riskLevel = assessment.riskLevel,
+            signals = assessment.signals,
+            topPools = pools,
+            timeframe = timeframe,
+            ohlcvClose = close,
+            ohlcvPoints = ohlcvPoints,
+            attribution = ATTRIBUTION,
+        )
+    }
 
     private fun fetchPublicMarket(): MarketOverview {
         return runCatching {
@@ -371,6 +487,19 @@ class VigilApiClient {
         return list
     }
 
+    private fun parseOhlcvPoints(arr: JSONArray?): List<OhlcvPoint> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<OhlcvPoint>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val c = o.optDouble("close", 0.0)
+            if (c.isFinite() && c > 0) {
+                out += OhlcvPoint(o.optLong("ts", 0L), c)
+            }
+        }
+        return out
+    }
+
     private fun parseSignals(arr: JSONArray?): List<RiskSignal> {
         if (arr == null) return emptyList()
         val list = mutableListOf<RiskSignal>()
@@ -410,7 +539,7 @@ class VigilApiClient {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "VIGIL-Seeker-Android/1.0")
+            setRequestProperty("User-Agent", "VIGIL-Seeker-Android/2.0")
         }
         return try {
             val code = conn.responseCode

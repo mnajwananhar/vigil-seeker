@@ -46,6 +46,7 @@ fun SeekerScreen(
     onToggleSeekerPreview: (Boolean) -> Unit,
     onSaveProxyUrl: (String) -> Unit,
     onRecheckSgt: () -> Unit,
+    onPinWidget: () -> Unit,
 ) {
     var proxyField by remember(state.proxyUrl) { mutableStateOf(state.proxyUrl) }
     val unlocked = state.sgt.isGuardianUnlocked
@@ -176,6 +177,20 @@ fun SeekerScreen(
                         ) {
                             Text("Re-Verify On-Chain SGT", color = VigilColors.TextPrimary, fontSize = 13.sp)
                         }
+                    }
+
+                    Button(
+                        onClick = onPinWidget,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VigilColors.Emerald,
+                            contentColor = Color(0xFF061A12),
+                        ),
+                    ) {
+                        Text("Pin Live Radar Widget to Home Screen", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

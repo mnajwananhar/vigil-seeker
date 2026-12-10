@@ -1,6 +1,8 @@
 package com.vigilseeker.app
 
 import android.app.Application
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.AndroidViewModel
@@ -14,6 +16,7 @@ import com.solanamobile.seekerconnect.SeekerConnectException
 import com.solanamobile.seekerconnect.android.MwaSeekerLink
 import com.solanamobile.seekerconnect.android.SharedPreferencesAuthorizationCache
 import com.solanamobile.seekerconnect.compose.SeekerConnectDialogState
+import com.vigilseeker.app.data.ChartTimeframe
 import com.vigilseeker.app.data.DataSourceMode
 import com.vigilseeker.app.data.GuardAlert
 import com.vigilseeker.app.data.GuardAlertStore
@@ -27,8 +30,10 @@ import com.vigilseeker.app.data.SolanaRpcClient
 import com.vigilseeker.app.data.TokenAuditResult
 import com.vigilseeker.app.data.VigilApiClient
 import com.vigilseeker.app.data.VigilTab
+import com.vigilseeker.app.data.WalletXrayResult
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.NotificationHelper
+import com.vigilseeker.app.widget.VigilHomeWidgetProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,8 +64,10 @@ data class VigilUiState(
     val searchQuery: String = "",
     val riskFilter: RiskFilter = RiskFilter.ALL,
     val isSearching: Boolean = false,
-    // Token deep audit modal
+    // Token deep audit modal + interactive multi-timeframe OHLCV
     val selectedPool: PoolRadarItem? = null,
+    val activeAuditMint: String? = null,
+    val auditTimeframe: ChartTimeframe = ChartTimeframe.H24,
     val tokenAudit: TokenAuditResult? = null,
     val isAuditingToken: Boolean = false,
     val auditError: String? = null,
@@ -70,6 +77,11 @@ data class VigilUiState(
     val isWalletBusy: Boolean = false,
     val walletStatusMessage: String? = null,
     val attestations: List<SignedAttestation> = emptyList(),
+    // Mainnet Portfolio X-Ray
+    val xrayInputAddress: String = "86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY",
+    val walletXray: WalletXrayResult? = null,
+    val isScanningXray: Boolean = false,
+    val xrayError: String? = null,
     // Seeker Genesis Token & hardware
     val sgt: SgtVerification = SgtVerification(
         address = "",
@@ -168,7 +180,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     fun submitSearch() {
         val q = _uiState.value.searchQuery.trim()
         if (q.length < 2) return
-        // If input looks like a Solana base58 mint address, launch full deep token audit directly
         if (Regex("^[1-9A-HJ-NP-Za-km-z]{32,44}$").matches(q)) {
             openTokenAudit(q)
             return
@@ -210,6 +221,8 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                             dataSourceMode = bundle.sourceMode,
                         )
                     }
+                    // Keep Home Screen Widget synced with live CoinGecko data
+                    VigilHomeWidgetProvider.updateFromApp(getApplication(), bundle.market, bundle.pools)
                     evaluateGuards(bundle.market, bundle.pools)
                 }
                 .onFailure { err ->
@@ -229,21 +242,14 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 selectedPool = pool,
+                activeAuditMint = pool.tokenAddress,
+                auditTimeframe = ChartTimeframe.H24,
                 tokenAudit = null,
                 auditError = null,
                 isAuditingToken = true,
             )
         }
-        viewModelScope.launch {
-            runCatching { apiClient.auditToken(_uiState.value.proxyUrl, pool.tokenAddress) }
-                .onSuccess { audit ->
-                    _uiState.update { it.copy(tokenAudit = audit, isAuditingToken = false) }
-                }
-                .onFailure {
-                    // Graceful fallback: keep the pool telemetry already loaded
-                    _uiState.update { it.copy(isAuditingToken = false) }
-                }
-        }
+        fetchAuditForCurrent(pool.tokenAddress, ChartTimeframe.H24)
     }
 
     fun openTokenAudit(mintAddress: String) {
@@ -251,13 +257,26 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 selectedPool = null,
+                activeAuditMint = mintAddress,
+                auditTimeframe = ChartTimeframe.H24,
                 tokenAudit = null,
                 auditError = null,
                 isAuditingToken = true,
             )
         }
+        fetchAuditForCurrent(mintAddress, ChartTimeframe.H24)
+    }
+
+    fun switchAuditTimeframe(timeframe: ChartTimeframe) {
+        val mint = _uiState.value.activeAuditMint ?: _uiState.value.selectedPool?.tokenAddress ?: return
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(auditTimeframe = timeframe, isAuditingToken = true) }
+        fetchAuditForCurrent(mint, timeframe)
+    }
+
+    private fun fetchAuditForCurrent(mint: String, timeframe: ChartTimeframe) {
         viewModelScope.launch {
-            runCatching { apiClient.auditToken(_uiState.value.proxyUrl, mintAddress) }
+            runCatching { apiClient.auditToken(_uiState.value.proxyUrl, mint, timeframe) }
                 .onSuccess { audit ->
                     HapticEngine.pulseForRisk(getApplication(), audit.riskLevel)
                     _uiState.update { it.copy(tokenAudit = audit, isAuditingToken = false) }
@@ -266,7 +285,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isAuditingToken = false,
-                            auditError = "Token audit failed: ${err.message}",
+                            auditError = if (it.selectedPool == null) "Token audit failed: ${err.message}" else null,
                         )
                     }
                 }
@@ -275,7 +294,50 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissAuditSheet() {
         _uiState.update {
-            it.copy(selectedPool = null, tokenAudit = null, auditError = null, isAuditingToken = false)
+            it.copy(
+                selectedPool = null,
+                activeAuditMint = null,
+                tokenAudit = null,
+                auditError = null,
+                isAuditingToken = false,
+            )
+        }
+    }
+
+    // ---- Mainnet Portfolio X-Ray ----
+
+    fun updateXrayInput(address: String) {
+        _uiState.update { it.copy(xrayInputAddress = address) }
+    }
+
+    fun scanWalletXray(address: String = _uiState.value.xrayInputAddress) {
+        val clean = address.trim()
+        if (!Regex("^[1-9A-HJ-NP-Za-km-z]{32,44}$").matches(clean)) {
+            _uiState.update { it.copy(xrayError = "Enter a valid Solana base58 wallet address") }
+            return
+        }
+        viewModelScope.launch {
+            HapticEngine.pulseTick(getApplication())
+            _uiState.update {
+                it.copy(
+                    xrayInputAddress = clean,
+                    isScanningXray = true,
+                    xrayError = null,
+                )
+            }
+            runCatching { apiClient.scanWalletXray(_uiState.value.proxyUrl, clean, "mainnet") }
+                .onSuccess { res ->
+                    HapticEngine.pulseForRisk(
+                        getApplication(),
+                        if (res.highRiskCount > 0) RiskLevel.HIGH else RiskLevel.LOW,
+                    )
+                    _uiState.update { it.copy(walletXray = res, isScanningXray = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isScanningXray = false, xrayError = "X-Ray scan failed: ${err.message}")
+                    }
+                }
         }
     }
 
@@ -340,7 +402,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isWalletBusy = false,
-                            walletStatusMessage = "Airdrop requested (${sig.take(10)}...). Refreshing balance.",
+                            walletStatusMessage = "Airdrop requested (${sig.take(10)}...). Syncing balance.",
                         )
                     }
                     refreshWalletState(address)
@@ -356,9 +418,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Signs a structured VIGIL Risk Attestation message via Seeker Connect (zero SOL required).
-     */
     fun signRiskMessage(host: ComponentActivity, tokenSymbol: String, riskScore: Int, riskLevel: RiskLevel) =
         host.lifecycleScope.launch {
             val address = _uiState.value.walletAddress
@@ -398,10 +457,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-    /**
-     * Builds and broadcasts a real Solana Devnet SPL Memo v2 transaction via Seeker Connect
-     * anchoring the live CoinGecko price & VIGIL risk score on-chain.
-     */
     fun stampOnChainMemo(host: ComponentActivity, tokenSymbol: String, riskScore: Int, riskLevel: RiskLevel) =
         host.lifecycleScope.launch {
             val address = _uiState.value.walletAddress
@@ -413,7 +468,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val blockhash = rpcClient.getLatestBlockhash(SolanaRpcClient.DEVNET_RPC)
                 val solPrice = "%.2f".format(_uiState.value.market.solPriceUsd)
-                val memo = "VIGIL:v1|$tokenSymbol|RISK:$riskScore:$riskLevel|SOL:$solPrice|CG"
+                val memo = "VIGIL:v2|$tokenSymbol|RISK:$riskScore:$riskLevel|SOL:$solPrice|CG"
                 val txBytes = SolanaRpcClient.buildMemoTransaction(address, blockhash, memo)
                 val sigBytes = seekerConnect.signAndSendTransactions(host, listOf(txBytes)).single()
                 val sigBase58 = Base58.encodeToString(sigBytes)
@@ -445,6 +500,21 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isWalletBusy = false) }
             }
         }
+
+    // ---- Native Android Home Screen Widget Pinning ----
+
+    fun requestPinHomeWidget() {
+        val ctx = getApplication<Application>()
+        val mgr = AppWidgetManager.getInstance(ctx)
+        val provider = ComponentName(ctx, VigilHomeWidgetProvider::class.java)
+        HapticEngine.pulseTick(ctx)
+        if (mgr.isRequestPinAppWidgetSupported) {
+            mgr.requestPinAppWidget(provider, null, null)
+            _uiState.update { it.copy(statusBanner = "Approve launcher prompt to pin VIGIL Widget") }
+        } else {
+            _uiState.update { it.copy(statusBanner = "Add VIGIL Radar via Android Widgets drawer") }
+        }
+    }
 
     // ---- Guard Alerts & Seeker Settings ----
 

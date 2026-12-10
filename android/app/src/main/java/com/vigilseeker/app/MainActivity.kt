@@ -138,6 +138,9 @@ class MainActivity : ComponentActivity() {
                                             riskLevel = top?.riskLevel ?: RiskLevel.LOW,
                                         )
                                     },
+                                    onXrayAddressChange = viewModel::updateXrayInput,
+                                    onRunXray = viewModel::scanWalletXray,
+                                    onInspectHoldingMint = viewModel::openTokenAudit,
                                 )
 
                                 VigilTab.GUARDS -> GuardsScreen(
@@ -153,6 +156,7 @@ class MainActivity : ComponentActivity() {
                                     onToggleSeekerPreview = viewModel::toggleSeekerPreview,
                                     onSaveProxyUrl = viewModel::updateProxyUrl,
                                     onRecheckSgt = { viewModel.refreshWalletState() },
+                                    onPinWidget = viewModel::requestPinHomeWidget,
                                 )
                             }
                         }
@@ -162,10 +166,12 @@ class MainActivity : ComponentActivity() {
                         TokenAuditSheet(
                             pool = state.selectedPool,
                             audit = state.tokenAudit,
+                            activeTimeframe = state.auditTimeframe,
                             isLoading = state.isAuditingToken,
                             error = state.auditError,
                             isWalletConnected = state.walletAddress != null,
                             onDismiss = viewModel::dismissAuditSheet,
+                            onSelectTimeframe = viewModel::switchAuditTimeframe,
                             onArmGuard = viewModel::addGuardAlert,
                             onSignAttestation = { sym, score, lvl ->
                                 viewModel.signRiskMessage(this@MainActivity, sym, score, lvl)

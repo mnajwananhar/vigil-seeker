@@ -7,6 +7,17 @@ enum class RiskLevel {
     CRITICAL,
 }
 
+enum class ChartTimeframe(val apiValue: String, val label: String) {
+    H1("1h", "1H"),
+    H24("24h", "24H"),
+    D7("7d", "7D"),
+}
+
+data class OhlcvPoint(
+    val timestampSec: Long,
+    val closeUsd: Double,
+)
+
 data class RiskSignal(
     val code: String,
     val label: String,
@@ -61,6 +72,8 @@ data class TokenAuditResult(
     val symbol: String,
     val name: String,
     val priceUsd: Double,
+    val coingeckoGlobalPriceUsd: Double? = null,
+    val dexSpreadPct: Double? = null,
     val priceChange24h: Double,
     val totalLiquidityUsd: Double,
     val volume24hUsd: Double,
@@ -70,19 +83,37 @@ data class TokenAuditResult(
     val riskLevel: RiskLevel,
     val signals: List<RiskSignal>,
     val topPools: List<PoolRadarItem>,
+    val timeframe: ChartTimeframe = ChartTimeframe.H24,
     val ohlcvClose: List<Double>,
+    val ohlcvPoints: List<OhlcvPoint> = emptyList(),
     val attribution: String,
 )
 
-data class WalletHolding(
+data class WalletHoldingXray(
     val mint: String,
     val symbol: String,
     val name: String,
-    val amount: Double,
+    val balance: Double,
     val priceUsd: Double,
     val valueUsd: Double,
-    val riskLevel: RiskLevel,
+    val liquidityUsd: Double,
     val riskScore: Int,
+    val healthScore: Int,
+    val riskLevel: RiskLevel,
+    val isNativeSol: Boolean,
+)
+
+data class WalletXrayResult(
+    val address: String,
+    val network: String,
+    val solBalance: Double,
+    val solValueUsd: Double,
+    val totalValueUsd: Double,
+    val portfolioHealthScore: Int,
+    val highRiskCount: Int,
+    val tokenCount: Int,
+    val holdings: List<WalletHoldingXray>,
+    val attribution: String,
 )
 
 data class SgtVerification(
@@ -116,7 +147,7 @@ data class GuardAlert(
 )
 
 data class SignedAttestation(
-    val type: String, // "MEMO_TX" or "MESSAGE_SIG"
+    val type: String,
     val summary: String,
     val signatureBase58: String,
     val explorerUrl: String?,

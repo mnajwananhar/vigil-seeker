@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">VIGIL</string>
+    <string name="widget_description">Live Solana SOL/SKR prices and CoinGecko liquidity risk posture</string>
 </resources>
