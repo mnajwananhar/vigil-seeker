@@ -3,9 +3,11 @@ package com.vigilseeker.app.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,12 +16,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,15 +34,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.solanamobile.seekerconnect.compose.SeekerConnectButton
+import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.SignedAttestation
@@ -45,7 +53,9 @@ import com.vigilseeker.app.data.WalletHoldingXray
 import com.vigilseeker.app.ui.components.CoinGeckoAttributionFooter
 import com.vigilseeker.app.ui.components.Formatters
 import com.vigilseeker.app.ui.components.RiskBadge
+import com.vigilseeker.app.ui.components.TokenMedallion
 import com.vigilseeker.app.ui.theme.VigilColors
+import com.vigilseeker.app.ui.theme.VigilFonts
 
 @Composable
 fun PortfolioScreen(
@@ -69,28 +79,54 @@ fun PortfolioScreen(
             .fillMaxSize()
             .background(VigilColors.Ground),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // Editorial Top Header
         item {
-            Column {
-                Text(
-                    text = "Wallet & X-Ray",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = VigilColors.TextPrimary,
-                )
-                Text(
-                    text = "Seeker Connect signing + Mainnet SPL Portfolio Risk X-Ray",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = VigilColors.TextSecondary,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            text = "Wallet & X-Ray",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = VigilColors.TextPrimary,
+                        )
+                        Text(
+                            text = "Seeker Connect signing & Mainnet SPL audit",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VigilColors.TextSecondary,
+                        )
+                    }
+                    if (state.walletAddress != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(VigilColors.SafeContainer)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = "DEVNET",
+                                fontFamily = VigilFonts.Mono,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VigilColors.Safe,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = VigilColors.Border, thickness = 1.dp)
             }
         }
 
-        // 1. Seeker Connect (MWA 2.0) Card
+        // 1. Seeker Connect (MWA 2.0) Plate — flat, zero nested boxes, terse copy
         item {
             Surface(
                 color = VigilColors.Surface,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, VigilColors.Border),
             ) {
                 Column(
@@ -100,16 +136,29 @@ fun PortfolioScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (state.walletAddress == null) {
-                        Text(
-                            text = "Connect Solana Mobile Wallet",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = VigilColors.TextPrimary,
-                        )
-                        Text(
-                            text = "Authorize via Seeker Connect (Seed Vault, Phantom, or Fake Wallet on emulator) to sign CoinGecko-bound risk attestations and Devnet SPL Memo records.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VigilColors.TextSecondary,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Seeker Wallet",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = VigilColors.TextPrimary,
+                                )
+                                Text(
+                                    text = "Sign risk proofs & Devnet memos",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = VigilColors.TextSecondary,
+                                )
+                            }
+                            Image(
+                                painter = painterResource(R.drawable.ic_vigil_logo),
+                                contentDescription = "Seeker Connect",
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
                         SeekerConnectButton(
                             onClick = onConnect,
                             enabled = !state.isWalletBusy,
@@ -121,72 +170,77 @@ fun PortfolioScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column {
-                                Text(
-                                    text = "CONNECTED WALLET (DEVNET)",
-                                    fontSize = 10.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = VigilColors.Emerald,
-                                    fontWeight = FontWeight.SemiBold,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(VigilColors.Safe),
                                 )
                                 Text(
                                     text = Formatters.shortAddress(state.walletAddress),
+                                    fontFamily = VigilFonts.Mono,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
                                     color = VigilColors.TextPrimary,
                                 )
                             }
-                            OutlinedButton(
-                                onClick = onDisconnect,
-                                enabled = !state.isWalletBusy,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, VigilColors.Border),
-                            ) {
-                                Text("Disconnect", fontSize = 12.sp, color = VigilColors.TextSecondary)
-                            }
-                        }
-
-                        Surface(
-                            color = VigilColors.Ground,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, VigilColors.Border),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "Devnet SOL Balance",
-                                        fontSize = 11.sp,
-                                        color = VigilColors.TextMuted,
-                                    )
-                                    Text(
-                                        text = "${"%.4f".format(solBalance)} SOL",
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = VigilColors.TextPrimary,
-                                    )
-                                    Text(
-                                        text = "≈ ${Formatters.price(usdValue)} USD (CoinGecko live SOL)",
-                                        fontSize = 12.sp,
-                                        color = VigilColors.Emerald,
-                                    )
-                                }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = onRefreshWallet,
                                     enabled = !state.isWalletBusy,
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     border = BorderStroke(1.dp, VigilColors.Border),
                                 ) {
-                                    Text("Sync", fontSize = 12.sp, color = VigilColors.TextPrimary)
+                                    Text("Sync", fontFamily = VigilFonts.Mono, fontSize = 11.sp, color = VigilColors.TextPrimary)
+                                }
+                                OutlinedButton(
+                                    onClick = onDisconnect,
+                                    enabled = !state.isWalletBusy,
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, VigilColors.Border),
+                                ) {
+                                    Text("Disconnect", fontFamily = VigilFonts.Sans, fontSize = 11.sp, color = VigilColors.TextSecondary)
                                 }
                             }
+                        }
+
+                        HorizontalDivider(color = VigilColors.Divider, thickness = 1.dp)
+
+                        // Clean inline balance row (ZERO nested dark sub-box!)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Column {
+                                Text(
+                                    text = "DEVNET BALANCE",
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.7.sp,
+                                    color = VigilColors.TextMuted,
+                                )
+                                Text(
+                                    text = "${"%.4f".format(solBalance)} SOL",
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VigilColors.TextPrimary,
+                                )
+                            }
+                            Text(
+                                text = "≈ ${Formatters.price(usdValue)} USD",
+                                fontFamily = VigilFonts.Mono,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VigilColors.Safe,
+                            )
                         }
 
                         Button(
@@ -195,21 +249,23 @@ fun PortfolioScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = VigilColors.Emerald,
-                                contentColor = Color(0xFF061A12),
+                                containerColor = VigilColors.Accent,
+                                contentColor = VigilColors.Surface,
                             ),
                         ) {
                             Text(
                                 text = "Sign Risk Attestation Message (MWA)",
-                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
                             )
                         }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             OutlinedButton(
                                 onClick = onStampOnChainMemo,
@@ -217,15 +273,17 @@ fun PortfolioScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(46.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp),
-                                border = BorderStroke(1.dp, VigilColors.Emerald.copy(alpha = 0.5f)),
+                                border = BorderStroke(1.dp, VigilColors.TextPrimary),
                             ) {
                                 Text(
                                     text = "Devnet Memo Tx",
+                                    fontFamily = VigilFonts.Display,
+                                    fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
                                     maxLines = 1,
-                                    color = VigilColors.Emerald,
+                                    color = VigilColors.TextPrimary,
                                 )
                             }
                             OutlinedButton(
@@ -234,12 +292,14 @@ fun PortfolioScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(46.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp),
                                 border = BorderStroke(1.dp, VigilColors.Border),
                             ) {
                                 Text(
                                     text = "Airdrop 1 SOL",
+                                    fontFamily = VigilFonts.Display,
+                                    fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     color = VigilColors.TextPrimary,
@@ -251,165 +311,195 @@ fun PortfolioScreen(
                     state.walletStatusMessage?.let { msg ->
                         Text(
                             text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = VigilColors.Emerald,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = VigilFonts.Mono,
+                            fontSize = 11.sp,
+                            color = VigilColors.Safe,
                         )
                     }
                 }
             }
         }
 
-        // 2. Mainnet Portfolio X-Ray Card (Live Solana RPC + CoinGecko Multi-Token Valuation & Risk)
+        // 2. Mainnet Portfolio X-Ray — SINGLE flat Chalk plate with hairline rows (ZERO nested boxes!)
         item {
             Surface(
                 color = VigilColors.Surface,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, VigilColors.Border),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "Mainnet Portfolio X-Ray",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = VigilColors.TextPrimary,
-                    )
-                    Text(
-                        text = "Scan any Solana mainnet wallet to inspect real SPL token holdings, CoinGecko USD valuations, and hidden high-risk meme exposure.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VigilColors.TextSecondary,
-                    )
-                    OutlinedTextField(
-                        value = state.xrayInputAddress,
-                        onValueChange = onXrayAddressChange,
-                        singleLine = true,
-                        label = { Text("Solana Mainnet Address", fontSize = 11.sp) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = VigilColors.Emerald,
-                            unfocusedBorderColor = VigilColors.Border,
-                            focusedTextColor = VigilColors.TextPrimary,
-                            unfocusedTextColor = VigilColors.TextPrimary,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Button(
-                            onClick = { onRunXray(state.xrayInputAddress) },
-                            enabled = !state.isScanningXray,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VigilColors.Emerald,
-                                contentColor = Color(0xFF061A12),
-                            ),
-                        ) {
+                        Text(
+                            text = "Mainnet Portfolio X-Ray",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = VigilColors.TextPrimary,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = if (state.isScanningXray) "Scanning..." else "X-Ray Wallet",
+                                text = "SOLANA MAINNET ADDRESS",
+                                fontFamily = VigilFonts.Mono,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                letterSpacing = 0.7.sp,
+                                color = VigilColors.TextSecondary,
+                            )
+                            OutlinedTextField(
+                                value = state.xrayInputAddress,
+                                onValueChange = onXrayAddressChange,
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = VigilColors.TextPrimary,
+                                ),
+                                placeholder = {
+                                    Text(
+                                        "Paste Solana wallet address",
+                                        fontFamily = VigilFonts.Mono,
+                                        fontSize = 12.sp,
+                                        color = VigilColors.TextMuted,
+                                    )
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = VigilColors.TextPrimary,
+                                    unfocusedBorderColor = VigilColors.Border,
+                                    focusedContainerColor = VigilColors.Ground,
+                                    unfocusedContainerColor = VigilColors.Ground,
+                                    focusedTextColor = VigilColors.TextPrimary,
+                                    unfocusedTextColor = VigilColors.TextPrimary,
+                                    cursorColor = VigilColors.Accent,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        OutlinedButton(
-                            onClick = { onRunXray("86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY") },
-                            enabled = !state.isScanningXray,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            border = BorderStroke(1.dp, VigilColors.Border),
-                        ) {
-                            Text(
-                                text = "Demo: toly.sol",
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                color = VigilColors.TextPrimary,
-                            )
-                        }
-                    }
-
-                    if (state.isScanningXray) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            CircularProgressIndicator(color = VigilColors.Emerald, strokeWidth = 2.dp)
+                            Button(
+                                onClick = { onRunXray(state.xrayInputAddress) },
+                                enabled = !state.isScanningXray,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VigilColors.InkButton,
+                                    contentColor = VigilColors.Surface,
+                                ),
+                            ) {
+                                Text(
+                                    text = if (state.isScanningXray) "Scanning..." else "X-Ray Wallet",
+                                    fontFamily = VigilFonts.Display,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onRunXray("86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY") },
+                                enabled = !state.isScanningXray,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                border = BorderStroke(1.dp, VigilColors.Border),
+                            ) {
+                                Text(
+                                    text = "Demo: toly.sol",
+                                    fontFamily = VigilFonts.Mono,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    color = VigilColors.TextPrimary,
+                                )
+                            }
                         }
-                    }
 
-                    state.xrayError?.let { err ->
-                        Text(text = err, color = VigilColors.Crimson, style = MaterialTheme.typography.bodySmall)
+                        if (state.isScanningXray) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                CircularProgressIndicator(color = VigilColors.Accent, strokeWidth = 2.5.dp)
+                            }
+                        }
+
+                        state.xrayError?.let { err ->
+                            Text(text = err, color = VigilColors.Danger, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
 
                     state.walletXray?.let { xray ->
-                        Surface(
-                            color = VigilColors.Ground,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (xray.highRiskCount > 0) VigilColors.Amber.copy(alpha = 0.5f) else VigilColors.Emerald.copy(alpha = 0.4f),
-                            ),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = "TOTAL VALUE (${Formatters.shortAddress(xray.address)})",
-                                            fontSize = 10.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = VigilColors.TextMuted,
-                                        )
-                                        Text(
-                                            text = Formatters.compactUsd(xray.totalValueUsd),
-                                            fontSize = 22.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = VigilColors.TextPrimary,
-                                        )
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "HEALTH ${xray.portfolioHealthScore}/100",
-                                            fontSize = 12.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            color = VigilColors.Emerald,
-                                        )
-                                        Text(
-                                            text = if (xray.highRiskCount > 0) "${xray.highRiskCount} high-risk token(s)"
-                                            else "${xray.tokenCount} verified assets",
-                                            fontSize = 11.sp,
-                                            color = if (xray.highRiskCount > 0) VigilColors.Crimson else VigilColors.TextSecondary,
-                                        )
-                                    }
-                                }
+                        HorizontalDivider(color = VigilColors.Border, thickness = 1.dp)
 
-                                xray.holdings.forEach { h ->
-                                    HoldingRow(holding = h, onTap = {
-                                        if (!h.isNativeSol) onInspectHoldingMint(h.mint)
-                                    })
-                                }
+                        // Summary Header inside same ledger plate (ZERO nested surface!)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(VigilColors.SurfaceSubtle.copy(alpha = 0.45f))
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text(
+                                    text = "TOTAL VALUE · ${Formatters.shortAddress(xray.address)}",
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.6.sp,
+                                    color = VigilColors.TextSecondary,
+                                )
+                                Text(
+                                    text = Formatters.compactUsd(xray.totalValueUsd),
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 26.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VigilColors.TextPrimary,
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "HEALTH ${xray.portfolioHealthScore}/100",
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VigilColors.Safe,
+                                )
+                                Text(
+                                    text = if (xray.highRiskCount > 0) "${xray.highRiskCount} high-risk token"
+                                    else "${xray.tokenCount} verified assets",
+                                    fontFamily = VigilFonts.Sans,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (xray.highRiskCount > 0) VigilColors.Danger else VigilColors.TextSecondary,
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = VigilColors.Divider, thickness = 1.dp)
+
+                        // Flat hairline-divided holdings list with custom TokenMedallions
+                        xray.holdings.forEachIndexed { idx, h ->
+                            HoldingLedgerRow(holding = h, onTap = {
+                                if (!h.isNativeSol) onInspectHoldingMint(h.mint)
+                            })
+                            if (idx < xray.holdings.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = VigilColors.Divider,
+                                    thickness = 1.dp,
+                                )
                             }
                         }
                     }
@@ -417,114 +507,135 @@ fun PortfolioScreen(
             }
         }
 
-        // 3. Attestations Ledger
+        // 3. Signed Risk Attestations Ledger
         if (state.attestations.isNotEmpty()) {
             item {
                 Text(
-                    text = "Signed Risk Attestations (${state.attestations.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = VigilColors.TextPrimary,
+                    text = "SIGNED RISK ATTESTATIONS (${state.attestations.size})",
+                    fontFamily = VigilFonts.Mono,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.9.sp,
+                    color = VigilColors.TextSecondary,
                 )
             }
-            items(state.attestations) { att ->
-                AttestationCard(att = att, onOpenExplorer = { url ->
-                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                })
+            item {
+                Surface(
+                    color = VigilColors.Surface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, VigilColors.Border),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        state.attestations.forEachIndexed { idx, att ->
+                            AttestationRow(att = att, onOpenExplorer = { url ->
+                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            })
+                            if (idx < state.attestations.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = VigilColors.Divider,
+                                    thickness = 1.dp,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
         item {
             CoinGeckoAttributionFooter()
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
-private fun HoldingRow(holding: WalletHoldingXray, onTap: () -> Unit) {
-    Surface(
+private fun HoldingLedgerRow(holding: WalletHoldingXray, onTap: () -> Unit) {
+    val isHighRisk = holding.riskLevel == RiskLevel.HIGH || holding.riskLevel == RiskLevel.CRITICAL
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onTap() },
-        color = VigilColors.Surface,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, VigilColors.Border),
+            .clickable { onTap() }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            TokenMedallion(symbol = holding.symbol, size = 38.dp, isHighRisk = isHighRisk)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${holding.symbol} · ${"%.2f".format(holding.balance)}",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = VigilFonts.Display,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
                     color = VigilColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${Formatters.price(holding.valueUsd)} USD · ${if (holding.isNativeSol) "Native" else "Tap to audit"}",
+                    text = "${Formatters.price(holding.valueUsd)} · ${if (holding.isNativeSol) "Native" else "Tap to audit"}",
+                    fontFamily = VigilFonts.Mono,
                     fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
                     color = VigilColors.TextSecondary,
                 )
             }
-            RiskBadge(level = holding.riskLevel, riskScore = holding.riskScore)
         }
+        Spacer(Modifier.width(8.dp))
+        RiskBadge(level = holding.riskLevel, riskScore = holding.riskScore)
     }
 }
 
 @Composable
-private fun AttestationCard(
+private fun AttestationRow(
     att: SignedAttestation,
     onOpenExplorer: (String) -> Unit,
 ) {
-    Surface(
-        color = VigilColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, VigilColors.Border),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = att.summary,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = VigilColors.TextPrimary,
-                )
-                Text(
-                    text = att.timestampLabel,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = VigilColors.TextMuted,
-                )
-            }
             Text(
-                text = "Sig: ${att.signatureBase58.take(28)}...",
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                color = VigilColors.TextSecondary,
+                text = att.summary,
+                fontFamily = VigilFonts.Display,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                color = VigilColors.TextPrimary,
             )
-            att.explorerUrl?.let { url ->
-                Text(
-                    text = "View on Solana Explorer (Devnet)",
-                    fontSize = 12.sp,
-                    color = VigilColors.Emerald,
-                    textDecoration = TextDecoration.Underline,
-                    modifier = Modifier.clickable { onOpenExplorer(url) },
-                )
-            }
+            Text(
+                text = att.timestampLabel,
+                fontFamily = VigilFonts.Mono,
+                fontSize = 11.sp,
+                color = VigilColors.TextMuted,
+            )
+        }
+        Text(
+            text = "Sig: ${att.signatureBase58.take(30)}...",
+            fontFamily = VigilFonts.Mono,
+            fontSize = 11.sp,
+            color = VigilColors.TextSecondary,
+        )
+        att.explorerUrl?.let { url ->
+            Text(
+                text = "View on Solana Explorer (Devnet)",
+                fontFamily = VigilFonts.Sans,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = VigilColors.Accent,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier.clickable { onOpenExplorer(url) },
+            )
         }
     }
 }

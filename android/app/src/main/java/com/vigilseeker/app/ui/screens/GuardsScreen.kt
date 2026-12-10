@@ -1,7 +1,9 @@
 package com.vigilseeker.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,11 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,16 +37,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.GuardAlert
 import com.vigilseeker.app.data.GuardCondition
+import com.vigilseeker.app.ui.components.Formatters
 import com.vigilseeker.app.ui.theme.VigilColors
+import com.vigilseeker.app.ui.theme.VigilFonts
 
 @Composable
 fun GuardsScreen(
@@ -64,105 +70,161 @@ fun GuardsScreen(
             .fillMaxSize()
             .background(VigilColors.Ground),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // Editorial Header + Slot Pill
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        text = "Guard Sentinel",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = VigilColors.TextPrimary,
-                    )
-                    Text(
-                        text = "Phone-native haptic & notification threat alerts",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VigilColors.TextSecondary,
-                    )
-                }
-                Surface(
-                    color = if (state.sgt.isGuardianUnlocked) VigilColors.EmeraldContainer else VigilColors.Surface,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (state.sgt.isGuardianUnlocked) VigilColors.Emerald else VigilColors.Border,
-                    ),
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "${state.alerts.size} / $maxSlots SLOTS",
-                        color = if (state.sgt.isGuardianUnlocked) VigilColors.Emerald else VigilColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
+                    Column {
+                        Text(
+                            text = "Guard Sentinel",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = VigilColors.TextPrimary,
+                        )
+                        Text(
+                            text = "Heads-up threat alerts & haptic triggers",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VigilColors.TextSecondary,
+                        )
+                    }
+                    Surface(
+                        color = if (state.sgt.isGuardianUnlocked) VigilColors.SafeContainer else VigilColors.Surface,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (state.sgt.isGuardianUnlocked) VigilColors.Safe else VigilColors.Border,
+                        ),
+                    ) {
+                        Text(
+                            text = "${state.alerts.size} / $maxSlots SLOTS",
+                            color = if (state.sgt.isGuardianUnlocked) VigilColors.Safe else VigilColors.TextPrimary,
+                            fontFamily = VigilFonts.Mono,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
+                HorizontalDivider(color = VigilColors.Border, thickness = 1.dp)
             }
         }
 
-        // Quick Add Guard Card
+        // Bespoke Swiss Radar Sentinel Illustration cleanly embedded on Warm Bone
+        item {
+            Image(
+                painter = painterResource(R.drawable.illus_sentinel_radar),
+                contentDescription = "VIGIL Sentinel Radar",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(126.dp)
+                    .clip(RoundedCornerShape(14.dp)),
+            )
+        }
+
+        // Quick Add Guard Rule Plate
         item {
             Surface(
                 color = VigilColors.Surface,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, VigilColors.Border),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
                         text = "Arm New Guard Rule",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         color = VigilColors.TextPrimary,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        OutlinedTextField(
-                            value = symbolInput,
-                            onValueChange = { symbolInput = it.uppercase().take(12) },
-                            label = { Text("Token", fontSize = 11.sp) },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = VigilColors.Emerald,
-                                unfocusedBorderColor = VigilColors.Border,
-                                focusedTextColor = VigilColors.TextPrimary,
-                                unfocusedTextColor = VigilColors.TextPrimary,
-                            ),
+                        Column(
                             modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = thresholdInput,
-                            onValueChange = { thresholdInput = it },
-                            label = {
-                                Text(
-                                    if (selectedCondition == GuardCondition.RISK_ABOVE) "Risk Score" else "USD Price",
-                                    fontSize = 11.sp,
-                                )
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = VigilColors.Emerald,
-                                unfocusedBorderColor = VigilColors.Border,
-                                focusedTextColor = VigilColors.TextPrimary,
-                                unfocusedTextColor = VigilColors.TextPrimary,
-                            ),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "TOKEN",
+                                fontFamily = VigilFonts.Mono,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.7.sp,
+                                color = VigilColors.TextSecondary,
+                            )
+                            OutlinedTextField(
+                                value = symbolInput,
+                                onValueChange = { symbolInput = it.uppercase().take(12) },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = VigilColors.TextPrimary,
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = VigilColors.TextPrimary,
+                                    unfocusedBorderColor = VigilColors.Border,
+                                    focusedContainerColor = VigilColors.Ground,
+                                    unfocusedContainerColor = VigilColors.Ground,
+                                    focusedTextColor = VigilColors.TextPrimary,
+                                    unfocusedTextColor = VigilColors.TextPrimary,
+                                    cursorColor = VigilColors.Accent,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Column(
                             modifier = Modifier.weight(1f),
-                        )
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = if (selectedCondition == GuardCondition.RISK_ABOVE) "RISK SCORE" else "USD PRICE",
+                                fontFamily = VigilFonts.Mono,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.7.sp,
+                                color = VigilColors.TextSecondary,
+                            )
+                            OutlinedTextField(
+                                value = thresholdInput,
+                                onValueChange = { thresholdInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = VigilColors.TextPrimary,
+                                ),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = VigilColors.TextPrimary,
+                                    unfocusedBorderColor = VigilColors.Border,
+                                    focusedContainerColor = VigilColors.Ground,
+                                    unfocusedContainerColor = VigilColors.Ground,
+                                    focusedTextColor = VigilColors.TextPrimary,
+                                    unfocusedTextColor = VigilColors.TextPrimary,
+                                    cursorColor = VigilColors.Accent,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         GuardCondition.entries.forEach { cond ->
                             val selected = cond == selectedCondition
@@ -174,25 +236,38 @@ fun GuardsScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) VigilColors.EmeraldContainer else VigilColors.Ground)
+                                    .height(48.dp)
                                     .clickable { selectedCondition = cond },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) VigilColors.Emerald else VigilColors.TextSecondary,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(38.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (selected) VigilColors.InkButton else VigilColors.Ground)
+                                        .border(
+                                            1.dp,
+                                            if (selected) VigilColors.InkButton else VigilColors.Border,
+                                            RoundedCornerShape(999.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontFamily = VigilFonts.Mono,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (selected) VigilColors.Surface else VigilColors.TextPrimary,
+                                    )
+                                }
                             }
                         }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Button(
                             onClick = {
@@ -203,111 +278,150 @@ fun GuardsScreen(
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp),
-                            shape = RoundedCornerShape(10.dp),
+                                .height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = VigilColors.Emerald,
-                                contentColor = Color(0xFF061A12),
+                                containerColor = VigilColors.InkButton,
+                                contentColor = VigilColors.Surface,
                             ),
                         ) {
-                            Text("Arm Guard", fontWeight = FontWeight.SemiBold)
+                            Text("Arm Guard", fontFamily = VigilFonts.Display, fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
                             onClick = onTestNotification,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, VigilColors.Amber.copy(alpha = 0.6f)),
+                                .height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            border = BorderStroke(1.dp, VigilColors.Accent),
                         ) {
-                            Text("Test Alert & Haptic", fontSize = 12.sp, color = VigilColors.Amber)
+                            Text(
+                                text = "Test Alert & Haptic",
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                color = VigilColors.Accent,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Active Guards List
-        items(state.alerts, key = { it.id }) { alert ->
-            GuardAlertCard(
-                alert = alert,
-                onToggle = { onToggleAlert(alert.id) },
-                onDelete = { onDeleteAlert(alert.id) },
-            )
+        // Unified Active Guards Ledger
+        if (state.alerts.isNotEmpty()) {
+            item {
+                Text(
+                    text = "ACTIVE RULES (${state.alerts.size})",
+                    fontFamily = VigilFonts.Mono,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.9.sp,
+                    color = VigilColors.TextSecondary,
+                )
+            }
+            item {
+                Surface(
+                    color = VigilColors.Surface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, VigilColors.Border),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        state.alerts.forEachIndexed { idx, alert ->
+                            GuardLedgerRow(
+                                alert = alert,
+                                onToggle = { onToggleAlert(alert.id) },
+                                onDelete = { onDeleteAlert(alert.id) },
+                            )
+                            if (idx < state.alerts.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = VigilColors.Divider,
+                                    thickness = 1.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 
 @Composable
-private fun GuardAlertCard(
+private fun GuardLedgerRow(
     alert: GuardAlert,
     onToggle: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val conditionText = when (alert.condition) {
-        GuardCondition.PRICE_BELOW -> "Drops below $${alert.threshold}"
-        GuardCondition.PRICE_ABOVE -> "Breaks above $${alert.threshold}"
+        GuardCondition.PRICE_BELOW -> "Drops below ${Formatters.price(alert.threshold)}"
+        GuardCondition.PRICE_ABOVE -> "Breaks above ${Formatters.price(alert.threshold)}"
         GuardCondition.RISK_ABOVE -> "Risk score >= ${alert.threshold.toInt()}/100"
     }
-    Surface(
-        color = VigilColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(
-            1.dp,
-            if (alert.triggered) VigilColors.Crimson else VigilColors.Border,
-        ),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = alert.symbol,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = VigilColors.TextPrimary,
-                    )
-                    if (alert.triggered) {
-                        Text(
-                            text = "TRIGGERED",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            color = VigilColors.Crimson,
-                        )
-                    }
-                }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = conditionText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = VigilColors.TextSecondary,
+                    text = alert.symbol,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = VigilColors.TextPrimary,
                 )
+                if (alert.triggered) {
+                    Text(
+                        text = "TRIGGERED",
+                        fontFamily = VigilFonts.Mono,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = VigilColors.Danger,
+                    )
+                }
+            }
+            Text(
+                text = conditionText,
+                fontFamily = VigilFonts.Mono,
+                fontSize = 12.sp,
+                color = VigilColors.TextSecondary,
+            )
+            Box(
+                modifier = Modifier
+                    .height(48.dp)
+                    .clickable { onDelete() },
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 Text(
                     text = "Remove",
-                    fontSize = 11.sp,
+                    fontFamily = VigilFonts.Sans,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                     color = VigilColors.TextMuted,
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .clickable { onDelete() },
                 )
             }
-            Switch(
-                checked = alert.active,
-                onCheckedChange = { onToggle() },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color(0xFF061A12),
-                    checkedTrackColor = VigilColors.Emerald,
-                ),
-            )
         }
+        Switch(
+            checked = alert.active,
+            onCheckedChange = { onToggle() },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = VigilColors.Surface,
+                checkedTrackColor = VigilColors.Accent,
+                uncheckedThumbColor = VigilColors.Surface,
+                uncheckedTrackColor = VigilColors.Border,
+            ),
+        )
     }
 }

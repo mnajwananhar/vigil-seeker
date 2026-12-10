@@ -3,22 +3,19 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer geometric shield -->
+    <!-- Signal Vermilion Swiss Shield on Warm Bone ground -->
     <path
-        android:fillColor="#141920"
-        android:strokeColor="#10D98D"
-        android:strokeWidth="3.2"
-        android:strokeLineJoin="round"
-        android:pathData="M54,24 L76,33 L76,55 C76,69 66,79 54,84 C42,79 32,69 32,55 L32,33 Z" />
-    <!-- Precision V radar needle -->
+        android:fillColor="#E03E1A"
+        android:pathData="M54,23 L78.5,32.2 L78.5,55 C78.5,70.2 68.1,80.4 54,85.2 C39.9,80.4 29.5,70.2 29.5,55 L29.5,32.2 Z" />
+    <!-- Left crisp chalk aperture -->
     <path
-        android:strokeColor="#10D98D"
-        android:strokeWidth="4.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M42,45 L54,67 L66,45" />
-    <!-- Center pulse dot -->
+        android:fillColor="#FDFBF7"
+        android:pathData="M54,31.2 L37.2,37.8 L37.2,54.8 C37.2,64.8 44.2,72.6 54,76.4 Z" />
+    <!-- Tactile dot-matrix radar grid -->
     <path
-        android:fillColor="#F2F4F7"
-        android:pathData="M54,43 A3.2,3.2 0 1,0 54,49.4 A3.2,3.2 0 1,0 54,43" />
+        android:fillColor="#E03E1A"
+        android:pathData="M46.5,43 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0 M46.5,52.5 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0 M46.5,62 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
+    <path
+        android:fillColor="#FDFBF7"
+        android:pathData="M61.5,43 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0 M69,43 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M61.5,52.5 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0 M69,52.5 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M61.5,62 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
 </vector>

@@ -1,9 +1,9 @@
-# VIGIL v2.0 — On-Chain Liquidity & Rug-Radar Companion for Solana Seeker
+# VIGIL v3.0 — On-Chain Liquidity & Rug-Radar Companion for Solana Seeker
 
 > **Track:** Long Tail Hackathon — Seeker Mobile Apps with CoinGecko Data  
 > **Built natively for Android & Solana Seeker** from the official Solana Mobile `kotlin-compose-minimal` template (`Kotlin`, `Jetpack Compose`, `Seeker Connect 0.2.0`).
 
-**VIGIL v2.0** turns a Solana Seeker phone into an always-on, pocket-ready **Solana DEX liquidity & rug-risk sentinel**. Right from a **live Android Home Screen Widget**, traders glance at `SOL`, `SKR`, threat posture, and the top rug alert without unlocking the app. Inside VIGIL, live CoinGecko & GeckoTerminal telemetry drives a deterministic **0–100 Risk / Health Engine**, **interactive touch-scrubbing multi-timeframe (`1H` | `24H` | `7D`) OHLCV charts**, a **CoinGecko Global vs Solana DEX price-spread dislocation detector**, a **live Solana Mainnet Portfolio X-Ray**, **native Seeker Connect (MWA 2.0)** cryptographic signing & Devnet SPL Memo stamping, **phone-native heads-up notifications + haptics + shake-to-refresh**, and on-chain **Token-2022 Seeker Genesis Token (SGT)** verification.
+**VIGIL v3.0** turns a Solana Seeker phone into a tactile, pocket-ready **Solana DEX liquidity & rug-risk instrument** designed in a daylight-legible **Swiss Hardware Instrument** visual system (Warm Bone `#F4F0E6`, Iron Ink `#111418`, Signal Vermilion `#E03E1A`, self-hosted `Space Grotesk` / `Plus Jakarta Sans` / `IBM Plex Mono`, custom `VectorDrawable` iconography, and bespoke industrial hardware artwork). Right from a **live Android Home Screen Widget**, traders glance at `SOL`, `SKR`, threat posture, and the top rug alert without unlocking the app. Inside VIGIL, live CoinGecko & GeckoTerminal telemetry drives a deterministic **0–100 Risk / Health Engine**, **interactive touch-scrubbing multi-timeframe (`1H` | `24H` | `7D`) OHLCV charts**, a **CoinGecko Global vs Solana DEX price-spread dislocation detector**, a **live Solana Mainnet Portfolio X-Ray**, **native Seeker Connect (MWA 2.0)** cryptographic signing & Devnet SPL Memo stamping, **phone-native heads-up notifications + haptics + shake-to-refresh**, and on-chain **Token-2022 Seeker Genesis Token (SGT)** verification.
 
 ---
 
@@ -21,9 +21,9 @@
 
 ## Installable APK & Demo Video
 
-- **Installable Signed Android APK (`1.43 MB` R8-optimized native release):**  
-  Included at [`release/vigil-seeker-v2.0.0.apk`](release/vigil-seeker-v2.0.0.apk) *(attach to your GitHub Release before submitting on Superteam Earn)*.
-- **Full Feature-by-Feature Demo Video (`1920x1080`, Live Emulator + Fake Wallet):**  
+- **Installable Signed Android APK (`1.97 MB` R8-optimized native release with bundled custom fonts, vector icons & bespoke artwork):**  
+  Included at [`release/vigil-seeker-v3.0.0.apk`](release/vigil-seeker-v3.0.0.apk) *(attach to your GitHub Release before submitting on Superteam Earn)*.
+- **Full Feature-by-Feature Demo Video (`1920x1080`, `1m 32s`, Live Emulator + Fake Wallet):**  
   Included at [`demo/vigil-seeker-demo.mp4`](demo/vigil-seeker-demo.mp4) *(upload publicly to YouTube / Loom / X and paste the public URL into your Superteam Earn submission)*.
 
 ---
@@ -62,7 +62,7 @@ CoinGecko and GeckoTerminal power VIGIL's core analytical engine across every sc
 
 1. **Official Solana Mobile Template & Native Android Craft:**
    - Scaffolded directly via `npx solana-mobile@latest create -t kotlin-compose-minimal`.
-   - 100% native **Kotlin + Jetpack Compose** (no WebView/PWA wrapper), R8-minified to `1.43 MB`, custom adaptive launcher icon, Obsidian Ledger dark theme, and dApp Store readiness.
+   - 100% native **Kotlin + Jetpack Compose** (no WebView/PWA wrapper), R8-minified to `1.97 MB` including 9 self-hosted TTF fonts (`Space Grotesk`, `Plus Jakarta Sans`, `IBM Plex Mono`), 10 custom `VectorDrawable` icons/emblems, bespoke adaptive launcher icon, 2 Swiss-industrial editorial illustrations, and dApp Store readiness.
 2. **Seeker Connect (`com.solanamobile:seeker-connect:0.2.0` / MWA 2.0):**
    - Official `SeekerConnectButton`, `SeekerConnectDialogs`, `MwaSeekerLink`, and `SharedPreferencesAuthorizationCache`.
    - **`connect()`**: Authorizes Seed Vault, Phantom, Solflare, or the official Solana Mobile **Fake Wallet** on Android emulators.
@@ -135,7 +135,7 @@ vigil-seeker/
 │       ├── widget/         # VigilHomeWidgetProvider (Native Android AppWidget)
 │       ├── util/           # HapticEngine, ShakeDetector, NotificationHelper
 │       └── ui/             # Obsidian Ledger Theme, Interactive OHLCV Canvas, 4 native screens
-├── release/                # Signed R8-minified APK (vigil-seeker-v2.0.0.apk, 1.43 MB)
+├── release/                # Signed R8-minified APK (vigil-seeker-v3.0.0.apk, 1.97 MB)
 ├── docs/screenshots/       # 6 verified live emulator screenshots
 ├── demo/                   # 1080p cinematic feature-by-feature demo video
 ├── render.yaml             # 1-click Render deployment blueprint for proxy/

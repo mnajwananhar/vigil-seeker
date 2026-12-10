@@ -5,7 +5,7 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:padding="14dp">
+    android:padding="16dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -13,16 +13,23 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="VIGIL"
+            android:src="@drawable/ic_vigil_logo" />
+
         <TextView
             android:id="@+id/widget_brand"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:fontFamily="sans-serif-medium"
-            android:letterSpacing="0.1"
-            android:text="VIGIL RADAR"
-            android:textColor="#F2F4F7"
-            android:textSize="13sp"
+            android:letterSpacing="0.06"
+            android:text="VIGIL"
+            android:textColor="#111418"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
@@ -31,15 +38,21 @@
             android:layout_height="wrap_content"
             android:background="@drawable/widget_badge_bg"
             android:fontFamily="monospace"
-            android:paddingLeft="8dp"
-            android:paddingTop="3dp"
-            android:paddingRight="8dp"
-            android:paddingBottom="3dp"
+            android:paddingLeft="10dp"
+            android:paddingTop="4dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="4dp"
             android:text="LIVE · COINGECKO"
-            android:textColor="#10D98D"
+            android:textColor="#FDFBF7"
             android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp"
+        android:background="#DDD6C8" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -58,7 +71,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:text="SOL / USD"
-                android:textColor="#8C97A8"
+                android:textColor="#5A5F66"
                 android:textSize="10sp" />
 
             <TextView
@@ -66,18 +79,20 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="$59.12"
-                android:textColor="#F2F4F7"
-                android:textSize="22sp"
+                android:text="$59.01"
+                android:textColor="#111418"
+                android:textSize="24sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_sol_change"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:fontFamily="monospace"
                 android:text="24h live"
-                android:textColor="#10D98D"
-                android:textSize="11sp" />
+                android:textColor="#0D7A4E"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <LinearLayout
@@ -91,7 +106,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:text="SKR · TOP ALERT"
-                android:textColor="#8C97A8"
+                android:textColor="#5A5F66"
                 android:textSize="10sp" />
 
             <TextView
@@ -100,7 +115,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:text="$0.0083"
-                android:textColor="#10D98D"
+                android:textColor="#111418"
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
@@ -110,15 +125,21 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:text="Tap to open radar"
-                android:textColor="#F5A623"
-                android:textSize="11sp" />
+                android:textColor="#E03E1A"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -127,8 +148,8 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Powered by CoinGecko &amp; GeckoTerminal"
-            android:textColor="#5D6778"
+            android:text="Data by CoinGecko &amp; GeckoTerminal"
+            android:textColor="#847E74"
             android:textSize="10sp" />
 
         <TextView
@@ -139,8 +160,8 @@
             android:paddingLeft="8dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:text="REFRESH"
-            android:textColor="#10D98D"
+            android:text="SYNC"
+            android:textColor="#E03E1A"
             android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
