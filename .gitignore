@@ -1,0 +1,20 @@
+# Environment secrets (NEVER commit real CoinGecko API keys)
+.env
+.env.local
+proxy/.env
+*.env.local
+
+# Node
+node_modules/
+proxy/dist/
+
+# Android local config & build outputs (release APK is attached via GitHub Release)
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/*.jks
+android/*.keystore
+*.iml
+.idea/
+.DS_Store

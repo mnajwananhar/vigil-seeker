@@ -1,0 +1,571 @@
+package com.vigilseeker.app
+
+import android.app.Application
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewModelScope
+import com.funkatronics.encoders.Base58
+import com.solanamobile.seekerconnect.DappIdentity
+import com.solanamobile.seekerconnect.SeekerConnect
+import com.solanamobile.seekerconnect.SeekerConnectConfig
+import com.solanamobile.seekerconnect.SeekerConnectException
+import com.solanamobile.seekerconnect.android.MwaSeekerLink
+import com.solanamobile.seekerconnect.android.SharedPreferencesAuthorizationCache
+import com.solanamobile.seekerconnect.compose.SeekerConnectDialogState
+import com.vigilseeker.app.data.DataSourceMode
+import com.vigilseeker.app.data.GuardAlert
+import com.vigilseeker.app.data.GuardAlertStore
+import com.vigilseeker.app.data.GuardCondition
+import com.vigilseeker.app.data.MarketOverview
+import com.vigilseeker.app.data.PoolRadarItem
+import com.vigilseeker.app.data.RiskLevel
+import com.vigilseeker.app.data.SgtVerification
+import com.vigilseeker.app.data.SignedAttestation
+import com.vigilseeker.app.data.SolanaRpcClient
+import com.vigilseeker.app.data.TokenAuditResult
+import com.vigilseeker.app.data.VigilApiClient
+import com.vigilseeker.app.data.VigilTab
+import com.vigilseeker.app.util.HapticEngine
+import com.vigilseeker.app.util.NotificationHelper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+enum class RiskFilter(val label: String) {
+    ALL("All"),
+    SAFE("Safe"),
+    CAUTION("Caution"),
+    HIGH_RISK("High Risk"),
+}
+
+data class VigilUiState(
+    val activeTab: VigilTab = VigilTab.RADAR,
+    // Radar & CoinGecko data
+    val isLoadingRadar: Boolean = true,
+    val radarError: String? = null,
+    val dataSourceMode: DataSourceMode = DataSourceMode.OFFLINE,
+    val market: MarketOverview = MarketOverview(),
+    val pools: List<PoolRadarItem> = emptyList(),
+    val searchResults: List<PoolRadarItem>? = null,
+    val searchQuery: String = "",
+    val riskFilter: RiskFilter = RiskFilter.ALL,
+    val isSearching: Boolean = false,
+    // Token deep audit modal
+    val selectedPool: PoolRadarItem? = null,
+    val tokenAudit: TokenAuditResult? = null,
+    val isAuditingToken: Boolean = false,
+    val auditError: String? = null,
+    // Wallet & Seeker Connect
+    val walletAddress: String? = null,
+    val solBalanceDevnet: Double? = null,
+    val isWalletBusy: Boolean = false,
+    val walletStatusMessage: String? = null,
+    val attestations: List<SignedAttestation> = emptyList(),
+    // Seeker Genesis Token & hardware
+    val sgt: SgtVerification = SgtVerification(
+        address = "",
+        hasOnChainSgt = false,
+        sgtMint = null,
+        isSeekerHardware = false,
+        deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}",
+    ),
+    val isCheckingSgt: Boolean = false,
+    // Guards & Settings
+    val alerts: List<GuardAlert> = emptyList(),
+    val proxyUrl: String = VigilApiClient.DEFAULT_PROXY_URL,
+    val statusBanner: String? = null,
+)
+
+class VigilViewModel(application: Application) : AndroidViewModel(application) {
+
+    val dialogs = SeekerConnectDialogState()
+
+    private val apiClient = VigilApiClient()
+    private val rpcClient = SolanaRpcClient()
+    private val store = GuardAlertStore(application)
+
+    private val seekerConnect = SeekerConnect(
+        SeekerConnectConfig(
+            identity = DappIdentity("VIGIL for Seeker", "https://vigil.seeker.app", "favicon.ico"),
+            chain = "solana:devnet",
+        ),
+        MwaSeekerLink(application),
+        SharedPreferencesAuthorizationCache(application),
+        dialogs,
+    )
+
+    private val isSeekerHardware: Boolean = run {
+        val m = "${Build.MANUFACTURER} ${Build.MODEL} ${Build.DEVICE}".lowercase()
+        m.contains("seeker") || m.contains("solana mobile")
+    }
+
+    private val _uiState = MutableStateFlow(
+        VigilUiState(
+            alerts = store.loadAlerts(),
+            proxyUrl = store.loadProxyUrl(),
+            sgt = SgtVerification(
+                address = "",
+                hasOnChainSgt = false,
+                sgtMint = null,
+                isSeekerHardware = isSeekerHardware,
+                deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}",
+                previewModeEnabled = store.loadSeekerPreview(),
+            ),
+        ),
+    )
+    val uiState: StateFlow<VigilUiState> = _uiState.asStateFlow()
+
+    init {
+        NotificationHelper.ensureChannel(application)
+
+        seekerConnect.authorization
+            .onEach { auth ->
+                val addr = auth?.accounts?.firstOrNull()?.address
+                _uiState.update { state ->
+                    state.copy(
+                        walletAddress = addr,
+                        sgt = state.sgt.copy(address = addr.orEmpty()),
+                    )
+                }
+                if (addr != null) {
+                    refreshWalletState(addr)
+                } else {
+                    _uiState.update { it.copy(solBalanceDevnet = null) }
+                }
+            }
+            .launchIn(viewModelScope)
+
+        viewModelScope.launch { seekerConnect.restore() }
+        refreshRadar(fromShake = false)
+    }
+
+    fun selectTab(tab: VigilTab) {
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(activeTab = tab, statusBanner = null) }
+    }
+
+    fun setRiskFilter(filter: RiskFilter) {
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(riskFilter = filter) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+        if (query.isBlank()) {
+            _uiState.update { it.copy(searchResults = null, isSearching = false) }
+        }
+    }
+
+    fun submitSearch() {
+        val q = _uiState.value.searchQuery.trim()
+        if (q.length < 2) return
+        // If input looks like a Solana base58 mint address, launch full deep token audit directly
+        if (Regex("^[1-9A-HJ-NP-Za-km-z]{32,44}$").matches(q)) {
+            openTokenAudit(q)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSearching = true, radarError = null) }
+            runCatching { apiClient.searchPools(_uiState.value.proxyUrl, q) }
+                .onSuccess { pools ->
+                    HapticEngine.pulseTick(getApplication())
+                    _uiState.update { it.copy(searchResults = pools, isSearching = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isSearching = false, radarError = "Search failed: ${err.message}")
+                    }
+                }
+        }
+    }
+
+    fun refreshRadar(fromShake: Boolean = false) {
+        viewModelScope.launch {
+            if (fromShake) {
+                HapticEngine.pulseTick(getApplication())
+            }
+            _uiState.update {
+                it.copy(
+                    isLoadingRadar = true,
+                    radarError = null,
+                    statusBanner = if (fromShake) "Shake detected — refreshing CoinGecko radar" else null,
+                )
+            }
+            runCatching { apiClient.loadRadar(_uiState.value.proxyUrl) }
+                .onSuccess { bundle ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingRadar = false,
+                            market = bundle.market,
+                            pools = bundle.pools,
+                            dataSourceMode = bundle.sourceMode,
+                        )
+                    }
+                    evaluateGuards(bundle.market, bundle.pools)
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingRadar = false,
+                            dataSourceMode = DataSourceMode.OFFLINE,
+                            radarError = "Unable to reach CoinGecko feed: ${err.message}",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openPoolDetail(pool: PoolRadarItem) {
+        HapticEngine.pulseForRisk(getApplication(), pool.riskLevel)
+        _uiState.update {
+            it.copy(
+                selectedPool = pool,
+                tokenAudit = null,
+                auditError = null,
+                isAuditingToken = true,
+            )
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.auditToken(_uiState.value.proxyUrl, pool.tokenAddress) }
+                .onSuccess { audit ->
+                    _uiState.update { it.copy(tokenAudit = audit, isAuditingToken = false) }
+                }
+                .onFailure {
+                    // Graceful fallback: keep the pool telemetry already loaded
+                    _uiState.update { it.copy(isAuditingToken = false) }
+                }
+        }
+    }
+
+    fun openTokenAudit(mintAddress: String) {
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update {
+            it.copy(
+                selectedPool = null,
+                tokenAudit = null,
+                auditError = null,
+                isAuditingToken = true,
+            )
+        }
+        viewModelScope.launch {
+            runCatching { apiClient.auditToken(_uiState.value.proxyUrl, mintAddress) }
+                .onSuccess { audit ->
+                    HapticEngine.pulseForRisk(getApplication(), audit.riskLevel)
+                    _uiState.update { it.copy(tokenAudit = audit, isAuditingToken = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isAuditingToken = false,
+                            auditError = "Token audit failed: ${err.message}",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun dismissAuditSheet() {
+        _uiState.update {
+            it.copy(selectedPool = null, tokenAudit = null, auditError = null, isAuditingToken = false)
+        }
+    }
+
+    // ---- Solana Mobile / Seeker Connect Actions ----
+
+    fun connectWallet(host: ComponentActivity) = host.lifecycleScope.launch {
+        _uiState.update { it.copy(isWalletBusy = true, walletStatusMessage = null) }
+        try {
+            seekerConnect.connect(host)
+            HapticEngine.pulseTick(getApplication())
+            _uiState.update { it.copy(walletStatusMessage = "Wallet connected via Seeker Connect") }
+        } catch (e: SeekerConnectException) {
+            _uiState.update { it.copy(walletStatusMessage = "Connect cancelled or failed (${e.code})") }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(walletStatusMessage = "Connect error: ${e.message}") }
+        } finally {
+            _uiState.update { it.copy(isWalletBusy = false) }
+        }
+    }
+
+    fun disconnectWallet() = viewModelScope.launch {
+        _uiState.update { it.copy(isWalletBusy = true) }
+        runCatching { seekerConnect.disconnect() }
+        _uiState.update {
+            it.copy(
+                isWalletBusy = false,
+                walletAddress = null,
+                solBalanceDevnet = null,
+                walletStatusMessage = "Wallet disconnected",
+            )
+        }
+    }
+
+    fun refreshWalletState(address: String = _uiState.value.walletAddress.orEmpty()) {
+        if (address.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingSgt = true) }
+            val solBal = runCatching { rpcClient.getSolBalance(address, SolanaRpcClient.DEVNET_RPC) }
+                .getOrNull()
+            val (hasSgt, sgtMint) = rpcClient.checkOnChainSgt(address, SolanaRpcClient.MAINNET_RPC)
+            _uiState.update { state ->
+                state.copy(
+                    solBalanceDevnet = solBal ?: state.solBalanceDevnet,
+                    isCheckingSgt = false,
+                    sgt = state.sgt.copy(
+                        address = address,
+                        hasOnChainSgt = hasSgt,
+                        sgtMint = sgtMint,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun requestDevnetAirdrop() {
+        val address = _uiState.value.walletAddress ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWalletBusy = true, walletStatusMessage = "Requesting 1 Devnet SOL...") }
+            runCatching { rpcClient.requestDevnetAirdrop(address) }
+                .onSuccess { sig ->
+                    HapticEngine.pulseTick(getApplication())
+                    _uiState.update {
+                        it.copy(
+                            isWalletBusy = false,
+                            walletStatusMessage = "Airdrop requested (${sig.take(10)}...). Refreshing balance.",
+                        )
+                    }
+                    refreshWalletState(address)
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isWalletBusy = false,
+                            walletStatusMessage = "Devnet faucet busy: ${err.message}",
+                        )
+                    }
+                }
+        }
+    }
+
+    /**
+     * Signs a structured VIGIL Risk Attestation message via Seeker Connect (zero SOL required).
+     */
+    fun signRiskMessage(host: ComponentActivity, tokenSymbol: String, riskScore: Int, riskLevel: RiskLevel) =
+        host.lifecycleScope.launch {
+            val address = _uiState.value.walletAddress
+            if (address == null) {
+                _uiState.update { it.copy(walletStatusMessage = "Connect wallet first to sign attestation") }
+                return@launch
+            }
+            _uiState.update { it.copy(isWalletBusy = true, walletStatusMessage = null) }
+            val timestamp = DateTimeFormatter.ISO_INSTANT.format(Instant.now())
+            val solPrice = "%.2f".format(_uiState.value.market.solPriceUsd)
+            val payload = "VIGIL Risk Attestation\nToken: $tokenSymbol\nRisk Score: $riskScore/100 ($riskLevel)\nSOL/USD (CoinGecko): $$solPrice\nWallet: $address\nTimestamp: $timestamp"
+            try {
+                val sigBytes = seekerConnect
+                    .signMessages(host, listOf(address), listOf(payload.encodeToByteArray()))
+                    .single()
+                val sigBase58 = Base58.encodeToString(sigBytes)
+                HapticEngine.pulseForRisk(getApplication(), riskLevel)
+                val record = SignedAttestation(
+                    type = "MESSAGE_SIG",
+                    summary = "$tokenSymbol · Risk $riskScore ($riskLevel)",
+                    signatureBase58 = sigBase58,
+                    explorerUrl = null,
+                    timestampLabel = timestamp.substring(11, 19) + " UTC",
+                )
+                _uiState.update {
+                    it.copy(
+                        attestations = (listOf(record) + it.attestations).take(8),
+                        walletStatusMessage = "Signed risk attestation: ${sigBase58.take(14)}...",
+                    )
+                }
+            } catch (e: SeekerConnectException) {
+                _uiState.update { it.copy(walletStatusMessage = "Sign failed (${e.code})") }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(walletStatusMessage = "Sign error: ${e.message}") }
+            } finally {
+                _uiState.update { it.copy(isWalletBusy = false) }
+            }
+        }
+
+    /**
+     * Builds and broadcasts a real Solana Devnet SPL Memo v2 transaction via Seeker Connect
+     * anchoring the live CoinGecko price & VIGIL risk score on-chain.
+     */
+    fun stampOnChainMemo(host: ComponentActivity, tokenSymbol: String, riskScore: Int, riskLevel: RiskLevel) =
+        host.lifecycleScope.launch {
+            val address = _uiState.value.walletAddress
+            if (address == null) {
+                _uiState.update { it.copy(walletStatusMessage = "Connect wallet first to send Devnet tx") }
+                return@launch
+            }
+            _uiState.update { it.copy(isWalletBusy = true, walletStatusMessage = "Fetching Devnet blockhash...") }
+            try {
+                val blockhash = rpcClient.getLatestBlockhash(SolanaRpcClient.DEVNET_RPC)
+                val solPrice = "%.2f".format(_uiState.value.market.solPriceUsd)
+                val memo = "VIGIL:v1|$tokenSymbol|RISK:$riskScore:$riskLevel|SOL:$solPrice|CG"
+                val txBytes = SolanaRpcClient.buildMemoTransaction(address, blockhash, memo)
+                val sigBytes = seekerConnect.signAndSendTransactions(host, listOf(txBytes)).single()
+                val sigBase58 = Base58.encodeToString(sigBytes)
+                HapticEngine.pulseTick(getApplication())
+                val nowStr = DateTimeFormatter.ofPattern("HH:mm:ss 'UTC'")
+                    .withZone(ZoneOffset.UTC)
+                    .format(Instant.now())
+                val record = SignedAttestation(
+                    type = "MEMO_TX",
+                    summary = "On-Chain Memo: $tokenSymbol ($riskLevel)",
+                    signatureBase58 = sigBase58,
+                    explorerUrl = "https://explorer.solana.com/tx/$sigBase58?cluster=devnet",
+                    timestampLabel = nowStr,
+                )
+                _uiState.update {
+                    it.copy(
+                        attestations = (listOf(record) + it.attestations).take(8),
+                        walletStatusMessage = "Devnet Memo confirmed: ${sigBase58.take(14)}...",
+                    )
+                }
+                refreshWalletState(address)
+            } catch (e: SeekerConnectException) {
+                _uiState.update { it.copy(walletStatusMessage = "Tx cancelled or failed (${e.code})") }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(walletStatusMessage = "Devnet tx error (fund wallet via Airdrop first): ${e.message}")
+                }
+            } finally {
+                _uiState.update { it.copy(isWalletBusy = false) }
+            }
+        }
+
+    // ---- Guard Alerts & Seeker Settings ----
+
+    fun addGuardAlert(symbol: String, tokenAddress: String, condition: GuardCondition, threshold: Double) {
+        val maxSlots = if (_uiState.value.sgt.isGuardianUnlocked) 12 else 4
+        val current = _uiState.value.alerts
+        if (current.size >= maxSlots) {
+            _uiState.update {
+                it.copy(statusBanner = "Limit $maxSlots guards reached. Unlock Seeker Guardian for 12 slots.")
+            }
+            return
+        }
+        val newAlert = GuardAlert(
+            id = "guard_${System.currentTimeMillis()}",
+            symbol = symbol.uppercase(),
+            tokenAddress = tokenAddress,
+            condition = condition,
+            threshold = threshold,
+            active = true,
+        )
+        val updated = listOf(newAlert) + current
+        store.saveAlerts(updated)
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update {
+            it.copy(
+                alerts = updated,
+                statusBanner = "Guard armed for ${newAlert.symbol}",
+            )
+        }
+    }
+
+    fun toggleGuardAlert(id: String) {
+        val updated = _uiState.value.alerts.map {
+            if (it.id == id) it.copy(active = !it.active, triggered = false) else it
+        }
+        store.saveAlerts(updated)
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(alerts = updated) }
+    }
+
+    fun deleteGuardAlert(id: String) {
+        val updated = _uiState.value.alerts.filterNot { it.id == id }
+        store.saveAlerts(updated)
+        _uiState.update { it.copy(alerts = updated) }
+    }
+
+    fun testGuardNotification() {
+        HapticEngine.pulseForRisk(getApplication(), RiskLevel.CRITICAL)
+        val solPrice = "%.2f".format(_uiState.value.market.solPriceUsd)
+        val sent = NotificationHelper.sendGuardNotification(
+            context = getApplication(),
+            id = 9001,
+            title = "VIGIL Guard Sentinel Active",
+            body = "Live CoinGecko SOL/USD: $$solPrice · Monitoring ${_uiState.value.alerts.count { it.active }} active Solana risk guards.",
+        )
+        _uiState.update {
+            it.copy(
+                statusBanner = if (sent) "Guard notification & haptic pulse fired"
+                else "Haptic fired (grant Notification permission for shade alerts)",
+            )
+        }
+    }
+
+    fun toggleSeekerPreview(enabled: Boolean) {
+        store.saveSeekerPreview(enabled)
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { state ->
+            state.copy(
+                sgt = state.sgt.copy(previewModeEnabled = enabled),
+                statusBanner = if (enabled) "Seeker Guardian preview active (12 guard slots unlocked)"
+                else "Returned to live hardware/SGT check",
+            )
+        }
+    }
+
+    fun updateProxyUrl(url: String) {
+        store.saveProxyUrl(url)
+        _uiState.update { it.copy(proxyUrl = url.trim()) }
+        refreshRadar(fromShake = false)
+    }
+
+    private fun evaluateGuards(market: MarketOverview, pools: List<PoolRadarItem>) {
+        val current = _uiState.value.alerts
+        if (current.isEmpty()) return
+        var anyTriggered = false
+        val updated = current.map { alert ->
+            if (!alert.active) return@map alert
+            val matchingPool = pools.firstOrNull {
+                it.tokenAddress.equals(alert.tokenAddress, ignoreCase = true) ||
+                    it.symbol.equals(alert.symbol, ignoreCase = true)
+            }
+            val observedValue: Double? = when {
+                alert.symbol.equals("SOL", ignoreCase = true) && market.solPriceUsd > 0 ->
+                    if (alert.condition == GuardCondition.RISK_ABOVE) 5.0 else market.solPriceUsd
+                matchingPool != null -> when (alert.condition) {
+                    GuardCondition.RISK_ABOVE -> matchingPool.riskScore.toDouble()
+                    else -> matchingPool.priceUsd
+                }
+                else -> null
+            }
+            if (observedValue == null) return@map alert
+            val hit = when (alert.condition) {
+                GuardCondition.PRICE_BELOW -> observedValue <= alert.threshold
+                GuardCondition.PRICE_ABOVE -> observedValue >= alert.threshold
+                GuardCondition.RISK_ABOVE -> observedValue >= alert.threshold
+            }
+            if (hit && !alert.triggered) {
+                anyTriggered = true
+                NotificationHelper.sendGuardNotification(
+                    context = getApplication(),
+                    id = alert.id.hashCode(),
+                    title = "VIGIL Alert: ${alert.symbol}",
+                    body = "Condition ${alert.condition.name} (${alert.threshold}) triggered at value ${"%.4f".format(observedValue)}.",
+                )
+            }
+            alert.copy(triggered = hit, lastValue = observedValue)
+        }
+        if (anyTriggered) {
+            HapticEngine.pulseForRisk(getApplication(), RiskLevel.HIGH)
+        }
+        store.saveAlerts(updated)
+        _uiState.update { it.copy(alerts = updated) }
+    }
+}

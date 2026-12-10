@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: vigil-coingecko-proxy
+    runtime: node
+    rootDir: proxy
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: COINGECKO_TIER
+        value: public
+      - key: COINGECKO_API_KEY
+        sync: false
+      - key: CACHE_TTL_MS
+        value: "45000"

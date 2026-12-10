@@ -1,0 +1,194 @@
+package com.vigilseeker.app
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.solanamobile.seekerconnect.compose.SeekerConnectDialogs
+import com.vigilseeker.app.data.RiskLevel
+import com.vigilseeker.app.data.VigilTab
+import com.vigilseeker.app.ui.components.TokenAuditSheet
+import com.vigilseeker.app.ui.components.VigilBottomBar
+import com.vigilseeker.app.ui.screens.GuardsScreen
+import com.vigilseeker.app.ui.screens.PortfolioScreen
+import com.vigilseeker.app.ui.screens.RadarScreen
+import com.vigilseeker.app.ui.screens.SeekerScreen
+import com.vigilseeker.app.ui.theme.VigilColors
+import com.vigilseeker.app.ui.theme.VigilTheme
+import com.vigilseeker.app.util.ShakeDetector
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: VigilViewModel by viewModels()
+    private lateinit var shakeDetector: ShakeDetector
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* handled gracefully in NotificationHelper */ }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        shakeDetector = ShakeDetector(this) {
+            runOnUiThread { viewModel.refreshRadar(fromShake = true) }
+        }
+
+        setContent {
+            VigilTheme {
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = VigilColors.Ground,
+                    bottomBar = {
+                        VigilBottomBar(
+                            activeTab = state.activeTab,
+                            onSelect = viewModel::selectTab,
+                            activeAlertsCount = state.alerts.count { it.active },
+                        )
+                    },
+                ) { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    ) {
+                        state.statusBanner?.let { banner ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(VigilColors.EmeraldContainer)
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = banner,
+                                    color = VigilColors.Emerald,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+
+                        Box(modifier = Modifier.weight(1f)) {
+                            when (state.activeTab) {
+                                VigilTab.RADAR -> RadarScreen(
+                                    state = state,
+                                    onSearchChange = viewModel::updateSearchQuery,
+                                    onSearchSubmit = viewModel::submitSearch,
+                                    onFilterSelect = viewModel::setRiskFilter,
+                                    onRefresh = { viewModel.refreshRadar(fromShake = false) },
+                                    onSelectPool = viewModel::openPoolDetail,
+                                    onQuickAuditMint = viewModel::openTokenAudit,
+                                )
+
+                                VigilTab.PORTFOLIO -> PortfolioScreen(
+                                    state = state,
+                                    onConnect = { viewModel.connectWallet(this@MainActivity) },
+                                    onDisconnect = viewModel::disconnectWallet,
+                                    onRefreshWallet = { viewModel.refreshWalletState() },
+                                    onRequestAirdrop = viewModel::requestDevnetAirdrop,
+                                    onSignPortfolioAttestation = {
+                                        val top = state.pools.firstOrNull()
+                                        viewModel.signRiskMessage(
+                                            host = this@MainActivity,
+                                            tokenSymbol = top?.symbol ?: "SOL",
+                                            riskScore = top?.riskScore ?: 0,
+                                            riskLevel = top?.riskLevel ?: RiskLevel.LOW,
+                                        )
+                                    },
+                                    onStampOnChainMemo = {
+                                        val top = state.pools.firstOrNull()
+                                        viewModel.stampOnChainMemo(
+                                            host = this@MainActivity,
+                                            tokenSymbol = top?.symbol ?: "SOL",
+                                            riskScore = top?.riskScore ?: 0,
+                                            riskLevel = top?.riskLevel ?: RiskLevel.LOW,
+                                        )
+                                    },
+                                )
+
+                                VigilTab.GUARDS -> GuardsScreen(
+                                    state = state,
+                                    onAddAlert = viewModel::addGuardAlert,
+                                    onToggleAlert = viewModel::toggleGuardAlert,
+                                    onDeleteAlert = viewModel::deleteGuardAlert,
+                                    onTestNotification = viewModel::testGuardNotification,
+                                )
+
+                                VigilTab.SEEKER -> SeekerScreen(
+                                    state = state,
+                                    onToggleSeekerPreview = viewModel::toggleSeekerPreview,
+                                    onSaveProxyUrl = viewModel::updateProxyUrl,
+                                    onRecheckSgt = { viewModel.refreshWalletState() },
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.selectedPool != null || state.tokenAudit != null || state.isAuditingToken || state.auditError != null) {
+                        TokenAuditSheet(
+                            pool = state.selectedPool,
+                            audit = state.tokenAudit,
+                            isLoading = state.isAuditingToken,
+                            error = state.auditError,
+                            isWalletConnected = state.walletAddress != null,
+                            onDismiss = viewModel::dismissAuditSheet,
+                            onArmGuard = viewModel::addGuardAlert,
+                            onSignAttestation = { sym, score, lvl ->
+                                viewModel.signRiskMessage(this@MainActivity, sym, score, lvl)
+                            },
+                            onStampOnChain = { sym, score, lvl ->
+                                viewModel.stampOnChainMemo(this@MainActivity, sym, score, lvl)
+                            },
+                        )
+                    }
+                }
+
+                SeekerConnectDialogs(viewModel.dialogs)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        shakeDetector.start()
+    }
+
+    override fun onPause() {
+        shakeDetector.stop()
+        super.onPause()
+    }
+}

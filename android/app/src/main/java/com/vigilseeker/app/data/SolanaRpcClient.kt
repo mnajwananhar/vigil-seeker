@@ -1,0 +1,199 @@
+package com.vigilseeker.app.data
+
+import com.funkatronics.encoders.Base58
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Pure-Kotlin Solana JSON-RPC client & Legacy SPL Memo transaction builder.
+ * Handles Devnet/Mainnet SOL balances, Token-2022 Seeker Genesis Token (SGT) verification,
+ * Devnet airdrop faucet helper, and exact Solana wire-format Memo transactions for Seeker Connect.
+ */
+class SolanaRpcClient {
+
+    companion object {
+        const val DEVNET_RPC = "https://api.devnet.solana.com"
+        const val MAINNET_RPC = "https://api.mainnet-beta.solana.com"
+        const val MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
+        const val TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        const val SGT_GROUP_ADDRESS = "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te"
+
+        /**
+         * Builds an unsigned Solana legacy transaction invoking SPL Memo v2
+         * with the fee payer as the sole signer. Ready for SeekerConnect.signAndSendTransactions.
+         */
+        fun buildMemoTransaction(
+            feePayerBase58: String,
+            recentBlockhashBase58: String,
+            memoText: String,
+        ): ByteArray {
+            val feePayer = Base58.decode(feePayerBase58)
+            val memoProgram = Base58.decode(MEMO_PROGRAM_ID)
+            val blockhash = Base58.decode(recentBlockhashBase58)
+            require(feePayer.size == 32) { "Invalid fee payer public key length: ${feePayer.size}" }
+            require(memoProgram.size == 32) { "Invalid memo program length" }
+            require(blockhash.size == 32) { "Invalid blockhash length: ${blockhash.size}" }
+
+            val memoBytes = memoText.encodeToByteArray()
+            val out = ByteArrayOutputStream()
+
+            // 1. Signature section: 1 empty 64-byte signature slot for wallet to sign
+            writeCompactU16(out, 1)
+            out.write(ByteArray(64))
+
+            // 2. Message header: 1 required signature, 0 readonly signed, 1 readonly unsigned
+            out.write(1)
+            out.write(0)
+            out.write(1)
+
+            // 3. Static account keys: [feePayer, MemoSq4g...]
+            writeCompactU16(out, 2)
+            out.write(feePayer)
+            out.write(memoProgram)
+
+            // 4. Recent blockhash (32 bytes)
+            out.write(blockhash)
+
+            // 5. Compiled instructions: 1 Memo instruction signed by account[0]
+            writeCompactU16(out, 1)
+            out.write(1) // programIdIndex = 1 (MemoSq4g...)
+            writeCompactU16(out, 1) // 1 account index
+            out.write(0) // account index 0 (feePayer)
+            writeCompactU16(out, memoBytes.size)
+            out.write(memoBytes)
+
+            return out.toByteArray()
+        }
+
+        internal fun writeCompactU16(out: ByteArrayOutputStream, value: Int) {
+            var rem = value
+            while (true) {
+                var elem = rem and 0x7f
+                rem = rem ushr 7
+                if (rem == 0) {
+                    out.write(elem)
+                    break
+                } else {
+                    elem = elem or 0x80
+                    out.write(elem)
+                }
+            }
+        }
+    }
+
+    suspend fun getSolBalance(address: String, rpcUrl: String = DEVNET_RPC): Double =
+        withContext(Dispatchers.IO) {
+            val res = rpcPost(rpcUrl, "getBalance", JSONArray().put(address))
+            val lamports = res.optJSONObject("result")?.optLong("value", 0L) ?: 0L
+            lamports.toDouble() / 1_000_000_000.0
+        }
+
+    suspend fun getLatestBlockhash(rpcUrl: String = DEVNET_RPC): String =
+        withContext(Dispatchers.IO) {
+            val params = JSONArray().put(JSONObject().put("commitment", "confirmed"))
+            val res = rpcPost(rpcUrl, "getLatestBlockhash", params)
+            res.getJSONObject("result")
+                .getJSONObject("value")
+                .getString("blockhash")
+        }
+
+    suspend fun requestDevnetAirdrop(address: String, lamports: Long = 1_000_000_000L): String =
+        withContext(Dispatchers.IO) {
+            val params = JSONArray().put(address).put(lamports)
+            val res = rpcPost(DEVNET_RPC, "requestAirdrop", params)
+            res.optString("result").takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException(
+                    res.optJSONObject("error")?.optString("message") ?: "Devnet faucet rate-limited"
+                )
+        }
+
+    /**
+     * Checks whether the connected wallet owns a Seeker Genesis Token (SGT)
+     * in the official Token-2022 group GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te.
+     */
+    suspend fun checkOnChainSgt(address: String, rpcUrl: String = MAINNET_RPC): Pair<Boolean, String?> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val filter = JSONObject().put("programId", TOKEN_2022_PROGRAM_ID)
+                val cfg = JSONObject().put("encoding", "jsonParsed")
+                val params = JSONArray().put(address).put(filter).put(cfg)
+                val res = rpcPost(rpcUrl, "getTokenAccountsByOwner", params)
+                val accounts = res.optJSONObject("result")?.optJSONArray("value") ?: return@runCatching false to null
+
+                val mints = mutableListOf<String>()
+                for (i in 0 until minOf(20, accounts.length())) {
+                    val info = accounts.getJSONObject(i)
+                        .optJSONObject("account")
+                        ?.optJSONObject("data")
+                        ?.optJSONObject("parsed")
+                        ?.optJSONObject("info")
+                    val amount = info?.optJSONObject("tokenAmount")?.optString("amount")?.toLongOrNull() ?: 0L
+                    val mint = info?.optString("mint").orEmpty()
+                    if (amount >= 1L && mint.length > 20) mints += mint
+                }
+                if (mints.isEmpty()) return@runCatching false to null
+
+                val multiParams = JSONArray()
+                    .put(JSONArray(mints))
+                    .put(JSONObject().put("encoding", "jsonParsed"))
+                val mintRes = rpcPost(rpcUrl, "getMultipleAccounts", multiParams)
+                val values = mintRes.optJSONObject("result")?.optJSONArray("value") ?: return@runCatching false to null
+                for (i in 0 until values.length()) {
+                    if (values.isNull(i)) continue
+                    val extensions = values.getJSONObject(i)
+                        .optJSONObject("data")
+                        ?.optJSONObject("parsed")
+                        ?.optJSONObject("info")
+                        ?.optJSONArray("extensions") ?: continue
+                    for (j in 0 until extensions.length()) {
+                        val ext = extensions.getJSONObject(j)
+                        if (ext.optString("extension") == "tokenGroupMember" &&
+                            ext.optJSONObject("state")?.optString("group") == SGT_GROUP_ADDRESS
+                        ) {
+                            return@runCatching true to mints[i]
+                        }
+                    }
+                }
+                false to null
+            }.getOrElse { false to null }
+        }
+
+    private fun rpcPost(rpcUrl: String, method: String, params: JSONArray): JSONObject {
+        val payload = JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", 1)
+            .put("method", method)
+            .put("params", params)
+            .toString()
+
+        val conn = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Content-Type", "application/json")
+        }
+        return try {
+            OutputStreamWriter(conn.outputStream).use { it.write(payload) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let {
+                BufferedReader(InputStreamReader(it)).use { br -> br.readText() }
+            }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Solana RPC HTTP $code: ${body.take(160)}")
+            }
+            JSONObject(body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

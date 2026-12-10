@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer geometric shield -->
+    <path
+        android:fillColor="#141920"
+        android:strokeColor="#10D98D"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round"
+        android:pathData="M54,24 L76,33 L76,55 C76,69 66,79 54,84 C42,79 32,69 32,55 L32,33 Z" />
+    <!-- Precision V radar needle -->
+    <path
+        android:strokeColor="#10D98D"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M42,45 L54,67 L66,45" />
+    <!-- Center pulse dot -->
+    <path
+        android:fillColor="#F2F4F7"
+        android:pathData="M54,43 A3.2,3.2 0 1,0 54,49.4 A3.2,3.2 0 1,0 54,43" />
+</vector>

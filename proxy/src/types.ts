@@ -1,0 +1,90 @@
+export type RiskLevel = "LOW" | "MODERATE" | "HIGH" | "CRITICAL";
+
+export interface RiskSignal {
+  code: string;
+  label: string;
+  severity: RiskLevel;
+  detail: string;
+  penalty: number;
+}
+
+export interface PoolRadarItem {
+  id: string;
+  poolAddress: string;
+  tokenAddress: string;
+  symbol: string;
+  name: string;
+  dexName: string;
+  priceUsd: number;
+  priceChange5m: number;
+  priceChange1h: number;
+  priceChange24h: number;
+  liquidityUsd: number;
+  volume24hUsd: number;
+  fdvUsd: number;
+  buys1h: number;
+  sells1h: number;
+  poolAgeHours: number | null;
+  sparkline: number[];
+  riskScore: number; // 0 = safest, 100 = extreme rug risk
+  healthScore: number; // 100 - riskScore (higher = healthier)
+  riskLevel: RiskLevel;
+  signals: RiskSignal[];
+  coingeckoCoinId?: string | null;
+  imageUrl?: string | null;
+}
+
+export interface MarketOverview {
+  solPriceUsd: number;
+  solChange24h: number;
+  solMarketCapUsd: number;
+  solVolume24hUsd: number;
+  solSparkline7d: number[];
+  skrPriceUsd: number | null;
+  skrChange24h: number | null;
+  jupPriceUsd: number | null;
+  jupChange24h: number | null;
+  bonkPriceUsd: number | null;
+  bonkChange24h: number | null;
+  updatedAt: string;
+  source: string;
+  attribution: string;
+}
+
+export interface RadarResponse {
+  market: MarketOverview;
+  pools: PoolRadarItem[];
+  fetchedAt: string;
+  cached: boolean;
+  dataTier: string;
+  attribution: string;
+}
+
+export interface TokenAuditResponse {
+  tokenAddress: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  priceUsd: number;
+  priceChange24h: number;
+  totalLiquidityUsd: number;
+  volume24hUsd: number;
+  fdvUsd: number;
+  riskScore: number;
+  healthScore: number;
+  riskLevel: RiskLevel;
+  signals: RiskSignal[];
+  topPools: PoolRadarItem[];
+  ohlcvClose: number[];
+  fetchedAt: string;
+  attribution: string;
+}
+
+export interface WalletSgtStatus {
+  address: string;
+  hasSgt: boolean;
+  sgtMint: string | null;
+  checkedGroupAddress: string;
+  network: string;
+  verifiedAt: string;
+}
