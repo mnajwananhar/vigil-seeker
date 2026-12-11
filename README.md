@@ -1,9 +1,9 @@
-# VIGIL v3.0 — On-Chain Liquidity & Rug-Radar Companion for Solana Seeker
+# VIGIL v4.0 — On-Chain Liquidity & Rug-Radar Companion for Solana Seeker
 
 > **Track:** Long Tail Hackathon — Seeker Mobile Apps with CoinGecko Data  
-> **Built natively for Android & Solana Seeker** from the official Solana Mobile `kotlin-compose-minimal` template (`Kotlin`, `Jetpack Compose`, `Seeker Connect 0.2.0`).
+> **Built natively for Android & Solana Seeker** from the official Solana Mobile `kotlin-compose-minimal` template (`Kotlin`, `Jetpack Compose`, `Coil`, `Seeker Connect 0.2.0`).
 
-**VIGIL v3.0** turns a Solana Seeker phone into a tactile, pocket-ready **Solana DEX liquidity & rug-risk instrument** designed in a daylight-legible **Swiss Hardware Instrument** visual system (Warm Bone `#F4F0E6`, Iron Ink `#111418`, Signal Vermilion `#E03E1A`, self-hosted `Space Grotesk` / `Plus Jakarta Sans` / `IBM Plex Mono`, custom `VectorDrawable` iconography, and bespoke industrial hardware artwork). Right from a **live Android Home Screen Widget**, traders glance at `SOL`, `SKR`, threat posture, and the top rug alert without unlocking the app. Inside VIGIL, live CoinGecko & GeckoTerminal telemetry drives a deterministic **0–100 Risk / Health Engine**, **interactive touch-scrubbing multi-timeframe (`1H` | `24H` | `7D`) OHLCV charts**, a **CoinGecko Global vs Solana DEX price-spread dislocation detector**, a **live Solana Mainnet Portfolio X-Ray**, **native Seeker Connect (MWA 2.0)** cryptographic signing & Devnet SPL Memo stamping, **phone-native heads-up notifications + haptics + shake-to-refresh**, and on-chain **Token-2022 Seeker Genesis Token (SGT)** verification.
+**VIGIL v4.0** turns a Solana Seeker phone into a pocket-ready **Solana DEX liquidity & rug-risk radar** crafted in a crisp, native mobile finance design system (`#FFFFFF` full-bleed canvas, Deep Cobalt `#0052FF` accent, tabular `Plus Jakarta Sans`, **100% live CoinGecko/GeckoTerminal/DexScreener token logos + real DEX micro-badges**, and a physical metallic **Solana Seeker Pass** card). Right from a **2-band Android Home Screen Widget** with circular `SOL` & `SKR` logos, traders glance at live prices and the top flagged token without opening the app. Inside VIGIL, CoinGecko & GeckoTerminal telemetry drives a unified **0–100 Safety Score Engine**, **interactive touch-scrubbing `1H` | `24H` | `7D` OHLCV area charts**, a **CoinGecko Global vs Solana DEX price-spread detector**, a **live Solana Mainnet Portfolio X-Ray**, **native Seeker Connect (MWA 2.0)** Base58 signing & Devnet SPL Memo stamping, **deduplicated heads-up Android alerts + threat haptics + shake-to-refresh**, and on-chain **Token-2022 Seeker Genesis Token (SGT)** verification.
 
 ---
 
@@ -21,9 +21,9 @@
 
 ## Installable APK & Demo Video
 
-- **Installable Signed Android APK (`1.97 MB` R8-optimized native release with bundled custom fonts, vector icons & bespoke artwork):**  
-  Included at [`release/vigil-seeker-v3.0.0.apk`](release/vigil-seeker-v3.0.0.apk) *(attach to your GitHub Release before submitting on Superteam Earn)*.
-- **Full Feature-by-Feature Demo Video (`1920x1080`, `2m 12s`, `24.9 MB`, Live Emulator + Fake Wallet):**  
+- **Installable Signed Android APK (`1.94 MB` R8-optimized native release with Coil real token logos, official DEX badges, custom fonts & native vector icons):**  
+  Included at [`release/vigil-seeker-v4.0.0.apk`](release/vigil-seeker-v4.0.0.apk) *(attach to your GitHub Release before submitting on Superteam Earn)*.
+- **Full Feature-by-Feature Demo Video (`1920x1080`, `2m 02s`, `21.7 MB`, Live Emulator + Fake Wallet):**  
   Included at [`demo/vigil-seeker-demo.mp4`](demo/vigil-seeker-demo.mp4) *(9 complete scenes covering every live screen and feature — upload publicly to YouTube / Loom / X and paste the public URL into your Superteam Earn submission)*.
 
 ---
@@ -110,7 +110,7 @@ cd android
 adb install -r -g app/build/outputs/apk/release/app-release.apk
 ```
 
-### 3. Test All v3.0 Features on Emulator + Fake Wallet
+### 3. Test All v4.0 Features on Emulator + Fake Wallet
 1. Install Fake Wallet: `npx solana-mobile@latest device install fakewallet --grant`
 2. Open **VIGIL** → **Seeker** tab → tap **Pin Live Radar Widget to Home Screen** → test live `REFRESH` and 1-tap launch from Android home screen.
 3. On **Radar**, scroll live Solana pools, search `BONK`, and tap `JUP` → switch `1H` / `24H` / `7D` → **drag across the OHLCV chart to scrub candles** → inspect the **CoinGecko Global vs Solana DEX Spread** bar → tap **Arm -10% Drop Guard Alert**.
@@ -134,8 +134,8 @@ vigil-seeker/
 │       ├── data/           # VigilApiClient, SolanaRpcClient, RiskScorer, GuardAlertStore
 │       ├── widget/         # VigilHomeWidgetProvider (Native Android AppWidget)
 │       ├── util/           # HapticEngine, ShakeDetector, NotificationHelper
-│       └── ui/             # Swiss Hardware Instrument Theme, Interactive OHLCV Canvas, 4 native screens
-├── release/                # Signed R8-minified APK (vigil-seeker-v3.0.0.apk, 1.97 MB)
+│       └── ui/             # Native Flagship Finance Theme, Coil Token Logos, Interactive OHLCV Area Chart, 4 screens
+├── release/                # Signed R8-minified APK (vigil-seeker-v4.0.0.apk, 1.94 MB)
 ├── docs/screenshots/       # 6 verified live emulator screenshots
 ├── demo/                   # 1080p cinematic feature-by-feature demo video
 ├── render.yaml             # 1-click Render deployment blueprint for proxy/

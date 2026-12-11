@@ -49,6 +49,7 @@ data class PoolRadarItem(
     val riskLevel: RiskLevel,
     val signals: List<RiskSignal>,
     val coingeckoCoinId: String? = null,
+    val imageUrl: String? = null,
 )
 
 data class MarketOverview(
@@ -63,6 +64,10 @@ data class MarketOverview(
     val jupChange24h: Double? = null,
     val bonkPriceUsd: Double? = null,
     val bonkChange24h: Double? = null,
+    val solImageUrl: String? = null,
+    val skrImageUrl: String? = null,
+    val jupImageUrl: String? = null,
+    val bonkImageUrl: String? = null,
     val updatedAt: String = "",
     val attribution: String = "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal",
 )
@@ -71,6 +76,7 @@ data class TokenAuditResult(
     val tokenAddress: String,
     val symbol: String,
     val name: String,
+    val imageUrl: String? = null,
     val priceUsd: Double,
     val coingeckoGlobalPriceUsd: Double? = null,
     val dexSpreadPct: Double? = null,
@@ -93,6 +99,7 @@ data class WalletHoldingXray(
     val mint: String,
     val symbol: String,
     val name: String,
+    val imageUrl: String? = null,
     val balance: Double,
     val priceUsd: Double,
     val valueUsd: Double,
@@ -161,8 +168,8 @@ enum class DataSourceMode {
 }
 
 enum class VigilTab(val label: String) {
-    RADAR("Radar"),
+    RADAR("Markets"),
     PORTFOLIO("Wallet"),
-    GUARDS("Guards"),
+    GUARDS("Alerts"),
     SEEKER("Seeker"),
 }

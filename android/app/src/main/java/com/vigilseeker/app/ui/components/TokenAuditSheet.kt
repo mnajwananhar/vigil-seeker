@@ -1,9 +1,7 @@
 package com.vigilseeker.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -20,17 +18,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -42,17 +39,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.vigilseeker.app.R
 import com.vigilseeker.app.data.ChartTimeframe
 import com.vigilseeker.app.data.GuardCondition
 import com.vigilseeker.app.data.OhlcvPoint
@@ -65,6 +67,7 @@ import com.vigilseeker.app.ui.theme.VigilFonts
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -87,12 +90,14 @@ fun TokenAuditSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = VigilColors.Ground,
+        containerColor = Color.White,
         contentColor = VigilColors.TextPrimary,
     ) {
         val symbol = audit?.symbol ?: pool?.symbol ?: "TOKEN"
-        val name = audit?.name ?: pool?.name ?: "Solana Mint"
+        val name = audit?.name ?: pool?.name ?: "Solana Token"
         val mint = audit?.tokenAddress ?: pool?.tokenAddress.orEmpty()
+        val imageUrl = audit?.imageUrl ?: pool?.imageUrl
+        val dexName = pool?.dexName ?: audit?.topPools?.firstOrNull()?.dexName
         val priceUsd = audit?.priceUsd ?: pool?.priceUsd ?: 0.0
         val change24h = audit?.priceChange24h ?: pool?.priceChange24h ?: 0.0
         val liquidityUsd = audit?.totalLiquidityUsd ?: pool?.liquidityUsd ?: 0.0
@@ -116,18 +121,29 @@ fun TokenAuditSheet(
         val activePoint = scrubIndex?.let { ohlcvPoints.getOrNull(it) }
         val displayPrice = activePoint?.closeUsd ?: priceUsd
 
+        // Compute true active-timeframe delta from chart endpoints when available!
+        val activeDeltaPct = remember(ohlcvPoints, change24h, activeTimeframe) {
+            if (activeTimeframe != ChartTimeframe.H24 && ohlcvPoints.size >= 2 && ohlcvPoints.first().closeUsd > 0.0) {
+                ((ohlcvPoints.last().closeUsd - ohlcvPoints.first().closeUsd) / ohlcvPoints.first().closeUsd) * 100.0
+            } else {
+                change24h
+            }
+        }
+        val chartUp = activeDeltaPct >= 0.0
+        val chartColor = if (chartUp) VigilColors.Safe else VigilColors.Danger
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Header: TokenMedallion + Symbol/Mint + Precision Health Arc Gauge
+            // 1. Token Header: Real Logo + Name/Mint + Unified Safety Ring
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -136,359 +152,418 @@ fun TokenAuditSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    TokenMedallion(
+                    TokenLogo(
                         symbol = symbol,
+                        imageUrl = imageUrl,
+                        tokenAddress = mint,
+                        dexName = dexName,
                         size = 44.dp,
-                        isHighRisk = riskLevel == RiskLevel.HIGH || riskLevel == RiskLevel.CRITICAL,
                     )
                     Column {
                         Text(
                             text = symbol,
-                            style = MaterialTheme.typography.headlineMedium,
+                            fontFamily = VigilFonts.Display,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
                             color = VigilColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = "$name · ${Formatters.shortAddress(mint)}",
-                            fontFamily = VigilFonts.Mono,
-                            fontSize = 11.sp,
-                            color = VigilColors.TextSecondary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = name,
+                                fontFamily = VigilFonts.Sans,
+                                fontSize = 12.sp,
+                                color = VigilColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Text(
+                                text = "· ${Formatters.shortAddress(mint)}",
+                                fontFamily = VigilFonts.Mono,
+                                fontSize = 11.sp,
+                                color = VigilColors.TextMuted,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
-                HealthArcGauge(healthScore = healthScore, riskLevel = riskLevel)
+                Spacer(Modifier.width(10.dp))
+                HealthRing(healthScore = healthScore, riskLevel = riskLevel)
             }
+
+            Spacer(Modifier.height(14.dp))
 
             if (isLoading && pool == null && audit == null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 30.dp),
+                        .padding(vertical = 36.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     CircularProgressIndicator(color = VigilColors.Accent, strokeWidth = 2.5.dp)
                 }
             } else if (error != null && pool == null && audit == null) {
-                Text(text = error, color = VigilColors.Danger, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = error,
+                    color = VigilColors.Danger,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
             } else {
-                // 2. Interactive Multi-Timeframe OHLCV Chalk Plate
-                Surface(
-                    color = VigilColors.Surface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, VigilColors.Border),
+                // 2. Price Hero + Unified SafetyBadge + Proper Two-Tone Subtitle (muted grey drag hint!)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = Formatters.price(displayPrice),
-                                    fontFamily = VigilFonts.Mono,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 26.sp,
-                                    letterSpacing = (-0.8).sp,
-                                    color = if (activePoint != null) VigilColors.Accent else VigilColors.TextPrimary,
-                                )
-                                Text(
-                                    text = if (activePoint != null && activePoint.timestampSec > 0) {
-                                        val fmt = DateTimeFormatter.ofPattern("MMM dd · HH:mm 'UTC'")
-                                            .withZone(ZoneOffset.UTC)
-                                        "Candle · ${fmt.format(Instant.ofEpochSecond(activePoint.timestampSec))}"
-                                    } else {
-                                        "24h ${Formatters.pct(change24h)} · Drag chart to scrub"
-                                    },
-                                    fontFamily = VigilFonts.Sans,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (activePoint != null) VigilColors.TextSecondary
-                                    else if (change24h >= 0) VigilColors.Safe else VigilColors.Danger,
-                                )
-                            }
-                            RiskBadge(level = riskLevel, riskScore = riskScore)
-                        }
+                        Text(
+                            text = Formatters.price(displayPrice),
+                            style = TextStyle(
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 32.sp,
+                                letterSpacing = (-1.0).sp,
+                                fontFeatureSettings = "tnum",
+                                color = if (activePoint != null) VigilColors.Accent else VigilColors.TextPrimary,
+                            ),
+                        )
+                        SafetyBadge(level = riskLevel, healthScore = healthScore)
+                    }
 
-                        // 1H | 24H | 7D Timeframe Switcher Pills (48dp touch wrapper)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ChartTimeframe.entries.forEach { tf ->
-                                val selected = tf == activeTimeframe
-                                Box(
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .clickable {
-                                            scrubIndex = null
-                                            onSelectTimeframe(tf)
-                                        },
-                                    contentAlignment = Alignment.Center,
+                    if (activePoint != null && activePoint.timestampSec > 0) {
+                        val fmt = DateTimeFormatter.ofPattern("MMM d, HH:mm 'UTC'")
+                            .withZone(ZoneOffset.UTC)
+                        Text(
+                            text = fmt.format(Instant.ofEpochSecond(activePoint.timestampSec)),
+                            style = TextStyle(
+                                fontFamily = VigilFonts.Sans,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                                color = VigilColors.TextSecondary,
+                            ),
+                        )
+                    } else {
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(
+                                    SpanStyle(
+                                        color = if (chartUp) VigilColors.Safe else VigilColors.Danger,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(if (selected) VigilColors.InkButton else VigilColors.Ground)
-                                            .border(
-                                                1.dp,
-                                                if (selected) VigilColors.InkButton else VigilColors.Border,
-                                                RoundedCornerShape(999.dp),
-                                            )
-                                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                                    ) {
-                                        Text(
-                                            text = tf.label,
-                                            fontFamily = VigilFonts.Mono,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (selected) VigilColors.Surface else VigilColors.TextPrimary,
-                                        )
-                                    }
+                                    append("${Formatters.pct(activeDeltaPct)} (${activeTimeframe.label})")
                                 }
-                            }
-                            Spacer(Modifier.weight(1f))
-                            if (isLoading) {
-                                Text(
-                                    text = "SYNCING",
-                                    fontFamily = VigilFonts.Mono,
-                                    fontSize = 10.sp,
-                                    color = VigilColors.Accent,
-                                )
-                            }
-                        }
-
-                        if (ohlcvPoints.size >= 2) {
-                            ScrubbableOhlcvCanvas(
-                                points = ohlcvPoints,
-                                selectedIndex = scrubIndex,
-                                lineColor = if (change24h >= 0) VigilColors.Safe else VigilColors.Accent,
-                                onSelectIndex = { scrubIndex = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(112.dp),
-                            )
-                        }
+                                withStyle(SpanStyle(color = VigilColors.TextMuted)) {
+                                    append("  ·  Drag chart to inspect")
+                                }
+                            },
+                            style = TextStyle(
+                                fontFamily = VigilFonts.Sans,
+                                fontSize = 13.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        )
                     }
                 }
 
-                // 3. CoinGecko Global vs Solana DEX Spread Bar
+                Spacer(Modifier.height(12.dp))
+
+                // 3. Full-Bleed Edge-to-Edge Interactive OHLCV Area Chart
+                if (ohlcvPoints.size >= 2) {
+                    ScrubbableOhlcvCanvas(
+                        points = ohlcvPoints,
+                        selectedIndex = scrubIndex,
+                        lineColor = chartColor,
+                        onSelectIndex = { scrubIndex = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp),
+                    )
+                }
+
+                // 4. Timeframe Pills
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ChartTimeframe.entries.forEach { tf ->
+                        val selected = tf == activeTimeframe
+                        Box(
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clickable {
+                                    scrubIndex = null
+                                    onSelectTimeframe(tf)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) VigilColors.InkButton else VigilColors.SurfaceSubtle)
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = tf.label,
+                                    fontFamily = VigilFonts.Sans,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) Color.White else VigilColors.TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = VigilColors.Accent,
+                        )
+                    }
+                }
+
+                // 5. CoinGecko Global vs Solana DEX Spread Bar (Proportional tnum — zero boxy mono!)
                 if (audit?.coingeckoGlobalPriceUsd != null && audit.dexSpreadPct != null) {
                     val spread = audit.dexSpreadPct
                     val dislocated = abs(spread) >= 2.5
                     val fg = if (dislocated) VigilColors.Caution else VigilColors.Safe
                     val bg = if (dislocated) VigilColors.CautionContainer else VigilColors.SafeContainer
-                    Surface(
-                        color = bg,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, fg.copy(alpha = 0.28f)),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(bg)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "CoinGecko Global vs Solana DEX",
+                                fontFamily = VigilFonts.Sans,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = fg,
+                            )
+                            Text(
+                                text = "Global ${Formatters.price(audit.coingeckoGlobalPriceUsd)}  ·  DEX ${Formatters.price(priceUsd)}",
+                                style = TextStyle(
+                                    fontFamily = VigilFonts.Sans,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                    color = VigilColors.TextPrimary,
+                                ),
+                            )
+                        }
+                        Text(
+                            text = String.format(Locale.US, "%s%.2f%%", if (spread >= 0) "+" else "", spread),
+                            style = TextStyle(
+                                fontFamily = VigilFonts.Display,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                                color = fg,
+                            ),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = VigilColors.Divider, thickness = 0.75.dp)
+
+                // 6. Clean 3-Column Stats Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    StatColumn("Liquidity", Formatters.compactUsd(liquidityUsd), Modifier.weight(1f))
+                    StatColumn("24h volume", Formatters.compactUsd(volumeUsd), Modifier.weight(1f))
+                    StatColumn("FDV", Formatters.compactUsd(fdvUsd), Modifier.weight(1f))
+                }
+
+                HorizontalDivider(color = VigilColors.Divider, thickness = 0.75.dp)
+                Spacer(Modifier.height(16.dp))
+
+                // 7. Safety Breakdown (Deductions shown cleanly as "-22 pts" off 100!)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Safety breakdown",
+                        fontFamily = VigilFonts.Display,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = VigilColors.TextPrimary,
+                    )
+                    signals.forEach { signal ->
+                        val fg = riskAccentColor(signal.severity)
+                        val bg = riskContainerColor(signal.severity)
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(bg.copy(alpha = 0.65f))
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_action_spread),
-                                    contentDescription = "Spread",
-                                    tint = fg,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Column {
-                                    Text(
-                                        text = "COINGECKO GLOBAL vs SOLANA DEX",
-                                        fontFamily = VigilFonts.Mono,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 0.5.sp,
-                                        color = fg,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(fg),
                                     )
                                     Text(
-                                        text = "Global ${Formatters.price(audit.coingeckoGlobalPriceUsd)} · DEX ${Formatters.price(priceUsd)}",
-                                        fontFamily = VigilFonts.Mono,
-                                        fontSize = 12.sp,
+                                        text = signal.label,
+                                        fontFamily = VigilFonts.Display,
                                         color = VigilColors.TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                    )
+                                }
+                                if (signal.penalty > 0) {
+                                    Text(
+                                        text = "-${signal.penalty} pts",
+                                        style = TextStyle(
+                                            fontFamily = VigilFonts.Sans,
+                                            color = fg,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            fontFeatureSettings = "tnum",
+                                        ),
                                     )
                                 }
                             }
                             Text(
-                                text = "${if (spread >= 0) "+" else ""}${"%.2f".format(spread)}%",
-                                fontFamily = VigilFonts.Mono,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = fg,
+                                text = signal.detail,
+                                color = VigilColors.TextSecondary,
+                                fontFamily = VigilFonts.Sans,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
                             )
                         }
                     }
-                }
 
-                // 4. Flat Hairline-Divided Telemetry Strip (ZERO nested cards!)
-                Surface(
-                    color = VigilColors.Surface,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, VigilColors.Border),
-                ) {
-                    Row(
+                    Spacer(Modifier.height(6.dp))
+
+                    // 8. Primary Cobalt CTA + Clean Retail Secondary Actions
+                    Button(
+                        onClick = {
+                            val dropTarget = if (priceUsd > 0) priceUsd * 0.90 else 50.0
+                            onArmGuard(symbol, mint, GuardCondition.PRICE_BELOW, dropTarget)
+                            onDismiss()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .height(52.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VigilColors.Accent,
+                            contentColor = Color.White,
+                        ),
                     ) {
-                        TelemetryColumn("LIQUIDITY", Formatters.compactUsd(liquidityUsd), Modifier.weight(1f))
-                        Box(Modifier.width(1.dp).height(28.dp).background(VigilColors.Divider))
-                        TelemetryColumn("24H VOL", Formatters.compactUsd(volumeUsd), Modifier.weight(1f))
-                        Box(Modifier.width(1.dp).height(28.dp).background(VigilColors.Divider))
-                        TelemetryColumn("FDV", Formatters.compactUsd(fdvUsd), Modifier.weight(1f))
+                        Text(
+                            text = "Set -10% price alert",
+                            fontFamily = VigilFonts.Display,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                        )
                     }
-                }
 
-                // 5. Itemized Risk Breakdown
-                Text(
-                    text = "RISK SIGNALS",
-                    fontFamily = VigilFonts.Mono,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.9.sp,
-                    color = VigilColors.TextSecondary,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    signals.forEach { signal ->
-                        val fg = riskAccentColor(signal.severity)
-                        val bg = riskContainerColor(signal.severity)
-                        Surface(
-                            color = bg,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, fg.copy(alpha = 0.25f)),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = { onSignAttestation(symbol, riskScore, riskLevel) },
+                            enabled = isWalletConnected,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = VigilColors.SurfaceSubtle,
+                                contentColor = VigilColors.TextPrimary,
+                                disabledContainerColor = VigilColors.SurfaceSubtle.copy(alpha = 0.6f),
+                                disabledContentColor = VigilColors.TextMuted,
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = signal.label,
-                                        fontFamily = VigilFonts.Display,
-                                        color = fg,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                    )
-                                    if (signal.penalty > 0) {
-                                        Text(
-                                            text = "+${signal.penalty} risk",
-                                            fontFamily = VigilFonts.Mono,
-                                            color = fg,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 11.sp,
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = signal.detail,
-                                    color = VigilColors.TextPrimary.copy(alpha = 0.85f),
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
+                            Text(
+                                text = if (isWalletConnected) "Sign proof" else "Connect wallet",
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        Button(
+                            onClick = { onStampOnChain(symbol, riskScore, riskLevel) },
+                            enabled = isWalletConnected,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = VigilColors.SurfaceSubtle,
+                                contentColor = VigilColors.TextPrimary,
+                                disabledContainerColor = VigilColors.SurfaceSubtle.copy(alpha = 0.6f),
+                                disabledContentColor = VigilColors.TextMuted,
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                        ) {
+                            Text(
+                                text = "Log on-chain proof",
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                            )
                         }
                     }
-                }
 
-                // 6. Primary Signal Vermilion CTA + Secondary Ink Outlined Actions
-                Button(
-                    onClick = {
-                        val dropTarget = if (priceUsd > 0) priceUsd * 0.90 else 50.0
-                        onArmGuard(symbol, mint, GuardCondition.PRICE_BELOW, dropTarget)
-                        onDismiss()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilColors.Accent,
-                        contentColor = VigilColors.Surface,
-                    ),
-                ) {
                     Text(
-                        text = "Arm -10% Drop Guard Alert",
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        text = audit?.attribution
+                            ?: "Market data powered by CoinGecko · On-chain DEX data by GeckoTerminal",
+                        fontFamily = VigilFonts.Sans,
+                        fontSize = 11.sp,
+                        color = VigilColors.TextMuted,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onSignAttestation(symbol, riskScore, riskLevel) },
-                        enabled = isWalletConnected,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isWalletConnected) VigilColors.TextPrimary else VigilColors.Border,
-                        ),
-                    ) {
-                        Text(
-                            text = if (isWalletConnected) "Sign Proof" else "Connect Wallet",
-                            fontFamily = VigilFonts.Display,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            color = if (isWalletConnected) VigilColors.TextPrimary else VigilColors.TextMuted,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onStampOnChain(symbol, riskScore, riskLevel) },
-                        enabled = isWalletConnected,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isWalletConnected) VigilColors.TextPrimary else VigilColors.Border,
-                        ),
-                    ) {
-                        Text(
-                            text = "Devnet Memo Tx",
-                            fontFamily = VigilFonts.Display,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            color = if (isWalletConnected) VigilColors.TextPrimary else VigilColors.TextMuted,
-                        )
-                    }
-                }
-
-                Text(
-                    text = audit?.attribution
-                        ?: "Data powered by CoinGecko · On-chain DEX pools by GeckoTerminal",
-                    fontFamily = VigilFonts.Sans,
-                    fontSize = 11.sp,
-                    color = VigilColors.TextMuted,
-                )
             }
         }
     }
@@ -524,57 +599,80 @@ private fun ScrubbableOhlcvCanvas(
         val minVal = values.minOrNull() ?: return@Canvas
         val maxVal = values.maxOrNull() ?: return@Canvas
         val range = if (abs(maxVal - minVal) < 1e-12) 1.0 else (maxVal - minVal)
-        val stepX = size.width / (points.size - 1).coerceAtLeast(1)
+        val padX = 16.dp.toPx()
+        val drawW = (size.width - padX * 2f).coerceAtLeast(1f)
+        val stepX = drawW / (points.size - 1).coerceAtLeast(1)
         val padY = size.height * 0.14f
         val drawH = size.height - padY * 2f
 
-        // Subtle Swiss chart gridlines (2 horizontal hairlines)
-        drawLine(
-            color = VigilColors.Divider,
-            start = Offset(0f, size.height * 0.25f),
-            end = Offset(size.width, size.height * 0.25f),
-            strokeWidth = 1.dp.toPx(),
-        )
-        drawLine(
-            color = VigilColors.Divider,
-            start = Offset(0f, size.height * 0.75f),
-            end = Offset(size.width, size.height * 0.75f),
-            strokeWidth = 1.dp.toPx(),
-        )
-
         val coords = values.mapIndexed { idx, v ->
-            val x = idx * stepX
+            val x = padX + idx * stepX
             val norm = ((v - minVal) / range).toFloat()
             val y = size.height - padY - norm * drawH
             Offset(x, y)
         }
 
-        val path = Path()
-        coords.forEachIndexed { idx, pt ->
-            if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+        val openY = coords.first().y
+        drawLine(
+            color = VigilColors.Border,
+            start = Offset(padX, openY),
+            end = Offset(size.width - padX, openY),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)),
+        )
+
+        val linePath = Path().apply {
+            moveTo(coords.first().x, coords.first().y)
+            for (i in 1 until coords.size) {
+                val prev = coords[i - 1]
+                val curr = coords[i]
+                val midX = (prev.x + curr.x) / 2f
+                cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+            }
         }
+
+        val fillPath = Path().apply {
+            addPath(linePath)
+            lineTo(coords.last().x, size.height)
+            lineTo(coords.first().x, size.height)
+            close()
+        }
+
         drawPath(
-            path = path,
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(lineColor.copy(alpha = 0.16f), Color.Transparent),
+                startY = 0f,
+                endY = size.height,
+            ),
+        )
+        drawPath(
+            path = linePath,
             color = lineColor,
-            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
 
         selectedIndex?.let { idx ->
             coords.getOrNull(idx)?.let { pt ->
                 drawLine(
-                    color = VigilColors.TextPrimary.copy(alpha = 0.45f),
-                    start = Offset(pt.x, 0f),
-                    end = Offset(pt.x, size.height),
+                    color = VigilColors.TextSecondary.copy(alpha = 0.45f),
+                    start = Offset(pt.x, 4.dp.toPx()),
+                    end = Offset(pt.x, size.height - 4.dp.toPx()),
                     strokeWidth = 1.2.dp.toPx(),
                 )
                 drawCircle(
-                    color = VigilColors.Accent,
-                    radius = 6.dp.toPx(),
+                    color = VigilColors.Accent.copy(alpha = 0.22f),
+                    radius = 10.dp.toPx(),
                     center = pt,
                 )
                 drawCircle(
-                    color = VigilColors.Surface,
-                    radius = 2.5.dp.toPx(),
+                    color = VigilColors.Accent,
+                    radius = 5.5.dp.toPx(),
+                    center = pt,
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = 2.2.dp.toPx(),
                     center = pt,
                 )
             }
@@ -583,25 +681,26 @@ private fun ScrubbableOhlcvCanvas(
 }
 
 @Composable
-private fun TelemetryColumn(label: String, value: String, modifier: Modifier = Modifier) {
+private fun StatColumn(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier.padding(horizontal = 12.dp),
-        horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
             text = label,
-            fontFamily = VigilFonts.Mono,
-            fontSize = 10.sp,
-            letterSpacing = 0.6.sp,
-            color = VigilColors.TextMuted,
+            fontFamily = VigilFonts.Sans,
+            fontSize = 12.sp,
+            color = VigilColors.TextSecondary,
         )
         Text(
             text = value,
-            fontFamily = VigilFonts.Mono,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            color = VigilColors.TextPrimary,
+            style = TextStyle(
+                fontFamily = VigilFonts.Display,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+                color = VigilColors.TextPrimary,
+            ),
         )
     }
 }

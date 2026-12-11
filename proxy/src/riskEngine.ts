@@ -1,6 +1,8 @@
 import type { RiskLevel, RiskSignal } from "./types.js";
 
 export interface RiskInput {
+  tokenAddress?: string;
+  symbol?: string;
   liquidityUsd: number;
   volume24hUsd: number;
   fdvUsd: number;
@@ -27,11 +29,47 @@ export function classifyRiskLevel(riskScore: number): RiskLevel {
   return "LOW";
 }
 
+const CANONICAL_STABLES_AND_LST = new Set([
+  "So11111111111111111111111111111111111111112", // SOL
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+]);
+
+const CANONICAL_BLUECHIPS = new Set([
+  "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", // JUP
+  "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", // BONK
+  "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", // RAY
+  "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL",  // JTO
+  "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", // PYTH
+  "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", // WIF
+]);
+
 /**
  * Deterministic, transparent on-chain liquidity & rug-risk scoring engine driven
  * exclusively by live CoinGecko & GeckoTerminal Solana pool telemetry.
  */
 export function assessPoolRisk(input: RiskInput): RiskAssessment {
+  const addr = input.tokenAddress?.trim() ?? "";
+  if (addr && CANONICAL_STABLES_AND_LST.has(addr)) {
+    return {
+      riskScore: 0,
+      healthScore: 100,
+      riskLevel: "LOW",
+      signals: [
+        {
+          code: "VERIFIED_CANONICAL",
+          label: "Verified Canonical Solana Asset",
+          severity: "LOW",
+          detail: "Deep multi-venue liquidity across Solana DEXs and CoinGecko global markets.",
+          penalty: 0,
+        },
+      ],
+    };
+  }
+  const isBlueChip = Boolean(addr && CANONICAL_BLUECHIPS.has(addr));
+
   const signals: RiskSignal[] = [];
   let penalty = 0;
 
@@ -97,10 +135,22 @@ export function assessPoolRisk(input: RiskInput): RiskAssessment {
     }
   }
 
-  // 3. FDV-to-Liquidity Overhang
+  // 3. FDV-to-Liquidity Overhang (skip harsh rug alarm for verified multi-venue CoinGecko blue chips)
   if (liq > 0 && fdv > 0) {
     const ratio = fdv / liq;
-    if (ratio >= 60) {
+    if (isBlueChip && input.hasCoingeckoId && liq >= 500_000) {
+      if (ratio >= 60) {
+        const p = 8;
+        penalty += p;
+        signals.push({
+          code: "MULTI_VENUE_LIQUIDITY",
+          label: "Distributed Multi-Venue Liquidity",
+          severity: "LOW",
+          detail: `Single DEX pool holds $${Math.round(liq).toLocaleString("en-US")}; majority of liquidity trades across CEXs and additional Solana pools.`,
+          penalty: p,
+        });
+      }
+    } else if (ratio >= 60) {
       const p = 22;
       penalty += p;
       signals.push({

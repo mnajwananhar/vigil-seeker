@@ -194,6 +194,7 @@ export async function scanWalletPortfolioXray(
       mint: NATIVE_SOL_MINT,
       symbol: "SOL",
       name: "Solana",
+      imageUrl: marketRes.data.solImageUrl ?? null,
       balance: solBalance,
       priceUsd: solPrice,
       valueUsd: solValueUsd,
@@ -212,6 +213,8 @@ export async function scanWalletPortfolioXray(
     const valueUsd = balance * m.priceUsd;
     if (valueUsd < 0.05) continue; // ignore sub-5-cent spam airdrops
     const assessment = assessPoolRisk({
+      tokenAddress: mint,
+      symbol: m.symbol,
       liquidityUsd: m.liquidityUsd,
       volume24hUsd: m.volume24hUsd,
       fdvUsd: m.fdvUsd,
@@ -227,6 +230,7 @@ export async function scanWalletPortfolioXray(
       mint,
       symbol: m.symbol,
       name: m.name,
+      imageUrl: m.imageUrl,
       balance,
       priceUsd: m.priceUsd,
       valueUsd,
@@ -251,6 +255,12 @@ export async function scanWalletPortfolioXray(
   const highRiskCount = topHoldings.filter(
     (h) => h.riskLevel === "HIGH" || h.riskLevel === "CRITICAL"
   ).length;
+  const finalHealth =
+    highRiskCount >= 2
+      ? Math.min(weightedHealth, 78)
+      : highRiskCount === 1
+        ? Math.min(weightedHealth, 86)
+        : weightedHealth;
 
   return {
     address,
@@ -258,7 +268,7 @@ export async function scanWalletPortfolioXray(
     solBalance,
     solValueUsd,
     totalValueUsd,
-    portfolioHealthScore: weightedHealth,
+    portfolioHealthScore: finalHealth,
     highRiskCount,
     tokenCount: topHoldings.length,
     holdings: topHoldings,

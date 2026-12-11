@@ -95,6 +95,7 @@ class VigilApiClient {
                         mint = h.optString("mint"),
                         symbol = h.optString("symbol", "TOKEN"),
                         name = h.optString("name", "Solana Token"),
+                        imageUrl = cleanImageUrl(h.optString("imageUrl")),
                         balance = h.optDouble("balance", 0.0),
                         priceUsd = h.optDouble("priceUsd", 0.0),
                         valueUsd = h.optDouble("valueUsd", 0.0),
@@ -177,6 +178,7 @@ class VigilApiClient {
                     tokenAddress = j.optString("tokenAddress", cleanAddr),
                     symbol = j.optString("symbol", "TOKEN"),
                     name = j.optString("name", cleanAddr),
+                    imageUrl = cleanImageUrl(j.optString("imageUrl")),
                     priceUsd = j.optDouble("priceUsd", 0.0),
                     coingeckoGlobalPriceUsd = if (j.isNull("coingeckoGlobalPriceUsd")) null else j.optDouble("coingeckoGlobalPriceUsd"),
                     dexSpreadPct = if (j.isNull("dexSpreadPct")) null else j.optDouble("dexSpreadPct"),
@@ -260,6 +262,7 @@ class VigilApiClient {
             tokenAddress = cleanAddr,
             symbol = attr.optString("symbol", primary?.symbol ?: "TOKEN"),
             name = attr.optString("name", primary?.name ?: cleanAddr),
+            imageUrl = cleanImageUrl(attr.optString("image_url")) ?: primary?.imageUrl,
             priceUsd = price,
             priceChange24h = primary?.priceChange24h ?: 0.0,
             totalLiquidityUsd = totalLiq,
@@ -310,6 +313,10 @@ class VigilApiClient {
                 jupChange24h = jup?.optDouble("price_change_percentage_24h")?.takeIf { !it.isNaN() },
                 bonkPriceUsd = bonk?.optDouble("current_price")?.takeIf { !it.isNaN() },
                 bonkChange24h = bonk?.optDouble("price_change_percentage_24h")?.takeIf { !it.isNaN() },
+                solImageUrl = cleanImageUrl(sol?.optString("image")),
+                skrImageUrl = cleanImageUrl(skr?.optString("image")),
+                jupImageUrl = cleanImageUrl(jup?.optString("image")),
+                bonkImageUrl = cleanImageUrl(bonk?.optString("image")),
                 updatedAt = Instant.now().toString(),
                 attribution = ATTRIBUTION,
             )
@@ -366,6 +373,7 @@ class VigilApiClient {
         val name = tokenAttr?.optString("name")?.takeIf { it.isNotBlank() } ?: rawName
         val dexName = dexAttr?.optString("name")?.takeIf { it.isNotBlank() } ?: dexId ?: "Solana DEX"
         val cgId = tokenAttr?.optString("coingecko_coin_id")?.takeIf { it.isNotBlank() && it != "null" }
+        val imgUrl = cleanImageUrl(tokenAttr?.optString("image_url"))
 
         val priceUsd = attr.optString("base_token_price_usd").toDoubleOrNull() ?: 0.0
         val pc = attr.optJSONObject("price_change_percentage")
@@ -436,6 +444,7 @@ class VigilApiClient {
             riskLevel = assessment.riskLevel,
             signals = assessment.signals,
             coingeckoCoinId = cgId,
+            imageUrl = imgUrl,
         )
     }
 
@@ -451,6 +460,10 @@ class VigilApiClient {
         jupChange24h = if (m.isNull("jupChange24h")) null else m.optDouble("jupChange24h"),
         bonkPriceUsd = if (m.isNull("bonkPriceUsd")) null else m.optDouble("bonkPriceUsd"),
         bonkChange24h = if (m.isNull("bonkChange24h")) null else m.optDouble("bonkChange24h"),
+        solImageUrl = cleanImageUrl(m.optString("solImageUrl")),
+        skrImageUrl = cleanImageUrl(m.optString("skrImageUrl")),
+        jupImageUrl = cleanImageUrl(m.optString("jupImageUrl")),
+        bonkImageUrl = cleanImageUrl(m.optString("bonkImageUrl")),
         updatedAt = m.optString("updatedAt", ""),
         attribution = m.optString("attribution", ATTRIBUTION),
     )
@@ -482,6 +495,7 @@ class VigilApiClient {
                 riskLevel = parseRiskLevel(p.optString("riskLevel", "LOW")),
                 signals = parseSignals(p.optJSONArray("signals")),
                 coingeckoCoinId = if (p.isNull("coingeckoCoinId")) null else p.optString("coingeckoCoinId"),
+                imageUrl = cleanImageUrl(p.optString("imageUrl")),
             )
         }
         return list
@@ -524,6 +538,11 @@ class VigilApiClient {
             if (v.isFinite()) out += v
         }
         return out
+    }
+
+    private fun cleanImageUrl(raw: String?): String? {
+        val v = raw?.trim().orEmpty()
+        return if (v.startsWith("http://") || v.startsWith("https://")) v else null
     }
 
     private fun parseRiskLevel(raw: String): RiskLevel = when (raw.uppercase()) {

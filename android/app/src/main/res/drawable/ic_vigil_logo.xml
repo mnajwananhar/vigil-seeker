@@ -1,21 +1,12 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+﻿<vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="32dp"
     android:height="32dp"
     android:viewportWidth="32"
     android:viewportHeight="32">
-    <!-- Signal Vermilion Swiss Shield (matches Image-First UI Target 1:1) -->
     <path
-        android:fillColor="#E03E1A"
-        android:pathData="M16,2.5 L27.2,6.6 L27.2,16.4 C27.2,23.1 22.4,27.8 16,30 C9.6,27.8 4.8,23.1 4.8,16.4 L4.8,6.6 Z" />
-    <!-- Left crisp chalk aperture slice -->
+        android:fillColor="#0052FF"
+        android:pathData="M16,2.5L27.5,6.8V16.2C27.5,23.2 22.6,27.8 16,30C9.4,27.8 4.5,23.2 4.5,16.2V6.8L16,2.5Z" />
     <path
-        android:fillColor="#FDFBF7"
-        android:pathData="M16,6.2 L8.2,9.2 L8.2,16.3 C8.2,20.8 11.4,24.4 16,26.1 Z" />
-    <!-- Precision radar dot-matrix array on right hemisphere + inner ink dots on left -->
-    <path
-        android:fillColor="#E03E1A"
-        android:pathData="M12.5,11.2 m-1.15,0 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 M12.5,15.4 m-1.15,0 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 M12.5,19.6 m-1.15,0 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0" />
-    <path
-        android:fillColor="#FDFBF7"
-        android:pathData="M19.4,11.2 m-1.15,0 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 M22.6,11.2 m-1.0,0 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0 M19.4,15.4 m-1.15,0 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0 M22.6,15.4 m-1.0,0 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0 M19.4,19.6 m-1.15,0 a1.15,1.15 0 1,0 2.3,0 a1.15,1.15 0 1,0 -2.3,0" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M10.4,11.6L13.4,11.6L16,18.9L18.6,11.6L21.6,11.6L17.4,22.4L14.6,22.4L10.4,11.6Z" />
 </vector>

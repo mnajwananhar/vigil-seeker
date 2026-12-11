@@ -5,8 +5,9 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:padding="14dp">
 
+    <!-- Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -14,9 +15,9 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:layout_marginEnd="8dp"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_marginEnd="7dp"
             android:contentDescription="VIGIL"
             android:src="@drawable/ic_vigil_logo" />
 
@@ -26,10 +27,9 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:fontFamily="sans-serif-medium"
-            android:letterSpacing="0.06"
             android:text="VIGIL"
-            android:textColor="#111418"
-            android:textSize="14sp"
+            android:textColor="#0A0B0D"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
@@ -37,23 +37,18 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_badge_bg"
-            android:fontFamily="monospace"
-            android:paddingLeft="10dp"
-            android:paddingTop="4dp"
-            android:paddingRight="10dp"
-            android:paddingBottom="4dp"
-            android:text="LIVE · COINGECKO"
-            android:textColor="#FDFBF7"
+            android:fontFamily="sans-serif-medium"
+            android:paddingLeft="9dp"
+            android:paddingTop="3dp"
+            android:paddingRight="9dp"
+            android:paddingBottom="3dp"
+            android:text="4 flagged"
+            android:textColor="#E11D48"
             android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="10dp"
-        android:background="#DDD6C8" />
-
+    <!-- Band 1: Balanced 2-Column SOL + SKR Prices (Matched Visual Weight!) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -66,31 +61,46 @@
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="SOL / USD"
-                android:textColor="#5A5F66"
-                android:textSize="10sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_marginEnd="5dp"
+                    android:contentDescription="SOL"
+                    android:src="@drawable/token_sol" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="SOL"
+                    android:textColor="#5B616E"
+                    android:textSize="11sp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/widget_sol_price"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="$59.01"
-                android:textColor="#111418"
-                android:textSize="24sp"
+                android:layout_marginTop="2dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="$58.20"
+                android:textColor="#0A0B0D"
+                android:textSize="20sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_sol_change"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="24h live"
-                android:textColor="#0D7A4E"
+                android:fontFamily="sans-serif-medium"
+                android:text="-5.5% today"
+                android:textColor="#E11D48"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -101,34 +111,76 @@
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="SKR · TOP ALERT"
-                android:textColor="#5A5F66"
-                android:textSize="10sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_marginEnd="5dp"
+                    android:contentDescription="SKR"
+                    android:src="@drawable/token_skr" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="SKR"
+                    android:textColor="#5B616E"
+                    android:textSize="11sp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/widget_skr_price"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="$0.0083"
-                android:textColor="#111418"
-                android:textSize="16sp"
+                android:layout_marginTop="2dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="$0.00817"
+                android:textColor="#0A0B0D"
+                android:textSize="20sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/widget_top_risk"
+                android:id="@+id/widget_skr_change"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="Tap to open radar"
-                android:textColor="#E03E1A"
+                android:fontFamily="sans-serif-medium"
+                android:text="-5.2% today"
+                android:textColor="#E11D48"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
+    </LinearLayout>
+
+    <!-- Band 2: Clean Soft Rose Top-Risk Strip (Zero Dead Void!) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/widget_alert_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="10dp"
+        android:paddingTop="7dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="7dp">
+
+        <TextView
+            android:id="@+id/widget_top_risk"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:text="Top risk · DEADFRESH · Safety 28"
+            android:textColor="#BE123C"
+            android:textSize="11sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout
@@ -136,10 +188,11 @@
         android:layout_height="0dp"
         android:layout_weight="1" />
 
+    <!-- Footer -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -148,21 +201,21 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Data by CoinGecko &amp; GeckoTerminal"
-            android:textColor="#847E74"
+            android:text="CoinGecko · GeckoTerminal"
+            android:textColor="#8A919E"
             android:textSize="10sp" />
 
         <TextView
             android:id="@+id/widget_refresh_btn"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:paddingLeft="8dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:text="SYNC"
-            android:textColor="#E03E1A"
-            android:textSize="10sp"
+            android:fontFamily="sans-serif-medium"
+            android:paddingLeft="10dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="Sync"
+            android:textColor="#0052FF"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

@@ -520,28 +520,32 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addGuardAlert(symbol: String, tokenAddress: String, condition: GuardCondition, threshold: Double) {
         val maxSlots = if (_uiState.value.sgt.isGuardianUnlocked) 12 else 4
+        val cleanSymbol = symbol.trim().uppercase()
         val current = _uiState.value.alerts
-        if (current.size >= maxSlots) {
+        val existing = current.firstOrNull {
+            it.symbol.equals(cleanSymbol, ignoreCase = true) && it.condition == condition
+        }
+        if (existing == null && current.size >= maxSlots) {
             _uiState.update {
-                it.copy(statusBanner = "Limit $maxSlots guards reached. Unlock Seeker Guardian for 12 slots.")
+                it.copy(statusBanner = "Limit $maxSlots alerts reached. Unlock Seeker Guardian for 12 slots.")
             }
             return
         }
         val newAlert = GuardAlert(
-            id = "guard_${System.currentTimeMillis()}",
-            symbol = symbol.uppercase(),
+            id = existing?.id ?: "guard_${System.currentTimeMillis()}",
+            symbol = cleanSymbol,
             tokenAddress = tokenAddress,
             condition = condition,
             threshold = threshold,
             active = true,
         )
-        val updated = listOf(newAlert) + current
+        val updated = listOf(newAlert) + current.filterNot { it.id == newAlert.id }
         store.saveAlerts(updated)
         HapticEngine.pulseTick(getApplication())
         _uiState.update {
             it.copy(
                 alerts = updated,
-                statusBanner = "Guard armed for ${newAlert.symbol}",
+                statusBanner = "Alert saved for ${newAlert.symbol}",
             )
         }
     }
@@ -564,16 +568,17 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     fun testGuardNotification() {
         HapticEngine.pulseForRisk(getApplication(), RiskLevel.CRITICAL)
         val solPrice = "%.2f".format(_uiState.value.market.solPriceUsd)
+        val activeCount = _uiState.value.alerts.count { it.active }
         val sent = NotificationHelper.sendGuardNotification(
             context = getApplication(),
             id = 9001,
-            title = "VIGIL Guard Sentinel Active",
-            body = "Live CoinGecko SOL/USD: $$solPrice · Monitoring ${_uiState.value.alerts.count { it.active }} active Solana risk guards.",
+            title = "VIGIL Price & Risk Alert",
+            body = "SOL $$solPrice · Monitoring $activeCount active alerts",
         )
         _uiState.update {
             it.copy(
-                statusBanner = if (sent) "Guard notification & haptic pulse fired"
-                else "Haptic fired (grant Notification permission for shade alerts)",
+                statusBanner = if (sent) "Test alert sent"
+                else "Enable notifications in Android Settings",
             )
         }
     }

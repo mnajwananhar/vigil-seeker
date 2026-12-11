@@ -1,21 +1,12 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+﻿<vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Signal Vermilion Swiss Shield on Warm Bone ground -->
     <path
-        android:fillColor="#E03E1A"
-        android:pathData="M54,23 L78.5,32.2 L78.5,55 C78.5,70.2 68.1,80.4 54,85.2 C39.9,80.4 29.5,70.2 29.5,55 L29.5,32.2 Z" />
-    <!-- Left crisp chalk aperture -->
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28L74.5,35.8V53C74.5,65.5 65.8,74.2 54,78.5C42.2,74.2 33.5,65.5 33.5,53V35.8L54,28Z" />
     <path
-        android:fillColor="#FDFBF7"
-        android:pathData="M54,31.2 L37.2,37.8 L37.2,54.8 C37.2,64.8 44.2,72.6 54,76.4 Z" />
-    <!-- Tactile dot-matrix radar grid -->
-    <path
-        android:fillColor="#E03E1A"
-        android:pathData="M46.5,43 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0 M46.5,52.5 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0 M46.5,62 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
-    <path
-        android:fillColor="#FDFBF7"
-        android:pathData="M61.5,43 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0 M69,43 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M61.5,52.5 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0 M69,52.5 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M61.5,62 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
+        android:fillColor="#0052FF"
+        android:pathData="M43.8,45L49.2,45L54,58.6L58.8,45L64.2,45L56.7,65.4L51.3,65.4L43.8,45Z" />
 </vector>

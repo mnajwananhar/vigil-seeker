@@ -46,6 +46,10 @@ export interface MarketOverview {
   jupChange24h: number | null;
   bonkPriceUsd: number | null;
   bonkChange24h: number | null;
+  solImageUrl?: string | null;
+  skrImageUrl?: string | null;
+  jupImageUrl?: string | null;
+  bonkImageUrl?: string | null;
   updatedAt: string;
   source: string;
   attribution: string;
@@ -102,6 +106,7 @@ export interface WalletHoldingXray {
   mint: string;
   symbol: string;
   name: string;
+  imageUrl?: string | null;
   balance: number;
   priceUsd: number;
   valueUsd: number;

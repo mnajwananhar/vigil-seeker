@@ -13,36 +13,46 @@ import androidx.compose.ui.unit.sp
 import com.vigilseeker.app.R
 
 /**
- * VIGIL v3.0 — Swiss Hardware Instrument Design System
- * Warm unbleached bone ground, crisp chalk ledger surfaces, 1px warm graphite hairlines,
- * deep iron-black ink, and one locked Signal Vermilion brand accent.
+ * VIGIL v4.0 — Native Flagship Finance Design System
+ * Pure crisp white canvas, soft cool-neutral pill controls, razor-thin hairlines,
+ * deep obsidian ink, one locked Cobalt brand accent (#0052FF), and true semantic
+ * market/risk colors strictly reserved for charts and risk scoring.
  */
 object VigilColors {
-    val Ground = Color(0xFFF4F0E6)           // Warm unbleached bone paper
-    val Surface = Color(0xFFFDFBF7)          // Crisp chalk ledger plate
-    val SurfaceSubtle = Color(0xFFECE6DA)    // Warm pressed paper tint
-    val Border = Color(0xFFDDD6C8)           // 1px warm graphite hairline
-    val Divider = Color(0xFFE7E1D5)          // Fine internal ledger rule
+    val Ground = Color(0xFFFFFFFF)           // Pure crisp white canvas
+    val Surface = Color(0xFFFFFFFF)          // Full-bleed white surface
+    val SurfaceSubtle = Color(0xFFF3F4F6)    // Soft cool-neutral input/pill fill
+    val SurfaceMuted = Color(0xFFE8EAEE)     // Segmented control track
+    val Border = Color(0xFFE5E7EB)           // Crisp hairline outline
+    val Divider = Color(0xFFEDF0F3)          // Ultra-thin edge-to-edge list divider
 
-    val TextPrimary = Color(0xFF111418)      // Deep iron-black ink (>14:1 contrast)
-    val TextSecondary = Color(0xFF5A5F66)    // Warm slate (>5.5:1 contrast)
-    val TextMuted = Color(0xFF847E74)        // Warm archival taupe
+    val TextPrimary = Color(0xFF0A0B0D)      // Deep obsidian ink (>18:1 contrast)
+    val TextSecondary = Color(0xFF5B616E)    // Neutral slate (>6:1 contrast)
+    val TextMuted = Color(0xFF8A919E)        // Quiet secondary caption
 
-    // Locked Brand Accent: Signal Vermilion
-    val Accent = Color(0xFFE03E1A)
-    val AccentContainer = Color(0xFFFDECE8)
-    val InkButton = Color(0xFF111418)
-    val InkButtonText = Color(0xFFFDFBF7)
+    // Locked Brand Accent: Flagship Cobalt
+    val Accent = Color(0xFF0052FF)
+    val AccentContainer = Color(0xFFEBF2FF)
+    val InkButton = Color(0xFF0A0B0D)
+    val InkButtonText = Color(0xFFFFFFFF)
 
-    // Semantic Risk States (used strictly for risk badges & market telemetry)
-    val Safe = Color(0xFF0D7A4E)
-    val SafeContainer = Color(0xFFE3F2EB)
-    val Caution = Color(0xFFA86100)
-    val CautionContainer = Color(0xFFFAF0D7)
-    val Danger = Color(0xFFC9242B)
-    val DangerContainer = Color(0xFFFCE8E9)
+    // Physical Hardware Pass Card (Seeker Pass only)
+    val HardwareTop = Color(0xFF151821)
+    val HardwareBottom = Color(0xFF0B0D12)
+    val HardwareBorder = Color(0xFF282E3D)
+    val HardwareGuardianTop = Color(0xFF0E1D19)
+    val HardwareGuardianBottom = Color(0xFF081210)
+    val HardwareGuardianBorder = Color(0xFF1E4D3E)
 
-    // Compatibility aliases so ViewModel/components stay cleanly named
+    // Semantic Market & Risk States
+    val Safe = Color(0xFF00A854)
+    val SafeContainer = Color(0xFFE8F7EE)
+    val Caution = Color(0xFFD97706)
+    val CautionContainer = Color(0xFFFEF3C7)
+    val Danger = Color(0xFFE11D48)
+    val DangerContainer = Color(0xFFFFE4E6)
+
+    // Compatibility aliases
     val Emerald = Safe
     val EmeraldContainer = SafeContainer
     val Amber = Caution
@@ -53,9 +63,9 @@ object VigilColors {
 
 object VigilFonts {
     val Display = FontFamily(
-        Font(R.font.space_grotesk_500, FontWeight.Medium),
-        Font(R.font.space_grotesk_600, FontWeight.SemiBold),
-        Font(R.font.space_grotesk_700, FontWeight.Bold),
+        Font(R.font.plus_jakarta_500, FontWeight.Medium),
+        Font(R.font.plus_jakarta_600, FontWeight.SemiBold),
+        Font(R.font.plus_jakarta_700, FontWeight.Bold),
     )
     val Sans = FontFamily(
         Font(R.font.plus_jakarta_400, FontWeight.Normal),
@@ -72,11 +82,11 @@ object VigilFonts {
 
 private val VigilLightColorScheme = lightColorScheme(
     primary = VigilColors.Accent,
-    onPrimary = VigilColors.Surface,
+    onPrimary = Color.White,
     primaryContainer = VigilColors.AccentContainer,
     onPrimaryContainer = VigilColors.Accent,
     secondary = VigilColors.InkButton,
-    onSecondary = VigilColors.Surface,
+    onSecondary = Color.White,
     secondaryContainer = VigilColors.SurfaceSubtle,
     onSecondaryContainer = VigilColors.TextPrimary,
     background = VigilColors.Ground,
@@ -88,23 +98,24 @@ private val VigilLightColorScheme = lightColorScheme(
     outline = VigilColors.Border,
     outlineVariant = VigilColors.Divider,
     error = VigilColors.Danger,
-    onError = VigilColors.Surface,
+    onError = Color.White,
 )
 
 private val VigilTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = VigilFonts.Mono,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = VigilFonts.Display,
+        fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
         lineHeight = 40.sp,
-        letterSpacing = (-1.0).sp,
+        letterSpacing = (-1.1).sp,
+        fontFeatureSettings = "tnum",
     ),
     headlineMedium = TextStyle(
         fontFamily = VigilFonts.Display,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.5).sp,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.6).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = VigilFonts.Display,
@@ -116,8 +127,8 @@ private val VigilTypography = Typography(
     titleMedium = TextStyle(
         fontFamily = VigilFonts.Display,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
         letterSpacing = (-0.2).sp,
     ),
     bodyLarge = TextStyle(
@@ -139,11 +150,10 @@ private val VigilTypography = Typography(
         lineHeight = 17.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = VigilFonts.Mono,
+        fontFamily = VigilFonts.Sans,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.6.sp,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
     ),
 )
 

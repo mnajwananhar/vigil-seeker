@@ -91,6 +91,20 @@ export function buildOnchainRequest(path: string): { url: string; headers: Recor
   };
 }
 
+function resolveLogoUrl(rawUrl: unknown, tokenAddress: string): string | null {
+  const s = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  if (s.startsWith("https://coin-images.coingecko.com/")) {
+    return s;
+  }
+  if (tokenAddress && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(tokenAddress)) {
+    return `https://dd.dexscreener.com/ds-data/tokens/solana/${tokenAddress}.png`;
+  }
+  if (s.startsWith("http://") || s.startsWith("https://")) {
+    return s;
+  }
+  return null;
+}
+
 function toNum(v: unknown, fallback = 0): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
@@ -138,7 +152,7 @@ function parsePoolResource(
   const name: string = tokenRes?.attributes?.name ?? rawName;
   const dexName: string = dexRes?.attributes?.name ?? dexId ?? "Solana DEX";
   const coingeckoCoinId: string | null = tokenRes?.attributes?.coingecko_coin_id ?? null;
-  const imageUrl: string | null = tokenRes?.attributes?.image_url ?? null;
+  const imageUrl: string | null = resolveLogoUrl(tokenRes?.attributes?.image_url, tokenAddress);
 
   const priceUsd = toNum(attr.base_token_price_usd);
   const priceChange5m = toNum(attr.price_change_percentage?.m5);
@@ -159,6 +173,8 @@ function parsePoolResource(
   }
 
   const assessment = assessPoolRisk({
+    tokenAddress,
+    symbol,
     liquidityUsd,
     volume24hUsd,
     fdvUsd,
@@ -228,6 +244,10 @@ export async function fetchMarketOverview(): Promise<{ data: MarketOverview; cac
       jupChange24h: jup ? toNum(jup.price_change_percentage_24h) : null,
       bonkPriceUsd: bonk ? toNum(bonk.current_price) : null,
       bonkChange24h: bonk ? toNum(bonk.price_change_percentage_24h) : null,
+      solImageUrl: typeof sol?.image === "string" ? sol.image : null,
+      skrImageUrl: typeof skr?.image === "string" ? skr.image : null,
+      jupImageUrl: typeof jup?.image === "string" ? jup.image : null,
+      bonkImageUrl: typeof bonk?.image === "string" ? bonk.image : null,
       updatedAt: new Date().toISOString(),
       source: getConfig().tier,
       attribution: ATTRIBUTION,
@@ -348,6 +368,8 @@ export async function fetchTokenAudit(
         : null;
 
     const assessment = assessPoolRisk({
+      tokenAddress: clean,
+      symbol: tokenRes.attributes?.symbol ?? primaryPool?.symbol,
       liquidityUsd: totalLiquidityUsd || primaryPool?.liquidityUsd || 0,
       volume24hUsd,
       fdvUsd,
@@ -388,7 +410,7 @@ export async function fetchTokenAudit(
       tokenAddress: clean,
       symbol: tokenRes.attributes?.symbol ?? primaryPool?.symbol ?? "TOKEN",
       name: tokenRes.attributes?.name ?? primaryPool?.name ?? clean,
-      imageUrl: tokenRes.attributes?.image_url ?? null,
+      imageUrl: resolveLogoUrl(tokenRes.attributes?.image_url, clean),
       priceUsd,
       coingeckoGlobalPriceUsd,
       dexSpreadPct,
@@ -437,10 +459,10 @@ export async function searchSolanaPools(query: string): Promise<PoolRadarItem[]>
 
 export async function fetchMultiTokenMetrics(
   mints: string[]
-): Promise<Map<string, { symbol: string; name: string; priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; coingeckoCoinId: string | null }>> {
+): Promise<Map<string, { symbol: string; name: string; imageUrl: string | null; priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; coingeckoCoinId: string | null }>> {
   const result = new Map<
     string,
-    { symbol: string; name: string; priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; coingeckoCoinId: string | null }
+    { symbol: string; name: string; imageUrl: string | null; priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; coingeckoCoinId: string | null }
   >();
   const clean = mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)).slice(0, 30);
   if (clean.length === 0) return result;
@@ -461,6 +483,7 @@ export async function fetchMultiTokenMetrics(
         {
           symbol: String(a.symbol ?? addr.slice(0, 4)),
           name: String(a.name ?? a.symbol ?? addr),
+          imageUrl: resolveLogoUrl(a.image_url, addr),
           priceUsd: toNum(a.price_usd),
           liquidityUsd: toNum(a.total_reserve_in_usd),
           volume24hUsd: toNum(a.volume_usd?.h24),

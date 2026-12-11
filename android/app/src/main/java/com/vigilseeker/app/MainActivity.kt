@@ -11,22 +11,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -87,90 +83,85 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                 ) { innerPadding ->
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding),
                     ) {
-                        state.statusBanner?.let { banner ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(VigilColors.InkButton)
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(VigilColors.Accent),
-                                )
-                                Text(
-                                    text = banner,
-                                    color = VigilColors.Surface,
-                                    fontSize = 12.sp,
-                                    fontFamily = VigilFonts.Mono,
-                                )
-                            }
+                        when (state.activeTab) {
+                            VigilTab.RADAR -> RadarScreen(
+                                state = state,
+                                onSearchChange = viewModel::updateSearchQuery,
+                                onSearchSubmit = viewModel::submitSearch,
+                                onFilterSelect = viewModel::setRiskFilter,
+                                onRefresh = { viewModel.refreshRadar(fromShake = false) },
+                                onSelectPool = viewModel::openPoolDetail,
+                                onQuickAuditMint = viewModel::openTokenAudit,
+                            )
+
+                            VigilTab.PORTFOLIO -> PortfolioScreen(
+                                state = state,
+                                onConnect = { viewModel.connectWallet(this@MainActivity) },
+                                onDisconnect = viewModel::disconnectWallet,
+                                onRefreshWallet = { viewModel.refreshWalletState() },
+                                onRequestAirdrop = viewModel::requestDevnetAirdrop,
+                                onSignPortfolioAttestation = {
+                                    val top = state.pools.firstOrNull()
+                                    viewModel.signRiskMessage(
+                                        host = this@MainActivity,
+                                        tokenSymbol = top?.symbol ?: "SOL",
+                                        riskScore = top?.riskScore ?: 0,
+                                        riskLevel = top?.riskLevel ?: RiskLevel.LOW,
+                                    )
+                                },
+                                onStampOnChainMemo = {
+                                    val top = state.pools.firstOrNull()
+                                    viewModel.stampOnChainMemo(
+                                        host = this@MainActivity,
+                                        tokenSymbol = top?.symbol ?: "SOL",
+                                        riskScore = top?.riskScore ?: 0,
+                                        riskLevel = top?.riskLevel ?: RiskLevel.LOW,
+                                    )
+                                },
+                                onXrayAddressChange = viewModel::updateXrayInput,
+                                onRunXray = viewModel::scanWalletXray,
+                                onInspectHoldingMint = viewModel::openTokenAudit,
+                            )
+
+                            VigilTab.GUARDS -> GuardsScreen(
+                                state = state,
+                                onAddAlert = viewModel::addGuardAlert,
+                                onToggleAlert = viewModel::toggleGuardAlert,
+                                onDeleteAlert = viewModel::deleteGuardAlert,
+                                onTestNotification = viewModel::testGuardNotification,
+                            )
+
+                            VigilTab.SEEKER -> SeekerScreen(
+                                state = state,
+                                onToggleSeekerPreview = viewModel::toggleSeekerPreview,
+                                onSaveProxyUrl = viewModel::updateProxyUrl,
+                                onRecheckSgt = { viewModel.refreshWalletState() },
+                                onPinWidget = viewModel::requestPinHomeWidget,
+                            )
                         }
 
-                        Box(modifier = Modifier.weight(1f)) {
-                            when (state.activeTab) {
-                                VigilTab.RADAR -> RadarScreen(
-                                    state = state,
-                                    onSearchChange = viewModel::updateSearchQuery,
-                                    onSearchSubmit = viewModel::submitSearch,
-                                    onFilterSelect = viewModel::setRiskFilter,
-                                    onRefresh = { viewModel.refreshRadar(fromShake = false) },
-                                    onSelectPool = viewModel::openPoolDetail,
-                                    onQuickAuditMint = viewModel::openTokenAudit,
-                                )
-
-                                VigilTab.PORTFOLIO -> PortfolioScreen(
-                                    state = state,
-                                    onConnect = { viewModel.connectWallet(this@MainActivity) },
-                                    onDisconnect = viewModel::disconnectWallet,
-                                    onRefreshWallet = { viewModel.refreshWalletState() },
-                                    onRequestAirdrop = viewModel::requestDevnetAirdrop,
-                                    onSignPortfolioAttestation = {
-                                        val top = state.pools.firstOrNull()
-                                        viewModel.signRiskMessage(
-                                            host = this@MainActivity,
-                                            tokenSymbol = top?.symbol ?: "SOL",
-                                            riskScore = top?.riskScore ?: 0,
-                                            riskLevel = top?.riskLevel ?: RiskLevel.LOW,
-                                        )
-                                    },
-                                    onStampOnChainMemo = {
-                                        val top = state.pools.firstOrNull()
-                                        viewModel.stampOnChainMemo(
-                                            host = this@MainActivity,
-                                            tokenSymbol = top?.symbol ?: "SOL",
-                                            riskScore = top?.riskScore ?: 0,
-                                            riskLevel = top?.riskLevel ?: RiskLevel.LOW,
-                                        )
-                                    },
-                                    onXrayAddressChange = viewModel::updateXrayInput,
-                                    onRunXray = viewModel::scanWalletXray,
-                                    onInspectHoldingMint = viewModel::openTokenAudit,
-                                )
-
-                                VigilTab.GUARDS -> GuardsScreen(
-                                    state = state,
-                                    onAddAlert = viewModel::addGuardAlert,
-                                    onToggleAlert = viewModel::toggleGuardAlert,
-                                    onDeleteAlert = viewModel::deleteGuardAlert,
-                                    onTestNotification = viewModel::testGuardNotification,
-                                )
-
-                                VigilTab.SEEKER -> SeekerScreen(
-                                    state = state,
-                                    onToggleSeekerPreview = viewModel::toggleSeekerPreview,
-                                    onSaveProxyUrl = viewModel::updateProxyUrl,
-                                    onRecheckSgt = { viewModel.refreshWalletState() },
-                                    onPinWidget = viewModel::requestPinHomeWidget,
+                        // Floating native toast pill at bottom (NEVER shifts screen layout!)
+                        state.statusBanner?.let { banner ->
+                            Surface(
+                                color = VigilColors.InkButton,
+                                shape = RoundedCornerShape(999.dp),
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                            ) {
+                                Text(
+                                    text = banner,
+                                    color = Color.White,
+                                    fontFamily = VigilFonts.Sans,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                                 )
                             }
                         }
