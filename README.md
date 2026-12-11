@@ -23,8 +23,8 @@
 
 - **Installable Signed Android APK (`2.41 MB` R8-optimized native release with Liquid-Glass UI, Coil real token logos, official DEX & CoinGecko/GeckoTerminal brand icons, brushed titanium Seeker Pass art, custom fonts & native vector icons):**  
   Included at [`release/vigil-seeker-v4.0.0.apk`](release/vigil-seeker-v4.0.0.apk) *(attach to your GitHub Release before submitting on Superteam Earn)*.
-- **Full Feature-by-Feature Launch Film (`1920x1080`, 30fps BT.709 H.264, `2m 08s`, `36.6 MB`, Live Emulator + Fake Wallet, `-14.2 LUFS` Broadcast Audio):**  
-  Included at [`demo/vigil-seeker-demo.mp4`](demo/vigil-seeker-demo.mp4) *(10-act dark-to-light cinema launch film with zoom-on-tap camera choreography, 1-shot glass tap ripples, word-by-word Whisper-synced subtitles, local Qwen3-TTS narration, and real studio audio following true user hierarchy from Home Screen app icon through native frosted-glass 4×2 Home Widget payoff)*.
+- **Full Feature-by-Feature Launch Film (`1920x1080`, 30fps BT.709 H.264, `2m 51s`, `33.8 MB`, Live Emulator + Fake Wallet, `-14.0 LUFS` Broadcast Audio):**  
+  Included at [`demo/vigil-seeker-demo.mp4`](demo/vigil-seeker-demo.mp4) *(10-act dark-to-light editorial walkthrough film in `Instrument Serif` + `Plus Jakarta Sans` explaining every tab, feature, and button with full uncropped handset framing, 3 selective gentle focuses, 1-shot tap ripples, local Qwen3-TTS narration, and 100% Whisper word-synced subtitles from Home Screen icon launch through frosted-glass 4×2 Home Widget payoff)*.
 
 ---
 
