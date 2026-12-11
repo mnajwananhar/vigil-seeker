@@ -50,6 +50,7 @@ import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.ui.components.CoinGeckoAttributionFooter
 import com.vigilseeker.app.ui.components.Formatters
 import com.vigilseeker.app.ui.components.TokenLogo
+import com.vigilseeker.app.ui.components.vigilGlass
 import com.vigilseeker.app.ui.theme.VigilColors
 import com.vigilseeker.app.ui.theme.VigilFonts
 
@@ -67,10 +68,8 @@ fun SeekerScreen(
     val isPreviewOnly = state.sgt.previewModeEnabled && !state.sgt.hasOnChainSgt && !state.sgt.isSeekerHardware
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.White),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 116.dp),
     ) {
         // 1. Clean Header
         item {
@@ -237,13 +236,15 @@ fun SeekerScreen(
             }
         }
 
-        // 3. Clean Retail Settings Rows
+        // 3. Frosted Glass Pin Home Screen Widget Card
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .vigilGlass(shape = RoundedCornerShape(20.dp), elevation = 8.dp)
                     .clickable { onPinWidget() }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -283,19 +284,16 @@ fun SeekerScreen(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 74.dp, end = 20.dp),
-                color = VigilColors.Divider,
-                thickness = 0.75.dp,
-            )
         }
 
-        // 4. Clean Token-2022 SGT Verification Summary
+        // 4. Frosted Glass Token-2022 SGT Verification Summary
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .vigilGlass(shape = RoundedCornerShape(20.dp), elevation = 8.dp)
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -327,17 +325,21 @@ fun SeekerScreen(
                     valueColor = VigilColors.Safe,
                 )
             }
-            HorizontalDivider(color = VigilColors.Divider, thickness = 0.75.dp)
         }
 
-        // 5. Quarantined Collapsible "Developer & Proxy" Disclosure (keeps primary screen 100% consumer-clean!)
+        // 5. Frosted Glass Collapsible "Developer & proxy" Card
         item {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .vigilGlass(shape = RoundedCornerShape(20.dp), elevation = 8.dp),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { devExpanded = !devExpanded }
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 15.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -370,7 +372,7 @@ fun SeekerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
+                            .padding(horizontal = 16.dp)
                             .padding(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -462,7 +464,6 @@ fun SeekerScreen(
                     }
                 }
             }
-            HorizontalDivider(color = VigilColors.Divider, thickness = 0.75.dp)
         }
 
         item { CoinGeckoAttributionFooter() }

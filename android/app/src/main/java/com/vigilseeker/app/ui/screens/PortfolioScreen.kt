@@ -50,6 +50,8 @@ import com.vigilseeker.app.ui.components.CoinGeckoAttributionFooter
 import com.vigilseeker.app.ui.components.Formatters
 import com.vigilseeker.app.ui.components.SafetyBadge
 import com.vigilseeker.app.ui.components.TokenLogo
+import com.vigilseeker.app.ui.components.vigilGlass
+import com.vigilseeker.app.ui.components.vigilGlassPill
 import com.vigilseeker.app.ui.theme.VigilColors
 import com.vigilseeker.app.ui.theme.VigilFonts
 
@@ -74,10 +76,8 @@ fun PortfolioScreen(
     val isViewingExternal = xray != null && xray.address != state.walletAddress
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.White),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 116.dp),
     ) {
         // 1. Clean Top Header + Connected Wallet Pill
         item {
@@ -101,8 +101,7 @@ fun PortfolioScreen(
                     ) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(VigilColors.SurfaceSubtle)
+                                .vigilGlassPill(elevation = 3.dp)
                                 .clickable { onRefreshWallet() }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -138,12 +137,14 @@ fun PortfolioScreen(
             }
         }
 
-        // 2. Clean Balance Hero + 4 Distinct Circular Actions (Zero Duplicate Actions!)
+        // 2. Frosted Liquid-Glass Balance Hero + 4 Circular Actions
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .vigilGlass(shape = RoundedCornerShape(26.dp), elevation = 12.dp)
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (!connected && xray == null) {
@@ -305,14 +306,14 @@ fun PortfolioScreen(
             }
         }
 
-        item { HorizontalDivider(color = VigilColors.Divider, thickness = 0.75.dp) }
-
-        // 3. Mainnet Portfolio X-Ray Input Bar (Single Try toly.sol + Clear × Button)
+        // 3. Frosted Glass Mainnet Portfolio X-Ray Bar
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .vigilGlass(shape = RoundedCornerShape(22.dp), elevation = 8.dp)
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -460,11 +461,6 @@ fun PortfolioScreen(
                     holding = holding,
                     onTap = { if (!holding.isNativeSol) onInspectHoldingMint(holding.mint) },
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 72.dp, end = 20.dp),
-                    color = VigilColors.Divider,
-                    thickness = 0.75.dp,
-                )
             }
         }
 
@@ -487,11 +483,6 @@ fun PortfolioScreen(
                     onOpenExplorer = { url ->
                         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                     },
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                    color = VigilColors.Divider,
-                    thickness = 0.75.dp,
                 )
             }
         }
@@ -555,8 +546,10 @@ private fun HoldingRow(holding: WalletHoldingXray, onTap: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 5.dp)
+            .vigilGlass(shape = RoundedCornerShape(18.dp), elevation = 5.dp)
             .clickable(enabled = !holding.isNativeSol) { onTap() }
-            .padding(horizontal = 20.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -631,7 +624,9 @@ private fun AttestationRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 13.dp),
+            .padding(horizontal = 20.dp, vertical = 5.dp)
+            .vigilGlass(shape = RoundedCornerShape(18.dp), elevation = 5.dp)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(

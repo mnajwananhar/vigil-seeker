@@ -1,9 +1,9 @@
-# VIGIL v4.0 — On-Chain Liquidity & Rug-Radar Companion for Solana Seeker
+# VIGIL v4.1 — Liquid-Glass On-Chain Liquidity & Rug-Radar Companion for Solana Seeker
 
 > **Track:** Long Tail Hackathon — Seeker Mobile Apps with CoinGecko Data  
 > **Built natively for Android & Solana Seeker** from the official Solana Mobile `kotlin-compose-minimal` template (`Kotlin`, `Jetpack Compose`, `Coil`, `Seeker Connect 0.2.0`).
 
-**VIGIL v4.0** turns a Solana Seeker phone into a pocket-ready **Solana DEX liquidity & rug-risk radar** crafted in a crisp, native mobile finance design system (`#FFFFFF` full-bleed canvas, Deep Cobalt `#0052FF` accent, tabular `Plus Jakarta Sans`, **100% live CoinGecko/GeckoTerminal/DexScreener token logos + real DEX micro-badges**, **custom semantic vector safety icons**, official **CoinGecko & GeckoTerminal brand attribution marks**, and a **brushed anodized titanium Solana Seeker Pass** card). Launch straight into live Solana Markets to inspect CoinGecko & GeckoTerminal telemetry driving a unified **0–100 Safety Score Engine**, **interactive touch-scrubbing `1H` | `24H` | `7D` OHLCV area charts**, a **CoinGecko Global vs Solana DEX price-spread detector**, a **live Solana Mainnet Portfolio X-Ray**, **native Seeker Connect (MWA 2.0)** Base58 signing & Devnet SPL Memo stamping, **deduplicated heads-up Android alerts with a custom Cobalt V-shield icon + threat haptics + shake-to-refresh**, on-chain **Token-2022 Seeker Genesis Token (SGT)** verification, and a pinnable **4×2 Android Home Screen Widget** with circular `SOL` & `SKR` logos and top-risk alert strip.
+**VIGIL v4.1** turns a Solana Seeker phone into a pocket-ready **Solana DEX liquidity & rug-risk radar** crafted in a luminous **Liquid-Glass** native mobile finance design system (pearl-glacier atmospheric mist canvas, translucent `vigilGlass` frosted cards with specular top-left light rims, floating frosted bottom dock with scroll-edge fade mist, editorial Cobalt hairline underline tabs, Deep Cobalt `#0052FF` accent, tabular `Plus Jakarta Sans`, **100% live CoinGecko/GeckoTerminal/DexScreener token logos + real DEX micro-badges**, **custom semantic vector safety icons**, official **CoinGecko & GeckoTerminal brand attribution marks**, and a **brushed anodized titanium Solana Seeker Pass** card). Launch straight into live Solana Markets to inspect CoinGecko & GeckoTerminal telemetry driving a unified **0–100 Safety Score Engine**, **interactive touch-scrubbing `1H` | `24H` | `7D` OHLCV area charts**, a **CoinGecko Global vs Solana DEX price-spread detector**, a **live Solana Mainnet Portfolio X-Ray**, **native Seeker Connect (MWA 2.0)** Base58 signing & Devnet SPL Memo stamping, a **Liquid-Glass Alert Trigger Studio** with live spot delta + one-thumb presets + **`Send ping`** heads-up Android alerts (custom Cobalt V-shield icon + threat haptics + shake-to-refresh), on-chain **Token-2022 Seeker Genesis Token (SGT)** verification, and a pinnable **frosted translucent glass 4×2 Android Home Screen Widget** with circular `SOL` & `SKR` logos and top-risk alert strip.
 
 ---
 
@@ -21,10 +21,10 @@
 
 ## Installable APK & Demo Video
 
-- **Installable Signed Android APK (`2.4 MB` R8-optimized native release with Coil real token logos, official DEX & CoinGecko/GeckoTerminal brand icons, brushed titanium Seeker Pass art, custom fonts & native vector icons):**  
+- **Installable Signed Android APK (`2.41 MB` R8-optimized native release with Liquid-Glass UI, Coil real token logos, official DEX & CoinGecko/GeckoTerminal brand icons, brushed titanium Seeker Pass art, custom fonts & native vector icons):**  
   Included at [`release/vigil-seeker-v4.0.0.apk`](release/vigil-seeker-v4.0.0.apk) *(attach to your GitHub Release before submitting on Superteam Earn)*.
-- **Full Feature-by-Feature Demo Video (`1920x1080`, `2m 13s`, Live Emulator + Fake Wallet, `-14 LUFS` Studio Audio):**  
-  Included at [`demo/vigil-seeker-demo.mp4`](demo/vigil-seeker-demo.mp4) *(10 scenes following true user flow: tap VIGIL app icon -> Markets -> Filters & BONK Scan -> JUP OHLCV Scrub & Spread -> Mainnet Portfolio X-Ray -> Seeker Connect MWA -> Alerts & Heads-Up Notification -> Brushed Titanium Seeker Pass & Pin Widget -> Pinned 4×2 Home Screen Widget payoff)*.
+- **Full Feature-by-Feature Storytelling Demo Video (`1920x1080`, 30fps BT.709 H.264, `2m 35s`, `41.1 MB`, Live Emulator + Fake Wallet, `-14.2 LUFS` Broadcast Audio):**  
+  Included at [`demo/vigil-seeker-demo.mp4`](demo/vigil-seeker-demo.mp4) *(10-act asymmetric 3D storytelling film with pixel-locked UI spotlights, calm narration, real studio music & Foley SFX, following true user hierarchy from Home Screen app icon -> Markets -> Filters & BONK Scan -> JUP OHLCV Scrub & Spread -> Mainnet Portfolio X-Ray -> Seeker Connect MWA -> Liquid-Glass Alert Studio & V-Shield Heads-Up Notification -> Brushed Titanium Seeker Pass & native `Add to home screen` -> Frosted-Glass 4×2 Home Screen Widget payoff)*.
 
 ---
 
@@ -110,12 +110,12 @@ cd android
 adb install -r -g app/build/outputs/apk/release/app-release.apk
 ```
 
-### 3. Test All v4.0 Features on Emulator + Fake Wallet
+### 3. Test All v4.1 Features on Emulator + Fake Wallet
 1. Install Fake Wallet: `npx solana-mobile@latest device install fakewallet --grant`
-2. Open **VIGIL** → **Seeker** tab → tap **Pin Live Radar Widget to Home Screen** → test live `REFRESH` and 1-tap launch from Android home screen.
-3. On **Radar**, scroll live Solana pools, search `BONK`, and tap `JUP` → switch `1H` / `24H` / `7D` → **drag across the OHLCV chart to scrub candles** → inspect the **CoinGecko Global vs Solana DEX Spread** bar → tap **Arm -10% Drop Guard Alert**.
-4. On **Wallet & X-Ray**, tap **Demo: toly.sol** to run a live Solana Mainnet SPL Portfolio X-Ray → tap any holding (e.g., `MUSK`) to open its Risk Dossier. Then tap **Connect with Seeker** → approve in Fake Wallet → tap **Sign Risk Attestation Message (MWA)**.
-5. On **Guards**, tap **Test Alert & Haptic** to trigger a real Android heads-up notification; on **Seeker**, inspect SGT Token-2022 status, live `SKR` price, and toggle **Preview Seeker Guardian (Emulator)**.
+2. Open **VIGIL** from the Android launcher → on **Markets**, switch the editorial underline filters (`All` / `Safe` / `Caution` / `High Risk`), search `BONK`, and tap `JUP` → switch `1H` / `24H` / `7D` → **drag across the OHLCV chart to scrub candles** → inspect the **CoinGecko Global vs Solana DEX Spread** bar → tap **Set -10% price alert**.
+3. On **Wallet**, tap **Try toly.sol** to run a live Solana Mainnet SPL Portfolio X-Ray → tap any flagged holding (e.g., `MUSK`) to open its Risk Dossier. Then tap **Connect with Seeker** → approve in Fake Wallet → tap **Sign proof** to log a Base58 Risk Attestation.
+4. On **Alerts**, use the Liquid-Glass Trigger Studio (`Price drop` / `Price target` / `Safety risk` editorial underline tabs + one-thumb presets) and tap **Send ping** to trigger a clean native Android heads-up notification with custom Cobalt V-shield + haptics.
+5. On **Seeker**, inspect SGT Token-2022 status, live `SKR` price, toggle **Preview Guardian mode** inside **Developer & proxy** to unlock 12 alert slots on the brushed titanium Seeker Pass, then tap **Pin home screen widget** → confirm **Add to home screen** → test live `Sync` and 1-tap launch from the frosted translucent glass 4×2 Home Widget.
 
 ---
 

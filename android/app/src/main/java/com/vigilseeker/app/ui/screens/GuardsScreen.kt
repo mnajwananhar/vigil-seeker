@@ -1,6 +1,8 @@
 package com.vigilseeker.app.ui.screens
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +27,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -43,16 +44,21 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.GuardAlert
 import com.vigilseeker.app.data.GuardCondition
+import com.vigilseeker.app.ui.components.CoinGeckoAttributionFooter
 import com.vigilseeker.app.ui.components.Formatters
 import com.vigilseeker.app.ui.components.TokenLogo
+import com.vigilseeker.app.ui.components.vigilGlass
+import com.vigilseeker.app.ui.components.vigilGlassPill
 import com.vigilseeker.app.ui.theme.VigilColors
 import com.vigilseeker.app.ui.theme.VigilFonts
+import java.util.Locale
 
 @Composable
 fun GuardsScreen(
@@ -70,13 +76,54 @@ fun GuardsScreen(
         state.pools.associate { it.symbol.uppercase() to (it.imageUrl to it.tokenAddress) }
     }
 
+    // Live spot reference for the active symbol inside the glass trigger studio
+    val liveSpotUsd: Double? = remember(symbolInput, state.market, state.pools) {
+        when (symbolInput.trim().uppercase()) {
+            "SOL", "WSOL" -> state.market.solPriceUsd.takeIf { it > 0 }
+            "SKR" -> state.market.skrPriceUsd
+            "JUP" -> state.market.jupPriceUsd
+            "BONK" -> state.market.bonkPriceUsd
+            else -> state.pools.firstOrNull {
+                it.symbol.equals(symbolInput.trim(), ignoreCase = true)
+            }?.priceUsd
+        }
+    }
+    val parsedThreshold = thresholdInput.toDoubleOrNull()
+    val deltaBadge: Pair<String, Color>? = remember(selectedCondition, liveSpotUsd, parsedThreshold) {
+        when (selectedCondition) {
+            GuardCondition.RISK_ABOVE -> {
+                val r = (parsedThreshold ?: 50.0).toInt().coerceIn(0, 100)
+                val safeFloor = (100 - r).coerceIn(0, 100)
+                "Safety ≤ $safeFloor" to VigilColors.Caution
+            }
+            GuardCondition.PRICE_BELOW, GuardCondition.PRICE_ABOVE -> {
+                if (liveSpotUsd != null && liveSpotUsd > 0 && parsedThreshold != null && parsedThreshold > 0) {
+                    val pct = ((parsedThreshold - liveSpotUsd) / liveSpotUsd) * 100.0
+                    val sign = if (pct >= 0) "+" else ""
+                    val label = String.format(Locale.US, "%s%.1f%% vs spot", sign, pct)
+                    label to if (pct >= 0) VigilColors.Safe else VigilColors.Danger
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    val ctaLabel = remember(symbolInput, selectedCondition, thresholdInput) {
+        val sym = symbolInput.ifBlank { "SOL" }
+        val v = thresholdInput.toDoubleOrNull()
+        when (selectedCondition) {
+            GuardCondition.PRICE_BELOW -> "Watch $sym below ${v?.let { Formatters.price(it) } ?: "$50.00"}"
+            GuardCondition.PRICE_ABOVE -> "Watch $sym above ${v?.let { Formatters.price(it) } ?: "$65.00"}"
+            GuardCondition.RISK_ABOVE -> "Flag $sym risk ≥ ${v?.toInt() ?: 50}"
+        }
+    }
+
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.White),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 72.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 116.dp),
     ) {
-        // 1. Clean Header
+        // 1. Clean Native Header with Glass Capacity Pill & Tactile Bell Ping Action
         item {
             Row(
                 modifier = Modifier
@@ -96,15 +143,11 @@ fun GuardsScreen(
                     )
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (state.sgt.isGuardianUnlocked) VigilColors.SafeContainer
-                                else VigilColors.SurfaceSubtle,
-                            )
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                            .vigilGlassPill(elevation = 2.dp)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            text = "${state.alerts.size} / $maxSlots",
+                            text = "${state.alerts.size} of $maxSlots",
                             style = TextStyle(
                                 fontFamily = VigilFonts.Sans,
                                 fontSize = 11.sp,
@@ -116,103 +159,212 @@ fun GuardsScreen(
                     }
                 }
 
-                Box(
+                // Tactile frosted glass ping button with custom bell-wave vector icon
+                Row(
                     modifier = Modifier
-                        .height(44.dp)
-                        .clickable { onTestNotification() },
-                    contentAlignment = Alignment.Center,
+                        .height(40.dp)
+                        .vigilGlassPill(elevation = 4.dp)
+                        .clickable { onTestNotification() }
+                        .padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(VigilColors.AccentContainer)
-                            .padding(horizontal = 13.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = "Test alert",
-                            fontFamily = VigilFonts.Display,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = VigilColors.Accent,
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_bell_ping),
+                        contentDescription = "Send ping",
+                        tint = VigilColors.Accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Send ping",
+                        fontFamily = VigilFonts.Display,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = VigilColors.Accent,
+                    )
                 }
             }
         }
 
-        // 2. Humanized Alert Composer (Below | Above | Risk)
+        // 2. Frosted Liquid-Glass Trigger Studio (ZERO 3-box grey segmented tabs!)
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 14.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(VigilColors.SurfaceSubtle)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .vigilGlass(shape = RoundedCornerShape(24.dp), elevation = 12.dp)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                // Live Token Spot Strip
+                val symClean = symbolInput.trim().uppercase().ifEmpty { "SOL" }
+                val symMeta = poolLogos[symClean]
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(VigilColors.SurfaceMuted)
-                        .padding(3.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GuardCondition.entries.forEach { cond ->
-                        val selected = cond == selectedCondition
-                        val label = when (cond) {
-                            GuardCondition.PRICE_BELOW -> "Below"
-                            GuardCondition.PRICE_ABOVE -> "Above"
-                            GuardCondition.RISK_ABOVE -> "Risk"
-                        }
-                        Surface(
-                            color = if (selected) Color.White else Color.Transparent,
-                            shape = RoundedCornerShape(8.dp),
-                            shadowElevation = if (selected) 1.dp else 0.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .clickable {
-                                    selectedCondition = cond
-                                    if (cond == GuardCondition.RISK_ABOVE && thresholdInput.contains(".")) {
-                                        thresholdInput = "50"
-                                    } else if (cond != GuardCondition.RISK_ABOVE && thresholdInput == "50") {
-                                        thresholdInput = "50.00"
-                                    }
-                                },
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = label,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TokenLogo(
+                            symbol = symClean,
+                            imageUrl = symMeta?.first,
+                            tokenAddress = symMeta?.second,
+                            size = 34.dp,
+                        )
+                        Column {
+                            Text(
+                                text = symClean,
+                                fontFamily = VigilFonts.Display,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = VigilColors.TextPrimary,
+                            )
+                            Text(
+                                text = liveSpotUsd?.let { "Live spot ${Formatters.price(it)}" } ?: "Custom Solana token",
+                                style = TextStyle(
                                     fontFamily = VigilFonts.Sans,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) VigilColors.TextPrimary else VigilColors.TextSecondary,
-                                )
-                            }
+                                    fontSize = 12.sp,
+                                    fontFeatureSettings = "tnum",
+                                    color = VigilColors.TextSecondary,
+                                ),
+                            )
+                        }
+                    }
+
+                    deltaBadge?.let { (txt, tint) ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(tint.copy(alpha = 0.13f))
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = txt,
+                                style = TextStyle(
+                                    fontFamily = VigilFonts.Sans,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                    color = tint,
+                                ),
+                            )
                         }
                     }
                 }
 
+                // Editorial Hairline Underline Trigger Mode Tabs (Icon + Label + 2.5dp Cobalt indicator — ZERO AI grey box!)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TriggerUnderlineTab(
+                            iconRes = R.drawable.ic_arrow_down,
+                            label = "Price drop",
+                            selected = selectedCondition == GuardCondition.PRICE_BELOW,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                selectedCondition = GuardCondition.PRICE_BELOW
+                                if (liveSpotUsd != null && liveSpotUsd > 0) {
+                                    thresholdInput = formatPresetInput(liveSpotUsd * 0.90)
+                                } else if (thresholdInput == "50") {
+                                    thresholdInput = "50.00"
+                                }
+                            },
+                        )
+                        TriggerUnderlineTab(
+                            iconRes = R.drawable.ic_arrow_up,
+                            label = "Price target",
+                            selected = selectedCondition == GuardCondition.PRICE_ABOVE,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                selectedCondition = GuardCondition.PRICE_ABOVE
+                                if (liveSpotUsd != null && liveSpotUsd > 0) {
+                                    thresholdInput = formatPresetInput(liveSpotUsd * 1.15)
+                                } else if (thresholdInput == "50") {
+                                    thresholdInput = "65.00"
+                                }
+                            },
+                        )
+                        TriggerUnderlineTab(
+                            iconRes = R.drawable.ic_risk_warning,
+                            label = "Safety risk",
+                            selected = selectedCondition == GuardCondition.RISK_ABOVE,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                selectedCondition = GuardCondition.RISK_ABOVE
+                                thresholdInput = "50"
+                            },
+                        )
+                    }
+                    HorizontalDivider(color = VigilColors.Divider, thickness = 1.dp)
+                }
+
+                // Clean Frosted Inline Inputs
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    CleanFieldBox(
-                        label = "Token",
+                    GlassFieldBox(
+                        label = "Asset",
                         value = symbolInput,
                         prefix = null,
                         onValueChange = { symbolInput = it.uppercase().take(12) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(0.9f),
                     )
-                    CleanFieldBox(
-                        label = if (selectedCondition == GuardCondition.RISK_ABOVE) "Risk threshold" else "Target price",
+                    GlassFieldBox(
+                        label = if (selectedCondition == GuardCondition.RISK_ABOVE) "Risk score (0–100)" else "Trigger price",
                         value = thresholdInput,
                         prefix = if (selectedCondition == GuardCondition.RISK_ABOVE) null else "$",
                         onValueChange = { thresholdInput = it },
                         keyboardType = KeyboardType.Decimal,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.1f),
                     )
+                }
+
+                // One-Thumb Quick Offset Presets (real mobile finance UX!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when (selectedCondition) {
+                        GuardCondition.PRICE_BELOW -> {
+                            listOf("-5%" to 0.95, "-10%" to 0.90, "-20%" to 0.80).forEach { (lbl, mult) ->
+                                PresetGlassChip(
+                                    label = lbl,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        val base = liveSpotUsd ?: 58.0
+                                        thresholdInput = formatPresetInput(base * mult)
+                                    },
+                                )
+                            }
+                        }
+                        GuardCondition.PRICE_ABOVE -> {
+                            listOf("+5%" to 1.05, "+15%" to 1.15, "+30%" to 1.30).forEach { (lbl, mult) ->
+                                PresetGlassChip(
+                                    label = lbl,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        val base = liveSpotUsd ?: 58.0
+                                        thresholdInput = formatPresetInput(base * mult)
+                                    },
+                                )
+                            }
+                        }
+                        GuardCondition.RISK_ABOVE -> {
+                            listOf("Caution 35" to "35", "High 50" to "50", "Critical 70" to "70").forEach { (lbl, v) ->
+                                PresetGlassChip(
+                                    label = lbl,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { thresholdInput = v },
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Button(
@@ -224,44 +376,47 @@ fun GuardsScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(999.dp),
+                        .height(50.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = VigilColors.Accent,
                         contentColor = Color.White,
                     ),
                 ) {
                     Text(
-                        text = "Create alert",
+                        text = ctaLabel,
                         fontFamily = VigilFonts.Display,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
 
-        // 3. Full-Bleed Active Alerts List
+        // 3. Active Watchlist Monitors Section Header
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                    .padding(horizontal = 22.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Active alerts",
+                    text = "Active monitors",
                     fontFamily = VigilFonts.Display,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = VigilColors.TextPrimary,
                 )
                 Text(
-                    text = "${state.alerts.count { it.active }} enabled",
+                    text = "${state.alerts.count { it.active }} armed",
                     fontFamily = VigilFonts.Sans,
                     fontSize = 12.sp,
-                    color = VigilColors.TextMuted,
+                    fontWeight = FontWeight.Medium,
+                    color = VigilColors.TextSecondary,
                 )
             }
         }
@@ -271,17 +426,19 @@ fun GuardsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .vigilGlass(shape = RoundedCornerShape(20.dp), elevation = 6.dp)
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "No alerts yet",
+                        text = "No monitors armed yet",
                         style = MaterialTheme.typography.titleMedium,
                         color = VigilColors.TextPrimary,
                     )
                     Text(
-                        text = "Create a price or risk alert above to receive notifications.",
+                        text = "Set a price target or safety floor above for instant Seeker notifications.",
                         style = MaterialTheme.typography.bodySmall,
                         color = VigilColors.TextSecondary,
                     )
@@ -290,25 +447,102 @@ fun GuardsScreen(
         } else {
             items(state.alerts, key = { it.id }) { alert ->
                 val meta = poolLogos[alert.symbol.uppercase()]
-                AlertRow(
+                AlertGlassRow(
                     alert = alert,
                     imageUrl = meta?.first,
                     tokenAddress = meta?.second ?: alert.tokenAddress,
                     onToggle = { onToggleAlert(alert.id) },
                     onDelete = { onDeleteAlert(alert.id) },
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 70.dp, end = 20.dp),
-                    color = VigilColors.Divider,
-                    thickness = 0.75.dp,
-                )
             }
         }
+
+        item { CoinGeckoAttributionFooter() }
+    }
+}
+
+private fun formatPresetInput(v: Double): String = when {
+    v >= 10.0 -> String.format(Locale.US, "%.2f", v)
+    v >= 1.0 -> String.format(Locale.US, "%.3f", v)
+    v >= 0.01 -> String.format(Locale.US, "%.4f", v)
+    else -> String.format(Locale.US, "%.6f", v)
+}
+
+@Composable
+private fun TriggerUnderlineTab(
+    @DrawableRes iconRes: Int,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val fg = if (selected) VigilColors.Accent else VigilColors.TextSecondary
+    Column(
+        modifier = modifier
+            .clickable { onClick() }
+            .padding(top = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(bottom = 10.dp),
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                fontFamily = VigilFonts.Sans,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = fg,
+                maxLines = 1,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.76f)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (selected) VigilColors.Accent else Color.Transparent),
+        )
     }
 }
 
 @Composable
-private fun CleanFieldBox(
+private fun PresetGlassChip(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.72f))
+            .border(0.75.dp, VigilColors.Border, RoundedCornerShape(10.dp))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(
+                fontFamily = VigilFonts.Sans,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+                color = VigilColors.TextSecondary,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun GlassFieldBox(
     label: String,
     value: String,
     prefix: String?,
@@ -318,9 +552,10 @@ private fun CleanFieldBox(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.78f))
+            .border(1.dp, Color(0x180F172A), RoundedCornerShape(14.dp))
+            .padding(horizontal = 13.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
@@ -336,7 +571,7 @@ private fun CleanFieldBox(
                     text = prefix,
                     style = TextStyle(
                         fontFamily = VigilFonts.Display,
-                        fontSize = 15.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = VigilColors.TextMuted,
                     ),
@@ -348,8 +583,8 @@ private fun CleanFieldBox(
                 singleLine = true,
                 textStyle = TextStyle(
                     fontFamily = VigilFonts.Display,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum",
                     color = VigilColors.TextPrimary,
                 ),
@@ -362,7 +597,7 @@ private fun CleanFieldBox(
 }
 
 @Composable
-private fun AlertRow(
+private fun AlertGlassRow(
     alert: GuardAlert,
     imageUrl: String?,
     tokenAddress: String?,
@@ -370,14 +605,16 @@ private fun AlertRow(
     onDelete: () -> Unit,
 ) {
     val conditionText = when (alert.condition) {
-        GuardCondition.PRICE_BELOW -> "Drops below ${Formatters.price(alert.threshold)}"
-        GuardCondition.PRICE_ABOVE -> "Rises above ${Formatters.price(alert.threshold)}"
-        GuardCondition.RISK_ABOVE -> "Risk above ${alert.threshold.toInt()}"
+        GuardCondition.PRICE_BELOW -> "Notify below ${Formatters.price(alert.threshold)}"
+        GuardCondition.PRICE_ABOVE -> "Notify above ${Formatters.price(alert.threshold)}"
+        GuardCondition.RISK_ABOVE -> "Flag if risk reaches ${alert.threshold.toInt()}+"
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 5.dp)
+            .vigilGlass(shape = RoundedCornerShape(18.dp), elevation = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TokenLogo(
@@ -413,7 +650,7 @@ private fun AlertRow(
                 text = conditionText,
                 style = TextStyle(
                     fontFamily = VigilFonts.Sans,
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontFeatureSettings = "tnum",
                     color = VigilColors.TextSecondary,
                 ),
@@ -430,10 +667,10 @@ private fun AlertRow(
                 uncheckedBorderColor = Color.Transparent,
             ),
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(36.dp)
                 .clip(CircleShape)
                 .clickable { onDelete() },
             contentAlignment = Alignment.Center,
@@ -441,8 +678,8 @@ private fun AlertRow(
             Icon(
                 painter = painterResource(R.drawable.ic_close),
                 contentDescription = "Remove alert",
-                tint = VigilColors.TextMuted.copy(alpha = 0.75f),
-                modifier = Modifier.size(16.dp),
+                tint = VigilColors.TextMuted.copy(alpha = 0.78f),
+                modifier = Modifier.size(15.dp),
             )
         }
     }

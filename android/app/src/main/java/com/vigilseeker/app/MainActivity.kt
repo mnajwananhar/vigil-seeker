@@ -16,11 +16,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -39,6 +40,7 @@ import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.VigilTab
 import com.vigilseeker.app.ui.components.TokenAuditSheet
 import com.vigilseeker.app.ui.components.VigilBottomBar
+import com.vigilseeker.app.ui.components.VigilGlassBackdrop
 import com.vigilseeker.app.ui.screens.GuardsScreen
 import com.vigilseeker.app.ui.screens.PortfolioScreen
 import com.vigilseeker.app.ui.screens.RadarScreen
@@ -79,21 +81,14 @@ class MainActivity : ComponentActivity() {
             VigilTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    containerColor = VigilColors.Ground,
-                    bottomBar = {
-                        VigilBottomBar(
-                            activeTab = state.activeTab,
-                            onSelect = viewModel::selectTab,
-                            activeAlertsCount = state.alerts.count { it.active },
-                        )
-                    },
-                ) { innerPadding ->
+                // Full-bleed atmospheric glass backdrop with floating translucent dock
+                Box(modifier = Modifier.fillMaxSize()) {
+                    VigilGlassBackdrop()
+
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(innerPadding),
+                            .statusBarsPadding(),
                     ) {
                         when (state.activeTab) {
                             VigilTab.RADAR -> RadarScreen(
@@ -151,41 +146,52 @@ class MainActivity : ComponentActivity() {
                                 onPinWidget = viewModel::requestPinHomeWidget,
                             )
                         }
+                    }
 
-                        // Clean 1-line floating confirmation pill with vector check icon (auto-dismisses cleanly)
-                        state.statusBanner?.let { banner ->
-                            Surface(
-                                color = VigilColors.InkButton,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, Color(0x22FFFFFF)),
-                                shadowElevation = 8.dp,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    // Sleek 1-line floating confirmation pill cleanly above the floating glass dock
+                    state.statusBanner?.let { banner ->
+                        Surface(
+                            color = VigilColors.InkButton.copy(alpha = 0.94f),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 86.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_check_circle),
-                                        contentDescription = null,
-                                        tint = Color(0xFF4ADE80),
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Text(
-                                        text = banner,
-                                        color = Color.White,
-                                        fontFamily = VigilFonts.Sans,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_check_circle),
+                                    contentDescription = null,
+                                    tint = Color(0xFF4ADE80),
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = banner,
+                                    color = Color.White,
+                                    fontFamily = VigilFonts.Sans,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
+                    }
+
+                    // Floating Liquid-Glass Bottom Navigation Dock
+                    Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                        VigilBottomBar(
+                            activeTab = state.activeTab,
+                            onSelect = viewModel::selectTab,
+                            activeAlertsCount = state.alerts.count { it.active },
+                        )
                     }
 
                     if (state.selectedPool != null || state.tokenAudit != null || state.isAuditingToken || state.auditError != null) {

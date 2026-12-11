@@ -94,7 +94,7 @@ fun TokenAuditSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color.White,
+        containerColor = Color(0xFFF6F9FE),
         contentColor = VigilColors.TextPrimary,
     ) {
         val symbol = audit?.symbol ?: pool?.symbol ?: "TOKEN"
@@ -297,49 +297,55 @@ fun TokenAuditSheet(
                     )
                 }
 
-                // 4. Timeframe Pills
-                Row(
+                // 4. Clean Editorial Hairline Underline Timeframe Tabs (Zero 3-pill AI slop!)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
                 ) {
-                    ChartTimeframe.entries.forEach { tf ->
-                        val selected = tf == activeTimeframe
-                        Box(
-                            modifier = Modifier
-                                .height(48.dp)
-                                .clickable {
-                                    scrubIndex = null
-                                    onSelectTimeframe(tf)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(26.dp),
+                    ) {
+                        ChartTimeframe.entries.forEach { tf ->
+                            val selected = tf == activeTimeframe
+                            Column(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) VigilColors.InkButton else VigilColors.SurfaceSubtle)
-                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                                    .clickable {
+                                        scrubIndex = null
+                                        onSelectTimeframe(tf)
+                                    }
+                                    .padding(top = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
                                     text = tf.label,
-                                    fontFamily = VigilFonts.Sans,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) Color.White else VigilColors.TextSecondary,
+                                    fontFamily = VigilFonts.Display,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) VigilColors.Accent else VigilColors.TextSecondary,
+                                    modifier = Modifier.padding(bottom = 8.dp),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (selected) 26.dp else 0.dp)
+                                        .height(2.5.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(VigilColors.Accent),
                                 )
                             }
                         }
+                        Spacer(Modifier.weight(1f))
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = VigilColors.Accent,
+                            )
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = VigilColors.Accent,
-                        )
-                    }
+                    HorizontalDivider(color = VigilColors.Divider, thickness = 1.dp)
                 }
 
                 // 5. CoinGecko Global vs Solana DEX Spread Bar (Proportional tnum — zero boxy mono!)
@@ -428,8 +434,8 @@ fun TokenAuditSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(bg.copy(alpha = 0.65f))
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(bg)
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {

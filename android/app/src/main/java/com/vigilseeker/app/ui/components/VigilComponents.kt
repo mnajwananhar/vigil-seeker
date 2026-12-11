@@ -24,17 +24,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -531,62 +532,178 @@ fun CoinGeckoAttributionFooter(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Luminous pearl-glacier atmospheric backdrop rendered behind all 4 tabs
+ * so frosted translucent glass plates & the floating glass dock catch genuine light depth.
+ */
+@Composable
+fun VigilGlassBackdrop(modifier: Modifier = Modifier) {
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .background(VigilColors.Ground),
+    ) {
+        val w = size.width
+        val h = size.height
+        // Top-left cool cobalt daylight wash
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(VigilColors.MeshCobalt.copy(alpha = 0.62f), Color.Transparent),
+                center = Offset(w * 0.14f, h * 0.08f),
+                radius = w * 0.88f,
+            ),
+            radius = w * 0.88f,
+            center = Offset(w * 0.14f, h * 0.08f),
+        )
+        // Upper-right glacier mint highlight
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(VigilColors.MeshMint.copy(alpha = 0.52f), Color.Transparent),
+                center = Offset(w * 0.92f, h * 0.24f),
+                radius = w * 0.72f,
+            ),
+            radius = w * 0.72f,
+            center = Offset(w * 0.92f, h * 0.24f),
+        )
+        // Mid-lower periwinkle ambient glow behind the floating frosted glass dock
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(VigilColors.MeshLavender.copy(alpha = 0.58f), Color.Transparent),
+                center = Offset(w * 0.50f, h * 0.88f),
+                radius = w * 0.85f,
+            ),
+            radius = w * 0.85f,
+            center = Offset(w * 0.50f, h * 0.88f),
+        )
+    }
+}
+
+/**
+ * Unified Apple Liquid-Glass surface modifier:
+ * diagonal specular fill + bright top-left glass rim + whisper cool shadow.
+ */
+fun Modifier.vigilGlass(
+    shape: Shape = RoundedCornerShape(22.dp),
+    elevation: Dp = 10.dp,
+    topAlpha: Float = 0.84f,
+    bottomAlpha: Float = 0.66f,
+): Modifier = this
+    .shadow(
+        elevation = elevation,
+        shape = shape,
+        ambientColor = Color(0x160F172A),
+        spotColor = Color(0x180052FF),
+    )
+    .clip(shape)
+    .background(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = topAlpha),
+                Color(0xFFF6F9FF).copy(alpha = bottomAlpha),
+            ),
+        ),
+    )
+    .border(
+        width = 1.dp,
+        brush = Brush.linearGradient(
+            colors = listOf(
+                VigilColors.GlassBorderLight,
+                VigilColors.GlassBorderShade,
+            ),
+        ),
+        shape = shape,
+    )
+
+fun Modifier.vigilGlassPill(elevation: Dp = 4.dp): Modifier =
+    vigilGlass(
+        shape = RoundedCornerShape(999.dp),
+        elevation = elevation,
+        topAlpha = 0.88f,
+        bottomAlpha = 0.70f,
+    )
+
 @Composable
 fun VigilBottomBar(
     activeTab: VigilTab,
     onSelect: (VigilTab) -> Unit,
     activeAlertsCount: Int,
 ) {
-    Surface(
-        color = Color.White,
-        shadowElevation = 0.dp,
+    val dockShape = RoundedCornerShape(30.dp)
+    // Soft Apple-style scroll-edge frost veil so scrolled text melts cleanly behind the floating glass dock
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        VigilColors.Ground.copy(alpha = 0.86f),
+                        VigilColors.Ground.copy(alpha = 0.96f),
+                    ),
+                ),
+            )
+            .navigationBarsPadding()
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = VigilColors.Divider, thickness = 0.75.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                VigilTab.entries.forEach { tab ->
-                    val selected = tab == activeTab
-                    val fg = if (selected) VigilColors.Accent else VigilColors.TextMuted
-                    val iconRes = when (tab) {
-                        VigilTab.RADAR -> R.drawable.ic_nav_radar
-                        VigilTab.PORTFOLIO -> R.drawable.ic_nav_wallet
-                        VigilTab.GUARDS -> R.drawable.ic_nav_guards
-                        VigilTab.SEEKER -> R.drawable.ic_nav_seeker
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelect(tab) }
-                            .padding(vertical = 4.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(iconRes),
-                            contentDescription = tab.label,
-                            tint = fg,
-                            modifier = Modifier.size(22.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .vigilGlass(
+                    shape = dockShape,
+                    elevation = 16.dp,
+                    topAlpha = 0.95f,
+                    bottomAlpha = 0.88f,
+                )
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VigilTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                val fg = if (selected) VigilColors.Accent else VigilColors.TextSecondary
+                val iconRes = when (tab) {
+                    VigilTab.RADAR -> R.drawable.ic_nav_radar
+                    VigilTab.PORTFOLIO -> R.drawable.ic_nav_wallet
+                    VigilTab.GUARDS -> R.drawable.ic_nav_guards
+                    VigilTab.SEEKER -> R.drawable.ic_nav_seeker
+                }
+                val itemShape = RoundedCornerShape(22.dp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .clip(itemShape)
+                        .then(
+                            if (selected) {
+                                Modifier
+                                    .background(VigilColors.Accent.copy(alpha = 0.11f))
+                                    .border(0.75.dp, VigilColors.Accent.copy(alpha = 0.22f), itemShape)
+                            } else {
+                                Modifier
+                            },
                         )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = tab.label,
-                            color = fg,
-                            fontFamily = VigilFonts.Sans,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                        .clickable { onSelect(tab) }
+                        .padding(vertical = 4.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = tab.label,
+                        tint = fg,
+                        modifier = Modifier.size(21.dp),
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = tab.label,
+                        color = fg,
+                        fontFamily = VigilFonts.Sans,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

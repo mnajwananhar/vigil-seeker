@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -54,6 +54,8 @@ import com.vigilseeker.app.ui.components.Formatters
 import com.vigilseeker.app.ui.components.MiniSparkline
 import com.vigilseeker.app.ui.components.SafetyBadge
 import com.vigilseeker.app.ui.components.TokenLogo
+import com.vigilseeker.app.ui.components.vigilGlass
+import com.vigilseeker.app.ui.components.vigilGlassPill
 import com.vigilseeker.app.ui.theme.VigilColors
 import com.vigilseeker.app.ui.theme.VigilFonts
 
@@ -79,12 +81,10 @@ fun RadarScreen(
     val solUp = state.market.solChange24h >= 0
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.White),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 116.dp),
     ) {
-        // 1. Clean Native Header
+        // 1. Clean Native Header over Atmospheric Backdrop
         item {
             Row(
                 modifier = Modifier
@@ -111,50 +111,43 @@ fun RadarScreen(
 
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
+                        .size(40.dp)
+                        .vigilGlassPill(elevation = 4.dp)
                         .clickable { onRefresh() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(VigilColors.SurfaceSubtle),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (state.isLoadingRadar) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = VigilColors.Accent,
-                            )
-                        } else {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_refresh),
-                                contentDescription = "Refresh",
-                                tint = VigilColors.TextPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                    if (state.isLoadingRadar) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = VigilColors.Accent,
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_refresh),
+                            contentDescription = "Refresh",
+                            tint = VigilColors.TextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
         }
 
-        // 2. Full-Bleed Solana Price Hero
+        // 2. Frosted Liquid-Glass Solana Hero Card
         item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .vigilGlass(shape = RoundedCornerShape(26.dp), elevation = 12.dp)
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    TokenLogo(symbol = "SOL", imageUrl = state.market.solImageUrl, size = 20.dp)
+                    TokenLogo(symbol = "SOL", imageUrl = state.market.solImageUrl, size = 22.dp)
                     Text(
                         text = "Solana",
                         fontFamily = VigilFonts.Display,
@@ -176,11 +169,10 @@ fun RadarScreen(
                     text = Formatters.price(state.market.solPriceUsd),
                     style = MaterialTheme.typography.displaySmall,
                     color = VigilColors.TextPrimary,
-                    modifier = Modifier.padding(horizontal = 20.dp),
                 )
 
                 Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(top = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -212,17 +204,16 @@ fun RadarScreen(
                         lineColor = if (solUp) VigilColors.Safe else VigilColors.Danger,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .height(64.dp),
+                            .height(60.dp),
                     )
                 }
             }
         }
 
-        // 3. Watchlist Pills with Real Official Logos & Proportional tnum Prices
+        // 3. Translucent Frosted Glass Watchlist Pills
         item {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
@@ -255,15 +246,14 @@ fun RadarScreen(
             }
         }
 
-        // 4. Single Native Borderless Search Pill
+        // 4. Frosted Glass Search Pill
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(VigilColors.SurfaceSubtle)
+                    .vigilGlass(shape = RoundedCornerShape(16.dp), elevation = 6.dp)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -304,7 +294,7 @@ fun RadarScreen(
                 if (state.searchQuery.isNotBlank()) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
                             .clickable { onSearchChange("") },
                         contentAlignment = Alignment.Center,
@@ -319,7 +309,7 @@ fun RadarScreen(
                     Text(
                         text = "Scan",
                         fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         color = VigilColors.Accent,
                         modifier = Modifier
@@ -331,36 +321,45 @@ fun RadarScreen(
             }
         }
 
-        // 5. Consistent Soft-Filled Filter Pills (matches 1H/24H/7D pills!)
+        // 5. Editorial Hairline Underline Filter Tabs (Zero chunky AI pills!)
         item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
             ) {
-                items(RiskFilter.entries) { filter ->
-                    val selected = filter == state.riskFilter
-                    Box(
-                        modifier = Modifier
-                            .height(44.dp)
-                            .clickable { onFilterSelect(filter) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RiskFilter.entries.forEach { filter ->
+                        val selected = filter == state.riskFilter
+                        Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) VigilColors.InkButton else VigilColors.SurfaceSubtle)
-                                .padding(horizontal = 15.dp, vertical = 7.dp),
+                                .clickable { onFilterSelect(filter) }
+                                .padding(top = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
                                 text = filter.label,
                                 fontFamily = VigilFonts.Sans,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (selected) Color.White else VigilColors.TextSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) VigilColors.Accent else VigilColors.TextSecondary,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(if (selected) 28.dp else 0.dp)
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(VigilColors.Accent),
                             )
                         }
                     }
                 }
+                HorizontalDivider(color = VigilColors.Divider, thickness = 1.dp)
             }
         }
 
@@ -369,7 +368,7 @@ fun RadarScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                    .padding(horizontal = 22.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -384,12 +383,13 @@ fun RadarScreen(
                     text = "${filtered.size} pools",
                     fontFamily = VigilFonts.Sans,
                     fontSize = 12.sp,
-                    color = VigilColors.TextMuted,
+                    fontWeight = FontWeight.Medium,
+                    color = VigilColors.TextSecondary,
                 )
             }
         }
 
-        // 7. Full-Bleed Edge-to-Edge Pool List (100% Real Logos + DEX Badges + Smooth Bezier Sparklines!)
+        // 7. Frosted Glass Pool List
         if (state.isLoadingRadar || state.isSearching) {
             item {
                 Row(
@@ -406,7 +406,9 @@ fun RadarScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .vigilGlass(shape = RoundedCornerShape(20.dp), elevation = 6.dp)
+                        .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
@@ -431,7 +433,9 @@ fun RadarScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 40.dp),
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .vigilGlass(shape = RoundedCornerShape(20.dp), elevation = 6.dp)
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -448,13 +452,8 @@ fun RadarScreen(
                 }
             }
         } else {
-            items(filtered, key = { it.id }) { pool ->
+            itemsIndexed(filtered, key = { _, it -> it.id }) { _, pool ->
                 PoolRow(pool = pool, onClick = { onSelectPool(pool) })
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 74.dp, end = 20.dp),
-                    color = VigilColors.Divider,
-                    thickness = 0.75.dp,
-                )
             }
         }
 
@@ -471,9 +470,8 @@ private fun WatchlistChip(
     onClick: (() -> Unit)?,
 ) {
     val mod = Modifier
-        .height(44.dp)
-        .clip(RoundedCornerShape(999.dp))
-        .background(VigilColors.SurfaceSubtle)
+        .height(42.dp)
+        .vigilGlassPill(elevation = 4.dp)
         .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
         .padding(start = 8.dp, end = 12.dp)
 
@@ -487,7 +485,7 @@ private fun WatchlistChip(
             text = symbol,
             fontFamily = VigilFonts.Display,
             fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             color = VigilColors.TextPrimary,
         )
         Text(
@@ -524,8 +522,10 @@ private fun PoolRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 5.dp)
+            .vigilGlass(shape = RoundedCornerShape(18.dp), elevation = 5.dp, topAlpha = 0.82f, bottomAlpha = 0.64f)
             .clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TokenLogo(
@@ -572,7 +572,7 @@ private fun PoolRow(
                 points = pool.sparkline,
                 lineColor = if (up) VigilColors.Safe else VigilColors.Danger,
                 modifier = Modifier
-                    .width(48.dp)
+                    .width(46.dp)
                     .height(22.dp),
             )
             Spacer(Modifier.width(10.dp))

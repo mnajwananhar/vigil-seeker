@@ -13,27 +13,37 @@ import androidx.compose.ui.unit.sp
 import com.vigilseeker.app.R
 
 /**
- * VIGIL v4.0 — Native Flagship Finance Design System
- * Pure crisp white canvas, soft cool-neutral pill controls, razor-thin hairlines,
- * deep obsidian ink, one locked Cobalt brand accent (#0052FF), and true semantic
- * market/risk colors strictly reserved for charts and risk scoring.
+ * VIGIL v4.1 — Luminous Liquid-Glass Native Finance Design System
+ * Soft atmospheric studio mesh ground, frosted translucent glass plates with
+ * specular light rims, floating glass navigation dock, razor editorial underline tabs,
+ * deep obsidian ink, one locked Cobalt brand accent (#0052FF), and semantic market colors.
  */
 object VigilColors {
-    val Ground = Color(0xFFFFFFFF)           // Pure crisp white canvas
-    val Surface = Color(0xFFFFFFFF)          // Full-bleed white surface
-    val SurfaceSubtle = Color(0xFFF3F4F6)    // Soft cool-neutral input/pill fill
-    val SurfaceMuted = Color(0xFFE8EAEE)     // Segmented control track
-    val Border = Color(0xFFE5E7EB)           // Crisp hairline outline
-    val Divider = Color(0xFFEDF0F3)          // Ultra-thin edge-to-edge list divider
+    // Atmospheric Pearl-Glacier Canvas & Liquid Glass Surfaces
+    val Ground = Color(0xFFF2F6FC)           // Cool pearl-ice studio base
+    val MeshCobalt = Color(0xFFCCE0FF)       // Soft cobalt atmospheric mist
+    val MeshMint = Color(0xFFD1F3E8)         // Whisper glacier-mint mist
+    val MeshLavender = Color(0xFFE0E8FF)     // Subtle periwinkle dock mist
 
-    val TextPrimary = Color(0xFF0A0B0D)      // Deep obsidian ink (>18:1 contrast)
-    val TextSecondary = Color(0xFF5B616E)    // Neutral slate (>6:1 contrast)
-    val TextMuted = Color(0xFF8A919E)        // Quiet secondary caption
+    val Surface = Color(0xFFFFFFFF)
+    val GlassTop = Color(0xDEFFFFFF)         // 87% specular top-left glass
+    val GlassBottom = Color(0xA8FFFFFF)      // 66% translucent lower glass
+    val GlassBorderLight = Color(0xF5FFFFFF) // Bright glass light catch rim
+    val GlassBorderShade = Color(0x260F172A) // Subtle slate edge depth
+    val SurfaceSubtle = Color(0xB8EEF3FA)    // Frosted translucent inset pill
+    val SurfaceMuted = Color(0xFFE2E8F2)     // Quiet inactive track
+    val Border = Color(0xFFDDE5F0)           // Soft glass hairline
+    val Divider = Color(0x140F172A)          // Crisp translucent hairline divider
+
+    val TextPrimary = Color(0xFF0A0B0D)      // Deep obsidian ink (>17:1 contrast)
+    val TextSecondary = Color(0xFF525A69)    // Cool slate (>6.5:1 contrast)
+    val TextMuted = Color(0xFF7D8696)        // Quiet secondary caption
 
     // Locked Brand Accent: Flagship Cobalt
     val Accent = Color(0xFF0052FF)
-    val AccentContainer = Color(0xFFEBF2FF)
-    val InkButton = Color(0xFF0A0B0D)
+    val AccentDeep = Color(0xFF003FD1)
+    val AccentContainer = Color(0x200052FF)  // Translucent cobalt glass tint
+    val InkButton = Color(0xFF0D1117)
     val InkButtonText = Color(0xFFFFFFFF)
 
     // Physical Hardware Pass Card (Seeker Pass only)
@@ -44,13 +54,13 @@ object VigilColors {
     val HardwareGuardianBottom = Color(0xFF081210)
     val HardwareGuardianBorder = Color(0xFF1E4D3E)
 
-    // Semantic Market & Risk States
-    val Safe = Color(0xFF00A854)
-    val SafeContainer = Color(0xFFE8F7EE)
-    val Caution = Color(0xFFD97706)
-    val CautionContainer = Color(0xFFFEF3C7)
-    val Danger = Color(0xFFE11D48)
-    val DangerContainer = Color(0xFFFFE4E6)
+    // Semantic Market & Risk States (translucent tints over glass!)
+    val Safe = Color(0xFF009B4D)
+    val SafeContainer = Color(0x2200A854)
+    val Caution = Color(0xFFC86A00)
+    val CautionContainer = Color(0x26F59E0B)
+    val Danger = Color(0xFFD91944)
+    val DangerContainer = Color(0x20E11D48)
 
     // Compatibility aliases
     val Emerald = Safe
