@@ -82,7 +82,7 @@ fun RadarScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
     ) {
         // 1. Clean Native Header
         item {

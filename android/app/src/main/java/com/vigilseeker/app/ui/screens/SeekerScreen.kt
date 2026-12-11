@@ -1,6 +1,7 @@
 package com.vigilseeker.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -68,7 +70,7 @@ fun SeekerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 14.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
     ) {
         // 1. Clean Header
         item {
@@ -80,25 +82,43 @@ fun SeekerScreen(
             )
         }
 
-        // 2. Physical Metallic Solana Seeker Hardware Pass Card
+        // 2. Physical Brushed Anodized Titanium Solana Seeker Hardware Pass Card
         item {
-            val cardBrush = if (unlocked) {
-                Brush.linearGradient(listOf(VigilColors.HardwareGuardianTop, VigilColors.HardwareGuardianBottom))
-            } else {
-                Brush.linearGradient(listOf(VigilColors.HardwareTop, VigilColors.HardwareBottom))
-            }
             val cardBorder = if (unlocked) VigilColors.HardwareGuardianBorder else VigilColors.HardwareBorder
 
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 14.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(cardBrush)
-                    .border(1.dp, cardBorder, RoundedCornerShape(22.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                    .border(1.dp, cardBorder, RoundedCornerShape(22.dp)),
             ) {
+                Image(
+                    painter = painterResource(R.drawable.card_seeker_pass_bg),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+                if (unlocked) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0x6E064E3B),
+                                        Color(0x88022C22),
+                                    ),
+                                ),
+                            ),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -212,6 +232,7 @@ fun SeekerScreen(
                             )
                         }
                     }
+                }
                 }
             }
         }

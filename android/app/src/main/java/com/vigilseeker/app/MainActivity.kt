@@ -11,10 +11,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -22,7 +27,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -145,24 +152,38 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Floating native toast pill at bottom (NEVER shifts screen layout!)
+                        // Clean 1-line floating confirmation pill with vector check icon (auto-dismisses cleanly)
                         state.statusBanner?.let { banner ->
                             Surface(
                                 color = VigilColors.InkButton,
                                 shape = RoundedCornerShape(999.dp),
-                                shadowElevation = 6.dp,
+                                border = BorderStroke(1.dp, Color(0x22FFFFFF)),
+                                shadowElevation = 8.dp,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                    .padding(horizontal = 20.dp, vertical = 16.dp),
                             ) {
-                                Text(
-                                    text = banner,
-                                    color = Color.White,
-                                    fontFamily = VigilFonts.Sans,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_check_circle),
+                                        contentDescription = null,
+                                        tint = Color(0xFF4ADE80),
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = banner,
+                                        color = Color.White,
+                                        fontFamily = VigilFonts.Sans,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

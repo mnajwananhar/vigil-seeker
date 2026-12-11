@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Pure monochrome white V-shield for Android status bar & notification small icon -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2L4,5.4V11.2C4,16.55 7.41,21.48 12,22.8C16.59,21.48 20,16.55 20,11.2V5.4L12,2ZM12,17.2L7.8,9.2H10.1L12,13.1L13.9,9.2H16.2L12,17.2Z" />
+</vector>

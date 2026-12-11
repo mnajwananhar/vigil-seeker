@@ -11,6 +11,7 @@ proxy/dist/
 # Android local config & build outputs (release APK is attached via GitHub Release)
 android/local.properties
 android/.gradle/
+android/.kotlin/
 android/build/
 android/app/build/
 android/*.jks

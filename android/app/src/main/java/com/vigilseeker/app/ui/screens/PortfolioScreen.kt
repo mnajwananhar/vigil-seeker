@@ -77,7 +77,7 @@ fun PortfolioScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
     ) {
         // 1. Clean Top Header + Connected Wallet Pill
         item {
@@ -108,11 +108,11 @@ fun PortfolioScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(VigilColors.Safe),
+                            Icon(
+                                painter = painterResource(R.drawable.ic_wallet_connected),
+                                contentDescription = "Connected",
+                                tint = VigilColors.Safe,
+                                modifier = Modifier.size(14.dp),
                             )
                             Text(
                                 text = Formatters.shortAddress(state.walletAddress),

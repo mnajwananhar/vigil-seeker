@@ -34,6 +34,8 @@ import com.vigilseeker.app.data.WalletXrayResult
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.NotificationHelper
 import com.vigilseeker.app.widget.VigilHomeWidgetProvider
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,6 +106,18 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     private val apiClient = VigilApiClient()
     private val rpcClient = SolanaRpcClient()
     private val store = GuardAlertStore(application)
+    private var bannerJob: Job? = null
+
+    private fun showBanner(message: String, durationMs: Long = 2600L) {
+        bannerJob?.cancel()
+        _uiState.update { it.copy(statusBanner = message) }
+        bannerJob = viewModelScope.launch {
+            delay(durationMs)
+            _uiState.update { state ->
+                if (state.statusBanner == message) state.copy(statusBanner = null) else state
+            }
+        }
+    }
 
     private val seekerConnect = SeekerConnect(
         SeekerConnectConfig(
@@ -162,6 +176,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: VigilTab) {
         HapticEngine.pulseTick(getApplication())
+        bannerJob?.cancel()
         _uiState.update { it.copy(activeTab = tab, statusBanner = null) }
     }
 
@@ -203,12 +218,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (fromShake) {
                 HapticEngine.pulseTick(getApplication())
+                showBanner("Shake refresh synced")
             }
             _uiState.update {
                 it.copy(
                     isLoadingRadar = true,
                     radarError = null,
-                    statusBanner = if (fromShake) "Shake detected — refreshing CoinGecko radar" else null,
                 )
             }
             runCatching { apiClient.loadRadar(_uiState.value.proxyUrl) }
@@ -510,9 +525,9 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         HapticEngine.pulseTick(ctx)
         if (mgr.isRequestPinAppWidgetSupported) {
             mgr.requestPinAppWidget(provider, null, null)
-            _uiState.update { it.copy(statusBanner = "Approve launcher prompt to pin VIGIL Widget") }
+            showBanner("Confirm widget on home screen")
         } else {
-            _uiState.update { it.copy(statusBanner = "Add VIGIL Radar via Android Widgets drawer") }
+            showBanner("Add VIGIL from Android Widgets")
         }
     }
 
@@ -526,9 +541,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             it.symbol.equals(cleanSymbol, ignoreCase = true) && it.condition == condition
         }
         if (existing == null && current.size >= maxSlots) {
-            _uiState.update {
-                it.copy(statusBanner = "Limit $maxSlots alerts reached. Unlock Seeker Guardian for 12 slots.")
-            }
+            showBanner("Slot limit ($maxSlots) · Unlock Seeker pass")
             return
         }
         val newAlert = GuardAlert(
@@ -542,12 +555,8 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         val updated = listOf(newAlert) + current.filterNot { it.id == newAlert.id }
         store.saveAlerts(updated)
         HapticEngine.pulseTick(getApplication())
-        _uiState.update {
-            it.copy(
-                alerts = updated,
-                statusBanner = "Alert saved for ${newAlert.symbol}",
-            )
-        }
+        _uiState.update { it.copy(alerts = updated) }
+        showBanner("Alert saved · ${newAlert.symbol}")
     }
 
     fun toggleGuardAlert(id: String) {
@@ -572,14 +581,15 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         val sent = NotificationHelper.sendGuardNotification(
             context = getApplication(),
             id = 9001,
-            title = "VIGIL Price & Risk Alert",
-            body = "SOL $$solPrice · Monitoring $activeCount active alerts",
+            title = "VIGIL · SOL $$solPrice",
+            body = "Watching $activeCount active price & risk alerts",
         )
-        _uiState.update {
-            it.copy(
-                statusBanner = if (sent) "Test alert sent"
-                else "Enable notifications in Android Settings",
-            )
+        if (sent) {
+            // Native heads-up notification already confirms delivery — never fire a redundant bottom toast!
+            bannerJob?.cancel()
+            _uiState.update { it.copy(statusBanner = null) }
+        } else {
+            showBanner("Enable notifications in Settings")
         }
     }
 
@@ -587,17 +597,18 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         store.saveSeekerPreview(enabled)
         HapticEngine.pulseTick(getApplication())
         _uiState.update { state ->
-            state.copy(
-                sgt = state.sgt.copy(previewModeEnabled = enabled),
-                statusBanner = if (enabled) "Seeker Guardian preview active (12 guard slots unlocked)"
-                else "Returned to live hardware/SGT check",
-            )
+            state.copy(sgt = state.sgt.copy(previewModeEnabled = enabled))
         }
+        showBanner(
+            if (enabled) "Guardian preview on · 12 slots"
+            else "Live SGT check restored",
+        )
     }
 
     fun updateProxyUrl(url: String) {
         store.saveProxyUrl(url)
         _uiState.update { it.copy(proxyUrl = url.trim()) }
+        showBanner("Proxy endpoint updated")
         refreshRadar(fromShake = false)
     }
 

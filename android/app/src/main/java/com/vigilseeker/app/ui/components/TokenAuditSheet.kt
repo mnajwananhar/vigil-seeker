@@ -1,5 +1,6 @@
 package com.vigilseeker.app.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vigilseeker.app.R
 import com.vigilseeker.app.data.ChartTimeframe
 import com.vigilseeker.app.data.GuardCondition
 import com.vigilseeker.app.data.OhlcvPoint
@@ -435,14 +439,15 @@ fun TokenAuditSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Row(
+                                    modifier = Modifier.weight(1f),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(fg),
+                                    Icon(
+                                        painter = painterResource(riskSignalIconRes(signal.code, signal.severity)),
+                                        contentDescription = null,
+                                        tint = fg,
+                                        modifier = Modifier.size(17.dp),
                                     )
                                     Text(
                                         text = signal.label,
@@ -450,6 +455,8 @@ fun TokenAuditSheet(
                                         color = VigilColors.TextPrimary,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 if (signal.penalty > 0) {
@@ -555,14 +562,7 @@ fun TokenAuditSheet(
                         }
                     }
 
-                    Text(
-                        text = audit?.attribution
-                            ?: "Market data powered by CoinGecko · On-chain DEX data by GeckoTerminal",
-                        fontFamily = VigilFonts.Sans,
-                        fontSize = 11.sp,
-                        color = VigilColors.TextMuted,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+                    CoinGeckoAttributionFooter(modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
@@ -677,6 +677,19 @@ private fun ScrubbableOhlcvCanvas(
                 )
             }
         }
+    }
+}
+
+@DrawableRes
+private fun riskSignalIconRes(code: String, severity: RiskLevel): Int {
+    val c = code.uppercase()
+    return when {
+        c.contains("VERIFIED") || c.contains("HEALTHY") || c.contains("MULTI_VENUE") -> R.drawable.ic_risk_verified
+        c.contains("LIQUIDITY") -> R.drawable.ic_risk_liquidity
+        c.contains("POOL") && (c.contains("FRESH") || c.contains("YOUNG")) -> R.drawable.ic_risk_clock
+        c.contains("SELL") || c.contains("TURNOVER") -> R.drawable.ic_risk_flow
+        severity == RiskLevel.LOW -> R.drawable.ic_risk_verified
+        else -> R.drawable.ic_risk_warning
     }
 }
 

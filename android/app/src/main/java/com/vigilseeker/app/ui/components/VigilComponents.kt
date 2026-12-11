@@ -455,46 +455,79 @@ fun CoinGeckoAttributionFooter(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Data by ",
+            text = "Data by",
             fontFamily = VigilFonts.Sans,
             fontSize = 12.sp,
             color = VigilColors.TextMuted,
         )
-        Text(
-            text = "CoinGecko",
-            fontFamily = VigilFonts.Sans,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = VigilColors.TextSecondary,
-            textDecoration = TextDecoration.Underline,
-            modifier = Modifier.clickable {
-                runCatching {
-                    ctx.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.coingecko.com/en/api")),
-                    )
+        Spacer(Modifier.size(6.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.coingecko.com/en/api")),
+                        )
+                    }
                 }
-            },
-        )
+                .padding(horizontal = 3.dp, vertical = 2.dp),
+        ) {
+            Image(
+                painter = painterResource(R.drawable.brand_coingecko),
+                contentDescription = "CoinGecko",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape),
+            )
+            Text(
+                text = "CoinGecko",
+                fontFamily = VigilFonts.Sans,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = VigilColors.TextSecondary,
+                textDecoration = TextDecoration.Underline,
+            )
+        }
         Text(
-            text = " · ",
+            text = "  ·  ",
             fontSize = 12.sp,
             color = VigilColors.TextMuted,
         )
-        Text(
-            text = "GeckoTerminal",
-            fontFamily = VigilFonts.Sans,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = VigilColors.TextSecondary,
-            textDecoration = TextDecoration.Underline,
-            modifier = Modifier.clickable {
-                runCatching {
-                    ctx.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.geckoterminal.com")),
-                    )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.geckoterminal.com")),
+                        )
+                    }
                 }
-            },
-        )
+                .padding(horizontal = 3.dp, vertical = 2.dp),
+        ) {
+            Image(
+                painter = painterResource(R.drawable.brand_geckoterminal),
+                contentDescription = "GeckoTerminal",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape),
+            )
+            Text(
+                text = "GeckoTerminal",
+                fontFamily = VigilFonts.Sans,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = VigilColors.TextSecondary,
+                textDecoration = TextDecoration.Underline,
+            )
+        }
     }
 }
 
@@ -537,22 +570,12 @@ fun VigilBottomBar(
                             .clickable { onSelect(tab) }
                             .padding(vertical = 4.dp),
                     ) {
-                        Box(contentAlignment = Alignment.TopEnd) {
-                            Icon(
-                                painter = painterResource(iconRes),
-                                contentDescription = tab.label,
-                                tint = fg,
-                                modifier = Modifier.size(22.dp),
-                            )
-                            if (tab == VigilTab.GUARDS && activeAlertsCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(VigilColors.Accent),
-                                )
-                            }
-                        }
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = tab.label,
+                            tint = fg,
+                            modifier = Modifier.size(22.dp),
+                        )
                         Spacer(Modifier.height(3.dp))
                         Text(
                             text = tab.label,
