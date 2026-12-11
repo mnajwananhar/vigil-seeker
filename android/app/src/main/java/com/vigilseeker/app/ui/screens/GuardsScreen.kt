@@ -55,7 +55,6 @@ import com.vigilseeker.app.ui.components.CoinGeckoAttributionFooter
 import com.vigilseeker.app.ui.components.Formatters
 import com.vigilseeker.app.ui.components.TokenLogo
 import com.vigilseeker.app.ui.components.vigilGlass
-import com.vigilseeker.app.ui.components.vigilGlassPill
 import com.vigilseeker.app.ui.theme.VigilColors
 import com.vigilseeker.app.ui.theme.VigilFonts
 import java.util.Locale
@@ -123,7 +122,7 @@ fun GuardsScreen(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 12.dp, bottom = 116.dp),
     ) {
-        // 1. Clean Native Header with Glass Capacity Pill & Tactile Bell Ping Action
+        // 1. Clean Native Apple-Style Header (No corner text pills or "Send ping" AI slop!)
         item {
             Row(
                 modifier = Modifier
@@ -132,55 +131,37 @@ fun GuardsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "Alerts",
                         style = MaterialTheme.typography.headlineMedium,
                         color = VigilColors.TextPrimary,
                     )
-                    Box(
-                        modifier = Modifier
-                            .vigilGlassPill(elevation = 2.dp)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = "${state.alerts.size} of $maxSlots",
-                            style = TextStyle(
-                                fontFamily = VigilFonts.Sans,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                                color = if (state.sgt.isGuardianUnlocked) VigilColors.Safe else VigilColors.TextSecondary,
-                            ),
-                        )
-                    }
+                    Text(
+                        text = "${state.alerts.size} of $maxSlots monitors active",
+                        style = TextStyle(
+                            fontFamily = VigilFonts.Sans,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum",
+                            color = if (state.sgt.isGuardianUnlocked) VigilColors.Safe else VigilColors.TextSecondary,
+                        ),
+                    )
                 }
 
-                // Tactile frosted glass ping button with custom bell-wave vector icon
-                Row(
+                // Minimal icon-only frosted circular notification bell (zero clunky text pill!)
+                Box(
                     modifier = Modifier
-                        .height(40.dp)
-                        .vigilGlassPill(elevation = 4.dp)
-                        .clickable { onTestNotification() }
-                        .padding(horizontal = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .size(40.dp)
+                        .vigilGlass(shape = CircleShape, elevation = 4.dp)
+                        .clickable { onTestNotification() },
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_bell_ping),
-                        contentDescription = "Send ping",
-                        tint = VigilColors.Accent,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Send ping",
-                        fontFamily = VigilFonts.Display,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = VigilColors.Accent,
+                        contentDescription = "Preview alert notification",
+                        tint = VigilColors.TextPrimary,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
