@@ -2,7 +2,10 @@
 .env
 .env.local
 proxy/.env
+proxy/.dev.vars
+.dev.vars
 *.env.local
+proxy/.wrangler/
 
 # Node
 node_modules/

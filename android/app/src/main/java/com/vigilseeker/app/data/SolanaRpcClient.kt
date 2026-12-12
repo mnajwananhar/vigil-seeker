@@ -23,6 +23,7 @@ class SolanaRpcClient {
         const val DEVNET_RPC = "https://api.devnet.solana.com"
         const val MAINNET_RPC = "https://api.mainnet-beta.solana.com"
         const val MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
+        const val SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         const val TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
         const val SGT_GROUP_ADDRESS = "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te"
 
@@ -95,6 +96,41 @@ class SolanaRpcClient {
             val lamports = res.optJSONObject("result")?.optLong("value", 0L) ?: 0L
             lamports.toDouble() / 1_000_000_000.0
         }
+
+    /**
+     * Fetches non-zero fungible SPL & Token-2022 token balances for any Solana wallet
+     * directly from Solana RPC using the device's own IP (avoiding shared datacenter RPC limits).
+     */
+    suspend fun getSplTokenBalances(
+        address: String,
+        rpcUrl: String = MAINNET_RPC,
+    ): Map<String, Double> = withContext(Dispatchers.IO) {
+        val balances = linkedMapOf<String, Double>()
+        for (programId in listOf(SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID)) {
+            runCatching {
+                val filter = JSONObject().put("programId", programId)
+                val cfg = JSONObject().put("encoding", "jsonParsed")
+                val params = JSONArray().put(address).put(filter).put(cfg)
+                val res = rpcPost(rpcUrl, "getTokenAccountsByOwner", params)
+                val accounts = res.optJSONObject("result")?.optJSONArray("value") ?: return@runCatching
+                for (i in 0 until accounts.length()) {
+                    val info = accounts.optJSONObject(i)
+                        ?.optJSONObject("account")
+                        ?.optJSONObject("data")
+                        ?.optJSONObject("parsed")
+                        ?.optJSONObject("info") ?: continue
+                    val mint = info.optString("mint").orEmpty()
+                    val tokenAmount = info.optJSONObject("tokenAmount") ?: continue
+                    val decimals = tokenAmount.optInt("decimals", 0)
+                    val uiAmount = tokenAmount.optDouble("uiAmount", 0.0)
+                    if (mint.length < 32 || !uiAmount.isFinite() || uiAmount <= 0.0) continue
+                    if (decimals == 0 && uiAmount == 1.0) continue // skip NFTs
+                    balances[mint] = (balances[mint] ?: 0.0) + uiAmount
+                }
+            }
+        }
+        balances
+    }
 
     suspend fun getLatestBlockhash(rpcUrl: String = DEVNET_RPC): String =
         withContext(Dispatchers.IO) {

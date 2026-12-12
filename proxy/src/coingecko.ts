@@ -1,4 +1,5 @@
 import { assessPoolRisk, classifyRiskLevel } from "./riskEngine.js";
+import { getEnv } from "./runtimeEnv.js";
 import type {
   MarketOverview,
   OhlcvPoint,
@@ -17,10 +18,10 @@ interface CacheEntry<T> {
 const cache = new Map<string, CacheEntry<unknown>>();
 
 function getConfig() {
-  const apiKey = (process.env.COINGECKO_API_KEY ?? "").trim();
-  const rawTier = (process.env.COINGECKO_TIER ?? "public").trim().toLowerCase();
+  const apiKey = (getEnv("COINGECKO_API_KEY") ?? "").trim();
+  const rawTier = (getEnv("COINGECKO_TIER") ?? "public").trim().toLowerCase();
   const tier = apiKey ? (rawTier === "pro" ? "pro" : "demo") : "public";
-  const cacheTtlMs = Number(process.env.CACHE_TTL_MS ?? 45_000);
+  const cacheTtlMs = Number(getEnv("CACHE_TTL_MS") ?? 45_000);
   return { apiKey, tier, cacheTtlMs };
 }
 

@@ -8,7 +8,7 @@ services:
     healthCheckPath: /api/v1/health
     envVars:
       - key: COINGECKO_TIER
-        value: public
+        value: pro
       - key: COINGECKO_API_KEY
         sync: false
       - key: CACHE_TTL_MS

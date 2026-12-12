@@ -32,10 +32,10 @@
 
 CoinGecko and GeckoTerminal power VIGIL's core analytical engine across every screen — never just passive price text:
 
-1. **Key-Free APK Security Architecture (Server-Side Proxy):**
+1. **Key-Free APK Security Architecture (Hosted Cloudflare Workers Proxy):**
    - **Zero CoinGecko API keys are ever bundled inside the Android APK or committed to GitHub.**
-   - All market and on-chain DEX requests route through the included Node.js/TypeScript backend proxy (`proxy/`), which holds `COINGECKO_API_KEY` strictly server-side via `.env`, enforces response caching (`CACHE_TTL_MS`), and supports **CoinGecko Analyst / Pro** (`pro-api.coingecko.com/api/v3` + `/onchain/...`), **CoinGecko Demo** (`api.coingecko.com/api/v3`), or keyless public endpoints.
-   - If a reviewer sideloads the standalone `.apk` without running the local proxy first, the app falls back gracefully to keyless public CoinGecko & GeckoTerminal feeds so live data works out of the box.
+   - All market and on-chain DEX requests route by default through our live hosted **Cloudflare Workers** backend proxy (`https://vigil-coingecko-proxy.mnajwananhardej.workers.dev`, source in `proxy/src/worker.ts` + `proxy/wrangler.toml`), which holds `COINGECKO_API_KEY` strictly as an encrypted server-side Cloudflare secret (`wrangler secret put COINGECKO_API_KEY`), enforces response caching (`CACHE_TTL_MS`), and queries **CoinGecko Analyst / Pro** (`pro-api.coingecko.com/api/v3` + `/onchain/...`).
+   - Reviewers can also run `proxy/` locally on Node.js (`proxy/src/server.ts`) or point **Seeker → Developer & proxy** to their own endpoint; if any proxy is unreachable, the app falls back gracefully to keyless public CoinGecko & GeckoTerminal feeds.
 2. **Endpoints Consumed:**
    - **Market Overview & 7-Day Sparklines:** `GET /coins/markets?vs_currency=usd&ids=solana,jupiter-exchange-solana,bonk,seeker&sparkline=true&price_change_percentage=24h` — powers live `SOL`, `SKR`, `JUP`, `BONK`, and the Android Home Screen Widget (`GET /api/v1/widget`).
    - **Solana Trending DEX Pools:** `GET /networks/solana/trending_pools?include=base_token,dex` — feeds the live Radar feed across PumpSwap, Raydium, Meteora, and Orca.
@@ -86,7 +86,8 @@ CoinGecko and GeckoTerminal power VIGIL's core analytical engine across every sc
 - JDK 17 or 21 + Android SDK (API 37)
 - Android device or emulator with Solana Mobile **Fake Wallet** (`npx solana-mobile@latest device install fakewallet`)
 
-### 1. Run the CoinGecko Backend Proxy
+### 1. CoinGecko Backend Proxy (Hosted Live + Local Option)
+The signed APK already points out of the box to our live hosted **Cloudflare Workers** proxy (`https://vigil-coingecko-proxy.mnajwananhardej.workers.dev`, verify via `/api/v1/health`) holding our CoinGecko Analyst Pro key strictly as an encrypted server-side secret. To self-host on Cloudflare Workers or run locally:
 ```bash
 cd proxy
 cp .env.example .env
@@ -96,11 +97,13 @@ npm run build
 npm test
 npm start
 ```
-The proxy listens on `http://0.0.0.0:3001`. For Android emulator testing, forward the port via ADB:
+To deploy your own Cloudflare Workers edge instance:
 ```bash
-adb reverse tcp:3001 tcp:3001
+cd proxy
+wrangler deploy
+wrangler secret put COINGECKO_API_KEY
 ```
-*(You can also 1-click deploy `proxy/` to Render using the included `render.yaml` and enter the HTTPS URL in the app's **Seeker → CoinGecko Proxy Endpoint** card.)*
+*(You can also 1-click deploy `proxy/` to Render using the included `render.yaml`, or forward local port 3001 via `adb reverse tcp:3001 tcp:3001` and enter your URL in **Seeker → Developer & proxy**.)*
 
 ### 2. Build & Run the Android App
 ```bash
@@ -123,9 +126,10 @@ adb install -r -g app/build/outputs/apk/release/app-release.apk
 
 ```text
 vigil-seeker/
-├── proxy/                  # Node.js/TypeScript CoinGecko & GeckoTerminal Proxy + 8-Signal Risk Engine
-│   ├── src/                # server.ts, coingecko.ts, riskEngine.ts, solanaRpc.ts, types.ts
+├── proxy/                  # CoinGecko & GeckoTerminal Proxy (Cloudflare Workers + Express Node) + 8-Signal Risk Engine
+│   ├── src/                # worker.ts, server.ts, coingecko.ts, riskEngine.ts, solanaRpc.ts, runtimeEnv.ts, types.ts
 │   ├── test/               # Automated unit tests (4/4 passing)
+│   ├── wrangler.toml       # Cloudflare Workers deployment config (zero secrets)
 │   └── .env.example        # Environment template (zero real keys)
 ├── android/                # Native Kotlin + Jetpack Compose + Seeker Connect Android App
 │   └── app/src/main/java/com/vigilseeker/app/

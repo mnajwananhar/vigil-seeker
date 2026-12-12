@@ -1,5 +1,6 @@
 import { fetchMarketOverview, fetchMultiTokenMetrics } from "./coingecko.js";
 import { assessPoolRisk } from "./riskEngine.js";
+import { getEnv } from "./runtimeEnv.js";
 import type { WalletHoldingXray, WalletSgtStatus, WalletXrayResponse } from "./types.js";
 
 // Official Solana Mobile Seeker Genesis Token (SGT) Token-2022 Group Address
@@ -9,27 +10,45 @@ const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112";
 const ATTRIBUTION = "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal";
 
-const MAINNET_RPCS = [
-  process.env.SOLANA_MAINNET_RPC_URL ?? "https://api.mainnet-beta.solana.com",
-  "https://solana-rpc.publicnode.com",
-];
+function getMainnetRpcs(): string[] {
+  const custom = getEnv("SOLANA_MAINNET_RPC_URL")?.trim();
+  return [
+    custom || "https://api.mainnet-beta.solana.com",
+    "https://solana-rpc.publicnode.com",
+  ];
+}
+
+function getDevnetRpcs(): string[] {
+  const custom = getEnv("SOLANA_RPC_URL")?.trim();
+  return [custom || "https://api.devnet.solana.com"];
+}
 
 async function rpcCall<T>(rpcUrls: string[], method: string, params: unknown[]): Promise<T> {
   let lastErr: unknown;
   for (const rpcUrl of rpcUrls) {
-    try {
-      const res = await fetch(rpcUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) throw new Error(`Solana RPC HTTP ${res.status}`);
-      const body = (await res.json()) as { result?: T; error?: { message?: string } };
-      if (body.error) throw new Error(body.error.message ?? "Solana RPC error");
-      return body.result as T;
-    } catch (err) {
-      lastErr = err;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(rpcUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (res.status === 429 && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+          continue;
+        }
+        if (!res.ok) throw new Error(`Solana RPC HTTP ${res.status}`);
+        const body = (await res.json()) as { result?: T; error?: { message?: string } };
+        if (body.error) throw new Error(body.error.message ?? "Solana RPC error");
+        return body.result as T;
+      } catch (err) {
+        lastErr = err;
+        break;
+      }
     }
   }
   throw lastErr ?? new Error("All Solana RPC endpoints failed");
@@ -43,10 +62,7 @@ export async function verifySeekerGenesisToken(
   address: string,
   network: "mainnet" | "devnet" = "mainnet"
 ): Promise<WalletSgtStatus> {
-  const rpcs =
-    network === "mainnet"
-      ? MAINNET_RPCS
-      : [process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com"];
+  const rpcs = network === "mainnet" ? getMainnetRpcs() : getDevnetRpcs();
 
   try {
     const accountsRes = await rpcCall<{
@@ -130,25 +146,25 @@ export async function scanWalletPortfolioXray(
   address: string,
   network: "mainnet" | "devnet" = "mainnet"
 ): Promise<WalletXrayResponse> {
-  const rpcs =
-    network === "mainnet"
-      ? MAINNET_RPCS
-      : [process.env.SOLANA_RPC_URL ?? "https://api.devnet.solana.com"];
+  const rpcs = network === "mainnet" ? getMainnetRpcs() : getDevnetRpcs();
 
-  const [marketRes, balRes, splRes, t22Res] = await Promise.all([
+  const [marketRes, balRes] = await Promise.all([
     fetchMarketOverview(),
     rpcCall<{ value: number }>(rpcs, "getBalance", [address]),
-    rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
-      address,
-      { programId: SPL_TOKEN_PROGRAM_ID },
-      { encoding: "jsonParsed" },
-    ]).catch(() => ({ value: [] })),
-    rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
-      address,
-      { programId: TOKEN_2022_PROGRAM_ID },
-      { encoding: "jsonParsed" },
-    ]).catch(() => ({ value: [] })),
   ]);
+
+  // Run SPL & Token-2022 queries sequentially to avoid triggering public RPC burst 429s
+  const splRes = await rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
+    address,
+    { programId: SPL_TOKEN_PROGRAM_ID },
+    { encoding: "jsonParsed" },
+  ]).catch(() => ({ value: [] }));
+
+  const t22Res = await rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
+    address,
+    { programId: TOKEN_2022_PROGRAM_ID },
+    { encoding: "jsonParsed" },
+  ]).catch(() => ({ value: [] }));
 
   const solPrice = marketRes.data.solPriceUsd;
   const solBalance = (balRes?.value ?? 0) / 1_000_000_000;

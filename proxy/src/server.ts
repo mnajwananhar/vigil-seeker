@@ -3,10 +3,12 @@ import cors from "cors";
 import express from "express";
 import {
   fetchMarketOverview,
+  fetchMultiTokenMetrics,
   fetchSolanaRadar,
   fetchTokenAudit,
   searchSolanaPools,
 } from "./coingecko.js";
+import { assessPoolRisk } from "./riskEngine.js";
 import {
   SGT_GROUP_ADDRESS,
   scanWalletPortfolioXray,
@@ -81,6 +83,60 @@ app.get("/api/v1/radar", async (_req, res) => {
   } catch (err) {
     res.status(502).json({
       error: "Failed to fetch Solana DEX radar",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+app.get("/api/v1/tokens/multi", async (req, res) => {
+  const rawMints = String(req.query.mints ?? "").trim();
+  const mints = rawMints
+    .split(",")
+    .map((m) => m.trim())
+    .filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m))
+    .slice(0, 30);
+  if (mints.length === 0) {
+    res.status(400).json({ error: "Provide 1..30 comma-separated Solana mint addresses" });
+    return;
+  }
+  try {
+    const metricsMap = await fetchMultiTokenMetrics(mints);
+    const tokens = Array.from(metricsMap.entries()).map(([mint, m]) => {
+      const assessment = assessPoolRisk({
+        tokenAddress: mint,
+        symbol: m.symbol,
+        liquidityUsd: m.liquidityUsd,
+        volume24hUsd: m.volume24hUsd,
+        fdvUsd: m.fdvUsd,
+        priceChange5m: 0,
+        priceChange1h: 0,
+        priceChange24h: 0,
+        buys1h: 0,
+        sells1h: 0,
+        poolAgeHours: null,
+        hasCoingeckoId: Boolean(m.coingeckoCoinId),
+      });
+      return {
+        mint,
+        symbol: m.symbol,
+        name: m.name,
+        imageUrl: m.imageUrl,
+        priceUsd: m.priceUsd,
+        liquidityUsd: m.liquidityUsd,
+        volume24hUsd: m.volume24hUsd,
+        fdvUsd: m.fdvUsd,
+        riskScore: assessment.riskScore,
+        healthScore: assessment.healthScore,
+        riskLevel: assessment.riskLevel,
+      };
+    });
+    res.json({
+      tokens,
+      attribution: "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal",
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: "Failed to fetch multi-token metrics",
       detail: err instanceof Error ? err.message : String(err),
     });
   }

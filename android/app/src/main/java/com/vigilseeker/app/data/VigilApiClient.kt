@@ -28,27 +28,40 @@ class VigilApiClient {
     )
 
     companion object {
-        const val DEFAULT_PROXY_URL = "http://127.0.0.1:3001"
+        const val DEFAULT_PROXY_URL = "https://vigil-coingecko-proxy.mnajwananhardej.workers.dev"
+        private const val LOCALHOST_PROXY = "http://127.0.0.1:3001"
         private const val EMULATOR_HOST_PROXY = "http://10.0.2.2:3001"
         private const val COINGECKO_PUBLIC = "https://api.coingecko.com/api/v3"
         private const val GECKOTERMINAL_PUBLIC = "https://api.geckoterminal.com/api/v2"
         private const val ATTRIBUTION =
             "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal"
+        private val PRIORITY_SPL_MINTS = setOf(
+            "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+            "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+            "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", // JUP
+            "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", // BONK
+            "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", // RAY
+            "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", // WIF
+            "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
+            "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+        )
     }
 
     private fun candidateProxies(proxyBaseUrl: String): List<String> {
         val clean = proxyBaseUrl.trim().trimEnd('/')
         return buildList {
             if (clean.isNotEmpty()) add(clean)
-            if (clean == DEFAULT_PROXY_URL) add(EMULATOR_HOST_PROXY)
-            else if (clean == EMULATOR_HOST_PROXY) add(DEFAULT_PROXY_URL)
+            if (clean == LOCALHOST_PROXY) add(EMULATOR_HOST_PROXY)
+            else if (clean == EMULATOR_HOST_PROXY) add(LOCALHOST_PROXY)
+            if (clean != DEFAULT_PROXY_URL) add(DEFAULT_PROXY_URL)
         }
     }
 
     suspend fun loadRadar(proxyBaseUrl: String): RadarBundle = withContext(Dispatchers.IO) {
         for (proxy in candidateProxies(proxyBaseUrl)) {
             runCatching {
-                val raw = httpGet("$proxy/api/v1/radar", timeoutMs = 2_500)
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 2_500 else 8_000
+                val raw = httpGet("$proxy/api/v1/radar", timeoutMs = timeout)
                 val json = JSONObject(raw)
                 val market = parseProxyMarket(json.getJSONObject("market"))
                 val pools = parseProxyPools(json.getJSONArray("pools"))
@@ -65,7 +78,8 @@ class VigilApiClient {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
             for (proxy in candidateProxies(proxyBaseUrl)) {
                 runCatching {
-                    val raw = httpGet("$proxy/api/v1/search?q=$encoded", timeoutMs = 3_000)
+                    val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 3_000 else 8_000
+                    val raw = httpGet("$proxy/api/v1/search?q=$encoded", timeoutMs = timeout)
                     return@withContext parseProxyPools(JSONObject(raw).getJSONArray("pools"))
                 }
             }
@@ -83,78 +97,163 @@ class VigilApiClient {
     ): WalletXrayResult = withContext(Dispatchers.IO) {
         val cleanAddr = address.trim()
         val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
-        for (proxy in candidateProxies(proxyBaseUrl)) {
+        val proxies = candidateProxies(proxyBaseUrl)
+
+        // 1. If a local developer proxy is configured, try its full /xray route first
+        for (proxy in proxies.filter { it.startsWith("http://127.") || it.startsWith("http://10.0.2.2") }) {
             runCatching {
-                val raw = httpGet("$proxy/api/v1/wallet/$encoded/xray?network=$network", timeoutMs = 10_000)
-                val j = JSONObject(raw)
-                val arr = j.optJSONArray("holdings") ?: JSONArray()
-                val holdings = mutableListOf<WalletHoldingXray>()
-                for (i in 0 until arr.length()) {
-                    val h = arr.getJSONObject(i)
-                    holdings += WalletHoldingXray(
-                        mint = h.optString("mint"),
-                        symbol = h.optString("symbol", "TOKEN"),
-                        name = h.optString("name", "Solana Token"),
-                        imageUrl = cleanImageUrl(h.optString("imageUrl")),
-                        balance = h.optDouble("balance", 0.0),
-                        priceUsd = h.optDouble("priceUsd", 0.0),
-                        valueUsd = h.optDouble("valueUsd", 0.0),
-                        liquidityUsd = h.optDouble("liquidityUsd", 0.0),
-                        riskScore = h.optInt("riskScore", 0),
-                        healthScore = h.optInt("healthScore", 100),
-                        riskLevel = parseRiskLevel(h.optString("riskLevel", "LOW")),
-                        isNativeSol = h.optBoolean("isNativeSol", false),
-                    )
-                }
-                return@withContext WalletXrayResult(
-                    address = j.optString("address", cleanAddr),
-                    network = j.optString("network", network),
-                    solBalance = j.optDouble("solBalance", 0.0),
-                    solValueUsd = j.optDouble("solValueUsd", 0.0),
-                    totalValueUsd = j.optDouble("totalValueUsd", 0.0),
-                    portfolioHealthScore = j.optInt("portfolioHealthScore", 100),
-                    highRiskCount = j.optInt("highRiskCount", 0),
-                    tokenCount = j.optInt("tokenCount", holdings.size),
-                    holdings = holdings,
-                    attribution = j.optString("attribution", ATTRIBUTION),
-                )
+                val raw = httpGet("$proxy/api/v1/wallet/$encoded/xray?network=$network", timeoutMs = 8_000)
+                val parsed = parseWalletXrayResponse(JSONObject(raw), cleanAddr, network)
+                if (parsed.holdings.size > 1) return@withContext parsed
             }
         }
-        // Direct standalone fallback: query Solana Mainnet SOL balance + CoinGecko SOL price
+
+        // 2. Hybrid Device-RPC + Hosted CoinGecko Analyst Pro Proxy (/api/v1/market + /api/v1/tokens/multi)
+        // Reads SPL holdings directly from Solana RPC on device IP (no shared datacenter 429s) and
+        // prices/risk-audits every mint via our zero-key-in-APK CoinGecko Analyst Pro proxy.
         val rpc = SolanaRpcClient()
-        val solBal = rpc.getSolBalance(cleanAddr, SolanaRpcClient.MAINNET_RPC)
-        val market = fetchPublicMarket()
-        val solVal = solBal * market.solPriceUsd
-        val holdings = if (solBal > 0) {
-            listOf(
-                WalletHoldingXray(
-                    mint = "So11111111111111111111111111111111111111112",
-                    symbol = "SOL",
-                    name = "Solana",
-                    balance = solBal,
-                    priceUsd = market.solPriceUsd,
-                    valueUsd = solVal,
-                    liquidityUsd = market.solVolume24hUsd,
-                    riskScore = 0,
-                    healthScore = 100,
-                    riskLevel = RiskLevel.LOW,
-                    isNativeSol = true,
-                ),
-            )
-        } else {
-            emptyList()
+        val rpcUrl = if (network == "devnet") SolanaRpcClient.DEVNET_RPC else SolanaRpcClient.MAINNET_RPC
+        val solBal = runCatching { rpc.getSolBalance(cleanAddr, rpcUrl) }.getOrDefault(0.0)
+        val splBalances = runCatching { rpc.getSplTokenBalances(cleanAddr, rpcUrl) }.getOrDefault(emptyMap())
+
+        val prioritizedMints = buildList {
+            splBalances.keys.filter { it in PRIORITY_SPL_MINTS }.forEach { add(it) }
+            splBalances.keys.filter { it !in PRIORITY_SPL_MINTS }.forEach { add(it) }
+        }.take(30)
+
+        var market: MarketOverview? = null
+        val multiTokens = linkedMapOf<String, JSONObject>()
+
+        for (proxy in proxies) {
+            val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 3_000 else 10_000
+            if (market == null) {
+                market = runCatching {
+                    parseProxyMarket(JSONObject(httpGet("$proxy/api/v1/market", timeoutMs = timeout)))
+                }.getOrNull()
+            }
+            if (prioritizedMints.isNotEmpty() && multiTokens.isEmpty()) {
+                runCatching {
+                    val mintsParam = URLEncoder.encode(prioritizedMints.joinToString(","), "UTF-8")
+                    val raw = httpGet("$proxy/api/v1/tokens/multi?mints=$mintsParam", timeoutMs = timeout)
+                    val arr = JSONObject(raw).optJSONArray("tokens") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val m = o.optString("mint")
+                        if (m.isNotBlank()) multiTokens[m] = o
+                    }
+                }
+            }
+            if (market != null && (prioritizedMints.isEmpty() || multiTokens.isNotEmpty())) break
         }
+
+        val resolvedMarket = market ?: fetchPublicMarket()
+        val solVal = solBal * resolvedMarket.solPriceUsd
+        val holdings = mutableListOf<WalletHoldingXray>()
+
+        if (solBal > 0.0) {
+            holdings += WalletHoldingXray(
+                mint = "So11111111111111111111111111111111111111112",
+                symbol = "SOL",
+                name = "Solana",
+                imageUrl = resolvedMarket.solImageUrl,
+                balance = solBal,
+                priceUsd = resolvedMarket.solPriceUsd,
+                valueUsd = solVal,
+                liquidityUsd = resolvedMarket.solVolume24hUsd,
+                riskScore = 0,
+                healthScore = 100,
+                riskLevel = RiskLevel.LOW,
+                isNativeSol = true,
+            )
+        }
+
+        for ((mint, balance) in splBalances) {
+            val t = multiTokens[mint] ?: continue
+            val priceUsd = t.optDouble("priceUsd", 0.0)
+            if (priceUsd <= 0.0) continue
+            val valueUsd = balance * priceUsd
+            if (valueUsd < 0.05) continue
+            holdings += WalletHoldingXray(
+                mint = mint,
+                symbol = t.optString("symbol", mint.take(4)),
+                name = t.optString("name", "Solana Token"),
+                imageUrl = cleanImageUrl(t.optString("imageUrl")),
+                balance = balance,
+                priceUsd = priceUsd,
+                valueUsd = valueUsd,
+                liquidityUsd = t.optDouble("liquidityUsd", 0.0),
+                riskScore = t.optInt("riskScore", 0),
+                healthScore = t.optInt("healthScore", 100),
+                riskLevel = parseRiskLevel(t.optString("riskLevel", "LOW")),
+                isNativeSol = false,
+            )
+        }
+
+        val topHoldings = holdings.sortedByDescending { it.valueUsd }.take(10)
+        val totalValueUsd = topHoldings.sumOf { it.valueUsd }
+        val weightedHealth = if (totalValueUsd > 0.0) {
+            kotlin.math.round(topHoldings.sumOf { it.healthScore * (it.valueUsd / totalValueUsd) }).toInt()
+        } else {
+            100
+        }
+        val highRiskCount = topHoldings.count {
+            it.riskLevel == RiskLevel.HIGH || it.riskLevel == RiskLevel.CRITICAL
+        }
+        val finalHealth = when {
+            highRiskCount >= 2 -> minOf(weightedHealth, 78)
+            highRiskCount == 1 -> minOf(weightedHealth, 86)
+            else -> weightedHealth
+        }
+
         WalletXrayResult(
             address = cleanAddr,
             network = network,
             solBalance = solBal,
             solValueUsd = solVal,
-            totalValueUsd = solVal,
-            portfolioHealthScore = 100,
-            highRiskCount = 0,
-            tokenCount = holdings.size,
-            holdings = holdings,
+            totalValueUsd = totalValueUsd,
+            portfolioHealthScore = finalHealth,
+            highRiskCount = highRiskCount,
+            tokenCount = topHoldings.size,
+            holdings = topHoldings,
             attribution = ATTRIBUTION,
+        )
+    }
+
+    private fun parseWalletXrayResponse(
+        j: JSONObject,
+        cleanAddr: String,
+        network: String,
+    ): WalletXrayResult {
+        val arr = j.optJSONArray("holdings") ?: JSONArray()
+        val holdings = mutableListOf<WalletHoldingXray>()
+        for (i in 0 until arr.length()) {
+            val h = arr.getJSONObject(i)
+            holdings += WalletHoldingXray(
+                mint = h.optString("mint"),
+                symbol = h.optString("symbol", "TOKEN"),
+                name = h.optString("name", "Solana Token"),
+                imageUrl = cleanImageUrl(h.optString("imageUrl")),
+                balance = h.optDouble("balance", 0.0),
+                priceUsd = h.optDouble("priceUsd", 0.0),
+                valueUsd = h.optDouble("valueUsd", 0.0),
+                liquidityUsd = h.optDouble("liquidityUsd", 0.0),
+                riskScore = h.optInt("riskScore", 0),
+                healthScore = h.optInt("healthScore", 100),
+                riskLevel = parseRiskLevel(h.optString("riskLevel", "LOW")),
+                isNativeSol = h.optBoolean("isNativeSol", false),
+            )
+        }
+        return WalletXrayResult(
+            address = j.optString("address", cleanAddr),
+            network = j.optString("network", network),
+            solBalance = j.optDouble("solBalance", 0.0),
+            solValueUsd = j.optDouble("solValueUsd", 0.0),
+            totalValueUsd = j.optDouble("totalValueUsd", 0.0),
+            portfolioHealthScore = j.optInt("portfolioHealthScore", 100),
+            highRiskCount = j.optInt("highRiskCount", 0),
+            tokenCount = j.optInt("tokenCount", holdings.size),
+            holdings = holdings,
+            attribution = j.optString("attribution", ATTRIBUTION),
         )
     }
 
@@ -167,9 +266,10 @@ class VigilApiClient {
         val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
         for (proxy in candidateProxies(proxyBaseUrl)) {
             runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 5_000 else 10_000
                 val raw = httpGet(
                     "$proxy/api/v1/token/$encoded?tf=${timeframe.apiValue}",
-                    timeoutMs = 5_000,
+                    timeoutMs = timeout,
                 )
                 val j = JSONObject(raw)
                 val pts = parseOhlcvPoints(j.optJSONArray("ohlcvPoints"))
