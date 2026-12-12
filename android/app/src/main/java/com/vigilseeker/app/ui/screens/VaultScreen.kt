@@ -52,6 +52,7 @@ import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.SignedAttestation
 import com.vigilseeker.app.data.WalletHoldingXray
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
+import com.vigilseeker.app.ui.components.VigilTactileButton
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.formatCompactUsd
 import com.vigilseeker.app.ui.components.formatPriceUsd
@@ -107,11 +108,11 @@ fun VaultScreen(
 
                 Surface(
                     color = VigilPalette.SurfaceMid,
-                    shape = RoundedCornerShape(VigilRadius.full),
+                    shape = RoundedCornerShape(VigilRadius.sm),
                     border = BorderStroke(1.dp, VigilPalette.Hairline),
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(VigilRadius.full))
+                        .clip(RoundedCornerShape(VigilRadius.sm))
                         .clickable { onOpenSettings() },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -196,7 +197,7 @@ fun VaultScreen(
 
                 Surface(
                     color = VigilPalette.SurfaceLow,
-                    shape = RoundedCornerShape(VigilRadius.full),
+                    shape = RoundedCornerShape(VigilRadius.sm),
                     border = BorderStroke(1.dp, VigilPalette.Hairline),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -260,9 +261,9 @@ fun VaultScreen(
                         } else {
                             Surface(
                                 color = VigilPalette.Volt,
-                                shape = RoundedCornerShape(VigilRadius.full),
+                                shape = RoundedCornerShape(VigilRadius.xs),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(VigilRadius.full))
+                                    .clip(RoundedCornerShape(VigilRadius.xs))
                                     .clickable { onRunXray() },
                             ) {
                                 Text(
@@ -492,19 +493,18 @@ private fun SeekerPassHeroCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (state.sgt.hasOnChainSgt) {
-                            "On-chain Token-2022 SGT verified"
-                        } else {
-                            "Value ${formatPriceUsd(usdEst)}"
+                        text = when {
+                            state.sgt.hasOnChainSgt -> "On-chain Token-2022 SGT verified"
+                            solBalance > 0.0 -> "Value ${formatPriceUsd(usdEst)}"
+                            state.solanaCluster == "devnet" -> "Devnet wallet ready"
+                            else -> "Mainnet wallet ready"
                         },
                         color = VigilPalette.InkSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    Text(
-                        text = "Refresh",
-                        color = VigilPalette.InkPrimary,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.clickable { onRefreshWallet() },
+                    VigilTactileButton(
+                        label = "Refresh",
+                        onClick = onRefreshWallet,
                     )
                 }
             } else {
@@ -524,10 +524,10 @@ private fun SeekerPassHeroCard(
 
                 Surface(
                     color = VigilPalette.Volt,
-                    shape = RoundedCornerShape(VigilRadius.full),
+                    shape = RoundedCornerShape(VigilRadius.sm),
                     modifier = Modifier
                         .height(42.dp)
-                        .clip(RoundedCornerShape(VigilRadius.full))
+                        .clip(RoundedCornerShape(VigilRadius.sm))
                         .clickable(enabled = !state.isWalletBusy) { onConnect() },
                 ) {
                     Box(
@@ -557,14 +557,14 @@ private fun VaultActionTile(
 ) {
     Surface(
         color = if (accent) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
-        shape = RoundedCornerShape(VigilRadius.md),
+        shape = RoundedCornerShape(VigilRadius.sm),
         border = BorderStroke(
             1.dp,
             if (accent) VigilPalette.Volt.copy(alpha = 0.5f) else VigilPalette.Hairline,
         ),
         modifier = modifier
             .height(46.dp)
-            .clip(RoundedCornerShape(VigilRadius.md))
+            .clip(RoundedCornerShape(VigilRadius.sm))
             .clickable { onClick() },
     ) {
         Row(
@@ -688,10 +688,11 @@ private fun AttestationRow(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (record.explorerUrl != null) {
-                    Text(
-                        text = "View tx",
-                        color = VigilPalette.Volt,
-                        style = MaterialTheme.typography.labelSmall,
+                    Spacer(Modifier.height(4.dp))
+                    VigilTactileButton(
+                        label = "Explorer",
+                        accent = true,
+                        onClick = { onOpenExplorer(record.explorerUrl) },
                     )
                 }
             }

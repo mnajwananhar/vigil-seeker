@@ -47,6 +47,7 @@ import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.GuardAlert
 import com.vigilseeker.app.data.GuardCondition
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
+import com.vigilseeker.app.ui.components.VigilTactileButton
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.formatPriceUsd
 import com.vigilseeker.app.ui.theme.VigilFonts
@@ -106,11 +107,11 @@ fun AlertsScreen(
 
                 Surface(
                     color = VigilPalette.SurfaceMid,
-                    shape = RoundedCornerShape(VigilRadius.full),
+                    shape = RoundedCornerShape(VigilRadius.sm),
                     border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(VigilRadius.full))
+                        .clip(RoundedCornerShape(VigilRadius.sm))
                         .clickable { onTestNotification() },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -147,13 +148,13 @@ fun AlertsScreen(
                         val sel = target.symbol == selectedTarget.symbol
                         Surface(
                             color = if (sel) VigilPalette.SurfaceElevated else VigilPalette.Canvas,
-                            shape = RoundedCornerShape(VigilRadius.full),
+                            shape = RoundedCornerShape(VigilRadius.xs),
                             border = BorderStroke(
                                 1.dp,
                                 if (sel) VigilPalette.Volt else VigilPalette.Hairline,
                             ),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(VigilRadius.full))
+                                .clip(RoundedCornerShape(VigilRadius.xs))
                                 .clickable {
                                     selectedTarget = target
                                     thresholdText = if (selectedCondition == GuardCondition.RISK_ABOVE) {
@@ -227,7 +228,7 @@ fun AlertsScreen(
                     if (selectedCondition != GuardCondition.RISK_ABOVE) {
                         Surface(
                             color = VigilPalette.Canvas,
-                            shape = RoundedCornerShape(VigilRadius.md),
+                            shape = RoundedCornerShape(VigilRadius.sm),
                             border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                             modifier = Modifier
                                 .weight(1f)
@@ -274,10 +275,10 @@ fun AlertsScreen(
 
                     Surface(
                         color = VigilPalette.Volt,
-                        shape = RoundedCornerShape(VigilRadius.md),
+                        shape = RoundedCornerShape(VigilRadius.sm),
                         modifier = Modifier
                             .height(48.dp)
-                            .clip(RoundedCornerShape(VigilRadius.md))
+                            .clip(RoundedCornerShape(VigilRadius.sm))
                             .clickable {
                                 val num = if (selectedCondition == GuardCondition.RISK_ABOVE) {
                                     55.0
@@ -316,18 +317,17 @@ fun AlertsScreen(
                     .fillMaxWidth()
                     .padding(horizontal = VigilSpacing.lg, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "Your Alerts ($activeCount)",
                     color = VigilPalette.InkPrimary,
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(
-                    text = "Check now",
-                    color = VigilPalette.Volt,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { onRunCheckNow() },
+                VigilTactileButton(
+                    label = "Check now",
+                    accent = true,
+                    onClick = onRunCheckNow,
                 )
             }
         }

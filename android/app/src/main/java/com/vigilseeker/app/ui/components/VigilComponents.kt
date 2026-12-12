@@ -1,5 +1,8 @@
 package com.vigilseeker.app.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -27,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -66,12 +71,15 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * Atmospheric carbon-obsidian backdrop with a single whisper-subtle Signal Volt
- * optical vignette at top-right. Zero neon glow, zero muddy gray wash.
+ * Warm matte-carbon hardware backdrop with a restrained Signal Vermilion optical wash
+ * at top-right and warm graphite depth. Zero neon glow, zero cold blue wash.
  */
 @Composable
 fun VigilCanvasBackdrop(modifier: Modifier = Modifier) {
@@ -88,21 +96,315 @@ fun VigilCanvasBackdrop(modifier: Modifier = Modifier) {
                         VigilPalette.Volt.copy(alpha = 0.015f),
                         Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.92f, size.height * 0.04f),
-                    radius = size.width * 0.85f,
+                    center = Offset(size.width * 0.90f, size.height * 0.03f),
+                    radius = size.width * 0.80f,
                 ),
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF1A2332).copy(alpha = 0.22f),
+                        Color(0xFF28221D).copy(alpha = 0.24f),
                         Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.08f, size.height * 0.42f),
+                    center = Offset(size.width * 0.08f, size.height * 0.44f),
                     radius = size.width * 0.72f,
                 ),
             )
         }
+    }
+}
+
+/**
+ * Unmistakable tactile bordered mini-button so secondary actions ("Add", "Get 1 SOL",
+ * "Check now", "Refresh") NEVER look like ambiguous floating text.
+ */
+@Composable
+fun VigilTactileButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+    destructive: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val bg = when {
+        !enabled -> VigilPalette.SurfaceMid
+        destructive -> VigilPalette.DangerSurface
+        accent -> VigilPalette.VoltContainer
+        else -> VigilPalette.SurfaceHigh
+    }
+    val border = when {
+        !enabled -> VigilPalette.Hairline
+        destructive -> VigilPalette.Danger.copy(alpha = 0.50f)
+        accent -> VigilPalette.Volt.copy(alpha = 0.55f)
+        else -> VigilPalette.BorderSubtle
+    }
+    val fg = when {
+        !enabled -> VigilPalette.InkMuted
+        destructive -> VigilPalette.Danger
+        accent -> VigilPalette.Volt
+        else -> VigilPalette.InkPrimary
+    }
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(VigilRadius.xs),
+        border = BorderStroke(1.dp, border),
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(VigilRadius.xs))
+            .clickable(enabled = enabled) { onClick() },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 13.dp),
+        ) {
+            Text(
+                text = label,
+                color = fg,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * VIGIL Signature Element — Precision Mechanical Safety Gauge.
+ * Translates CoinGecko liquidity, contract authority, and holder checks into an iconic
+ * 180-degree machined telemetry arc (Risky — Caution — Clear) with spring needle sweep
+ * and zero cryptic developer score numbers.
+ */
+@Composable
+fun VigilSafetyGaugeCard(
+    riskLevel: RiskLevel,
+    riskScore: Int,
+    liquidityUsd: Double,
+    top10HolderPct: Double?,
+    prominent: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val safetyTone = riskToneColor(riskLevel)
+    val word = riskShortWord(riskLevel).uppercase()
+    // Clamp needle position cleanly inside its verdict zone so the dial never contradicts the label
+    val targetNeedle = remember(riskLevel, riskScore) {
+        val raw = ((100 - riskScore) / 100f).coerceIn(0.05f, 0.95f)
+        when (riskLevel) {
+            RiskLevel.LOW -> raw.coerceIn(0.70f, 0.93f)
+            RiskLevel.MODERATE -> raw.coerceIn(0.38f, 0.62f)
+            RiskLevel.HIGH, RiskLevel.CRITICAL -> raw.coerceIn(0.07f, 0.28f)
+        }
+    }
+    var armed by remember(riskLevel, riskScore) { mutableStateOf(false) }
+    LaunchedEffect(riskLevel, riskScore) { armed = true }
+    val needlePos by animateFloatAsState(
+        targetValue = if (armed) targetNeedle else 0.08f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow,
+        ),
+        label = "safety_gauge_needle",
+    )
+
+    Surface(
+        color = VigilPalette.SurfaceLow,
+        shape = RoundedCornerShape(VigilRadius.md),
+        border = BorderStroke(
+            1.dp,
+            if (prominent) safetyTone.copy(alpha = 0.42f) else VigilPalette.Hairline,
+        ),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        if (prominent) {
+            // Dramatic Scan Reveal layout: large centered mechanical dial + editorial verdict below
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "SCANNED SAFETY CHECK",
+                    color = VigilPalette.Volt,
+                    fontFamily = VigilFonts.Mono,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.4.sp,
+                )
+                SafetyDialCanvas(
+                    needlePos = needlePos,
+                    tone = safetyTone,
+                    word = word,
+                    dialWidth = 172.dp,
+                    dialHeight = 100.dp,
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = riskHumanHeadline(riskLevel),
+                        color = safetyTone,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                    )
+                    Text(
+                        text = riskHumanSummary(riskLevel, liquidityUsd, top10HolderPct),
+                        color = VigilPalette.InkSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+            }
+        } else {
+            // Compact precision instrument bay on regular coin view
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                SafetyDialCanvas(
+                    needlePos = needlePos,
+                    tone = safetyTone,
+                    word = word,
+                    dialWidth = 114.dp,
+                    dialHeight = 72.dp,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = riskHumanHeadline(riskLevel),
+                        color = safetyTone,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                    )
+                    Text(
+                        text = riskHumanSummary(riskLevel, liquidityUsd, top10HolderPct),
+                        color = VigilPalette.InkSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SafetyDialCanvas(
+    needlePos: Float,
+    tone: Color,
+    word: String,
+    dialWidth: Dp,
+    dialHeight: Dp,
+) {
+    Box(
+        modifier = Modifier
+            .width(dialWidth)
+            .height(dialHeight),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeW = (size.width * 0.068f).coerceIn(5.dp.toPx(), 9.dp.toPx())
+            val padH = strokeW + 6.dp.toPx()
+            val radius = ((size.width - padH * 2f) / 2f).coerceAtMost(size.height - 18.dp.toPx())
+            val cx = size.width / 2f
+            val cy = size.height - 14.dp.toPx()
+            val arcTopLeft = Offset(cx - radius, cy - radius)
+            val arcSize = Size(radius * 2f, radius * 2f)
+
+            // Outer precision tick marks (echoing the machined Seeker Pass rings)
+            val tickOuter = radius + strokeW * 0.82f
+            val tickInner = radius + strokeW * 0.42f
+            for (i in 0..18) {
+                val deg = 180.0 + i * 10.0
+                val rad = deg * PI / 180.0
+                val isMajor = i % 6 == 0
+                val startR = if (isMajor) tickInner - 1.dp.toPx() else tickInner
+                val endR = if (isMajor) tickOuter + 1.5.dp.toPx() else tickOuter
+                drawLine(
+                    color = if (isMajor) VigilPalette.InkMuted else VigilPalette.BorderSubtle.copy(alpha = 0.7f),
+                    start = Offset(cx + (cos(rad) * startR).toFloat(), cy + (sin(rad) * startR).toFloat()),
+                    end = Offset(cx + (cos(rad) * endR).toFloat(), cy + (sin(rad) * endR).toFloat()),
+                    strokeWidth = if (isMajor) 1.4.dp.toPx() else 0.9.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // Three segmented telemetry zones: Risky (left) | Caution (mid) | Clear (right)
+            val segStroke = Stroke(width = strokeW, cap = StrokeCap.Butt)
+            drawArc(
+                color = VigilPalette.Danger.copy(alpha = if (needlePos < 0.34f) 0.95f else 0.28f),
+                startAngle = 180f,
+                sweepAngle = 55f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = segStroke,
+            )
+            drawArc(
+                color = VigilPalette.Caution.copy(alpha = if (needlePos in 0.34f..0.66f) 0.95f else 0.28f),
+                startAngle = 242f,
+                sweepAngle = 56f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = segStroke,
+            )
+            drawArc(
+                color = VigilPalette.Safe.copy(alpha = if (needlePos > 0.66f) 0.95f else 0.28f),
+                startAngle = 305f,
+                sweepAngle = 55f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = segStroke,
+            )
+
+            // Mechanical sweep needle + glowing arc detent
+            val needleDeg = 180.0 + (needlePos.coerceIn(0f, 1f) * 180.0)
+            val needleRad = needleDeg * PI / 180.0
+            val tipX = cx + (cos(needleRad) * (radius - strokeW * 0.1f)).toFloat()
+            val tipY = cy + (sin(needleRad) * (radius - strokeW * 0.1f)).toFloat()
+            val hubStart = radius * 0.32f
+            val baseX = cx + (cos(needleRad) * hubStart).toFloat()
+            val baseY = cy + (sin(needleRad) * hubStart).toFloat()
+
+            drawLine(
+                color = VigilPalette.InkPrimary,
+                start = Offset(baseX, baseY),
+                end = Offset(tipX, tipY),
+                strokeWidth = 2.2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = tone.copy(alpha = 0.28f),
+                radius = 7.dp.toPx(),
+                center = Offset(tipX, tipY),
+            )
+            drawCircle(
+                color = tone,
+                radius = 3.5.dp.toPx(),
+                center = Offset(tipX, tipY),
+            )
+        }
+
+        // Crisp verdict word centered inside the dial — ZERO cryptic numeric scores!
+        Text(
+            text = word,
+            color = tone,
+            fontFamily = VigilFonts.Display,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = if (dialWidth >= 150.dp) 14.sp else 11.sp,
+            letterSpacing = 1.2.sp,
+            modifier = Modifier.padding(bottom = 2.dp),
+        )
     }
 }
 
@@ -592,7 +894,14 @@ fun riskHumanSummary(
             "Supply locked, wallets cannot be frozen, and ${formatCompactUsd(liquidityUsd)} liquidity is active."
         }
     }
-    RiskLevel.MODERATE -> "Newer or thinner pool (${formatCompactUsd(liquidityUsd)}). Review top holders before buying."
+    RiskLevel.MODERATE -> when {
+        top10HolderPct != null && top10HolderPct > 50.0 && liquidityUsd >= 250_000.0 ->
+            "Strong liquidity (${formatCompactUsd(liquidityUsd)}), but top 10 wallets hold ${String.format(Locale.US, "%.1f%%", top10HolderPct)}."
+        liquidityUsd >= 250_000.0 ->
+            "${formatCompactUsd(liquidityUsd)} liquidity active. Review holders and recent swaps before buying."
+        else ->
+            "Newer or thinner pool (${formatCompactUsd(liquidityUsd)}). Review top holders before buying."
+    }
     RiskLevel.HIGH, RiskLevel.CRITICAL -> "Thin liquidity (${formatCompactUsd(liquidityUsd)}) or heavy selling pressure detected."
 }
 

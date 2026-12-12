@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
                     state.statusBanner?.let { banner ->
                         Surface(
                             color = VigilPalette.SurfaceElevated.copy(alpha = 0.96f),
-                            shape = RoundedCornerShape(VigilRadius.full),
+                            shape = RoundedCornerShape(VigilRadius.sm),
                             border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                             shadowElevation = 12.dp,
                             modifier = Modifier
@@ -213,7 +213,7 @@ class MainActivity : ComponentActivity() {
                             activeTimeframe = state.auditTimeframe,
                             isLoading = state.isAuditingToken,
                             error = state.auditError,
-                            isWalletConnected = state.walletAddress != null,
+                            openedFromScan = state.auditOpenedFromScan,
                             onDismiss = viewModel::dismissAuditSheet,
                             onSelectTimeframe = viewModel::switchAuditTimeframe,
                             onOpenBuySheet = viewModel::openBuySheet,
@@ -240,7 +240,6 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             onDismiss = viewModel::dismissSettingsSheet,
                             onSelectCluster = viewModel::setSolanaCluster,
-                            onSaveProxyUrl = viewModel::updateProxyUrl,
                             onPinWidget = viewModel::requestPinHomeWidget,
                             onRequestDevnetAirdrop = viewModel::requestDevnetAirdrop,
                             onDisconnectWallet = {

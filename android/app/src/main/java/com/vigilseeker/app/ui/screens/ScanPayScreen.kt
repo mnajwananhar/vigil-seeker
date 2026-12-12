@@ -248,9 +248,9 @@ fun ScanPayScreen(
                                 )
                                 Surface(
                                     color = VigilPalette.Volt,
-                                    shape = RoundedCornerShape(VigilRadius.full),
+                                    shape = RoundedCornerShape(VigilRadius.sm),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(VigilRadius.full))
+                                        .clip(RoundedCornerShape(VigilRadius.sm))
                                         .clickable { permissionLauncher.launch(Manifest.permission.CAMERA) },
                                 ) {
                                     Text(
@@ -269,7 +269,7 @@ fun ScanPayScreen(
                     // Paste any token address, .skr name, or payment link
                     Surface(
                         color = VigilPalette.SurfaceLow,
-                        shape = RoundedCornerShape(VigilRadius.full),
+                        shape = RoundedCornerShape(VigilRadius.sm),
                         border = BorderStroke(1.dp, VigilPalette.Hairline),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -309,9 +309,9 @@ fun ScanPayScreen(
                             }
                             Surface(
                                 color = VigilPalette.Volt,
-                                shape = RoundedCornerShape(VigilRadius.full),
+                                shape = RoundedCornerShape(VigilRadius.xs),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(VigilRadius.full))
+                                    .clip(RoundedCornerShape(VigilRadius.xs))
                                     .clickable { if (manualInput.isNotBlank()) onScannedText(manualInput) },
                             ) {
                                 Text(
@@ -368,18 +368,18 @@ fun ScanPayScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(VigilPalette.SurfaceLow, RoundedCornerShape(VigilRadius.full))
+                            .background(VigilPalette.SurfaceLow, RoundedCornerShape(VigilRadius.sm))
                             .padding(4.dp),
                     ) {
                         PayDirection.entries.forEach { dir ->
                             val selected = payDir == dir
                             Surface(
                                 color = if (selected) VigilPalette.SurfaceHigh else Color.Transparent,
-                                shape = RoundedCornerShape(VigilRadius.full),
+                                shape = RoundedCornerShape(VigilRadius.xs),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(40.dp)
-                                    .clip(RoundedCornerShape(VigilRadius.full))
+                                    .clip(RoundedCornerShape(VigilRadius.xs))
                                     .clickable { payDir = dir },
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -398,13 +398,13 @@ fun ScanPayScreen(
                             val selected = selectedCurrency.equals(cur, ignoreCase = true)
                             Surface(
                                 color = if (selected) VigilPalette.Volt else VigilPalette.SurfaceLow,
-                                shape = RoundedCornerShape(VigilRadius.full),
+                                shape = RoundedCornerShape(VigilRadius.xs),
                                 border = BorderStroke(
                                     1.dp,
                                     if (selected) VigilPalette.Volt else VigilPalette.Hairline,
                                 ),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(VigilRadius.full))
+                                    .clip(RoundedCornerShape(VigilRadius.xs))
                                     .clickable { selectedCurrency = cur },
                             ) {
                                 Text(
@@ -498,13 +498,13 @@ fun ScanPayScreen(
                                     val sel = tok.symbol.equals(selectedTokenSymbol, ignoreCase = true)
                                     Surface(
                                         color = if (sel) VigilPalette.SurfaceElevated else VigilPalette.Canvas,
-                                        shape = RoundedCornerShape(VigilRadius.full),
+                                        shape = RoundedCornerShape(VigilRadius.xs),
                                         border = BorderStroke(
                                             1.dp,
                                             if (sel) VigilPalette.Volt else VigilPalette.Hairline,
                                         ),
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(VigilRadius.full))
+                                            .clip(RoundedCornerShape(VigilRadius.xs))
                                             .clickable { selectedTokenSymbol = tok.symbol },
                                     ) {
                                         Row(
@@ -683,11 +683,11 @@ fun ScanPayScreen(
 
                             Surface(
                                 color = if (state.walletAddress != null) VigilPalette.Volt else VigilPalette.SurfaceHigh,
-                                shape = RoundedCornerShape(VigilRadius.full),
+                                shape = RoundedCornerShape(VigilRadius.sm),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(52.dp)
-                                    .clip(RoundedCornerShape(VigilRadius.full))
+                                    .clip(RoundedCornerShape(VigilRadius.sm))
                                     .clickable(enabled = !state.isWalletBusy) {
                                         if (state.walletAddress == null) {
                                             onOpenVault()
@@ -752,10 +752,10 @@ fun ScanPayScreen(
 private fun QuickChip(label: String, onClick: () -> Unit) {
     Surface(
         color = VigilPalette.SurfaceLow,
-        shape = RoundedCornerShape(VigilRadius.full),
+        shape = RoundedCornerShape(VigilRadius.xs),
         border = BorderStroke(1.dp, VigilPalette.Hairline),
         modifier = Modifier
-            .clip(RoundedCornerShape(VigilRadius.full))
+            .clip(RoundedCornerShape(VigilRadius.xs))
             .clickable { onClick() },
     ) {
         Text(

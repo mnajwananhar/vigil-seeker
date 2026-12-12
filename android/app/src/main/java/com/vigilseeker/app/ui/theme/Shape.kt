@@ -5,11 +5,11 @@ import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
 object VigilRadius {
-    val xs = 8.dp
-    val sm = 12.dp
-    val md = 18.dp
-    val lg = 24.dp
-    val sheet = 28.dp
+    val xs = 7.dp
+    val sm = 10.dp
+    val md = 14.dp
+    val lg = 20.dp
+    val sheet = 24.dp
     val full = 999.dp
 }
 

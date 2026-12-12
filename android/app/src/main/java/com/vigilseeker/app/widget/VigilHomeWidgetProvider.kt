@@ -174,13 +174,13 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 setTextViewText(R.id.widget_sol_change, solChange)
                 setTextColor(
                     R.id.widget_sol_change,
-                    if (solUp) Color.parseColor("#34D399") else Color.parseColor("#FB7185"),
+                    if (solUp) Color.parseColor("#2DD48F") else Color.parseColor("#F25C69"),
                 )
                 setTextViewText(R.id.widget_skr_price, skrStr)
                 setTextViewText(R.id.widget_skr_change, skrChange)
                 setTextColor(
                     R.id.widget_skr_change,
-                    if (skrUp) Color.parseColor("#34D399") else Color.parseColor("#FB7185"),
+                    if (skrUp) Color.parseColor("#2DD48F") else Color.parseColor("#F25C69"),
                 )
                 setTextViewText(R.id.widget_top_risk, topRisk)
                 setTextViewText(R.id.widget_posture, posture)

@@ -7,64 +7,50 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
-import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.ui.theme.VigilSpacing
 
 /**
- * Clean Preferences modal behind the top-right gear icon.
- * Houses Solana cluster switch (Mainnet / Devnet), widget pinning, Devnet faucet,
- * proxy URL config, and isolated Disconnect Wallet action.
+ * Consumer-grade Preferences sheet behind the top-right gear button.
+ * Houses Solana cluster switch (Mainnet / Devnet), unmistakable tactile buttons for
+ * Home Widget & Devnet test SOL, read-only data attribution, and isolated Disconnect Wallet button.
  */
 @Composable
 fun SettingsSheet(
     state: VigilUiState,
     onDismiss: () -> Unit,
     onSelectCluster: (String) -> Unit,
-    onSaveProxyUrl: (String) -> Unit,
     onPinWidget: () -> Unit,
     onRequestDevnetAirdrop: () -> Unit,
     onDisconnectWallet: () -> Unit,
 ) {
-    var proxyInput by remember(state.proxyUrl) { mutableStateOf(state.proxyUrl) }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB8000000))
+            .background(Color(0xC2000000))
             .clickable { onDismiss() },
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -95,10 +81,11 @@ fun SettingsSheet(
                     )
                     Surface(
                         color = VigilPalette.SurfaceHigh,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(VigilRadius.xs),
+                        border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(VigilRadius.xs))
                             .clickable { onDismiss() },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -112,7 +99,7 @@ fun SettingsSheet(
                     }
                 }
 
-                // Solana Network Selector (Mainnet for live Jupiter Swaps | Devnet for Fake Wallet testing)
+                // Solana Network Selector
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Solana Network",
@@ -120,25 +107,25 @@ fun SettingsSheet(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Use Mainnet for live Jupiter swaps on Seeker, or Devnet for Fake Wallet testing.",
+                        text = "Mainnet runs live Jupiter swaps. Devnet works with Fake Wallet testing.",
                         color = VigilPalette.InkMuted,
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(VigilPalette.Canvas, RoundedCornerShape(VigilRadius.full))
+                            .background(VigilPalette.Canvas, RoundedCornerShape(VigilRadius.sm))
                             .padding(4.dp),
                     ) {
                         listOf("devnet" to "Devnet", "mainnet" to "Mainnet").forEach { (id, label) ->
                             val selected = state.solanaCluster == id
                             Surface(
                                 color = if (selected) VigilPalette.Volt else Color.Transparent,
-                                shape = RoundedCornerShape(VigilRadius.full),
+                                shape = RoundedCornerShape(VigilRadius.xs),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(38.dp)
-                                    .clip(RoundedCornerShape(VigilRadius.full))
+                                    .clip(RoundedCornerShape(VigilRadius.xs))
                                     .clickable { onSelectCluster(id) },
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -156,154 +143,112 @@ fun SettingsSheet(
 
                 HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
 
-                // Pin 4x2 Home Widget
+                // Home Screen Widget — unmistakable tactile button
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPinWidget() }
-                        .padding(vertical = 2.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                    ) {
                         Text(
-                            text = "Home Screen Radar Widget",
+                            text = "Home Screen Widget",
                             color = VigilPalette.InkPrimary,
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = "Pin live SOL, SKR, and risk alerts to Android home",
+                            text = "Live SOL, SKR, and market warnings on home screen",
                             color = VigilPalette.InkMuted,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Text(
-                        text = "Pin",
-                        color = VigilPalette.Volt,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
+                    VigilTactileButton(
+                        label = "Add Widget",
+                        accent = true,
+                        onClick = onPinWidget,
                     )
                 }
 
+                // Devnet Test SOL — only shown on Devnet with connected wallet, unmistakable button
                 if (state.walletAddress != null && state.solanaCluster == "devnet") {
                     HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !state.isWalletBusy) { onRequestDevnetAirdrop() }
-                            .padding(vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                        ) {
                             Text(
                                 text = "Devnet Test SOL",
                                 color = VigilPalette.InkPrimary,
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                text = "Request 1 SOL on Devnet for testing transactions",
+                                text = "Request 1 free Devnet SOL for test transactions",
                                 color = VigilPalette.InkMuted,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        Text(
-                            text = "Airdrop",
-                            color = VigilPalette.Volt,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
+                        VigilTactileButton(
+                            label = if (state.isWalletBusy) "Sending..." else "Get 1 SOL",
+                            enabled = !state.isWalletBusy,
+                            onClick = onRequestDevnetAirdrop,
                         )
                     }
                 }
 
                 HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
 
-                // Server-side CoinGecko Proxy URL
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "CoinGecko Proxy Endpoint",
-                        color = VigilPalette.InkPrimary,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = "Zero API keys ship in this APK. All CoinGecko Pro requests run server-side.",
-                        color = VigilPalette.InkMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Surface(
-                            color = VigilPalette.Canvas,
-                            shape = RoundedCornerShape(VigilRadius.sm),
-                            border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp),
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.CenterStart,
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                            ) {
-                                BasicTextField(
-                                    value = proxyInput,
-                                    onValueChange = { proxyInput = it },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(
-                                        color = VigilPalette.InkPrimary,
-                                        fontFamily = VigilFonts.Mono,
-                                        fontSize = 12.sp,
-                                    ),
-                                    cursorBrush = SolidColor(VigilPalette.Volt),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                        Surface(
-                            color = VigilPalette.Volt,
-                            shape = RoundedCornerShape(VigilRadius.sm),
-                            modifier = Modifier
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(VigilRadius.sm))
-                                .clickable { onSaveProxyUrl(proxyInput) },
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                            ) {
-                                Text(
-                                    text = "Save",
-                                    color = VigilPalette.OnVolt,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
+                // Clean Consumer Market Data Info (no raw developer URL box!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            text = "Market Data",
+                            color = VigilPalette.InkPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "CoinGecko Pro & GeckoTerminal",
+                            color = VigilPalette.InkMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
+                    Text(
+                        text = "v1.0",
+                        color = VigilPalette.InkMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
 
+                // Isolated Full-Width Destructive Disconnect Button
                 if (state.walletAddress != null) {
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
-                    Row(
+                    Surface(
+                        color = VigilPalette.DangerSurface,
+                        shape = RoundedCornerShape(VigilRadius.sm),
+                        border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onDisconnectWallet() }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(VigilRadius.sm))
+                            .clickable { onDisconnectWallet() },
                     ) {
-                        Column {
+                        Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = "Disconnect Wallet",
                                 color = VigilPalette.Danger,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                text = "End connected Seeker Connect session on this device",
-                                color = VigilPalette.InkMuted,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
                     }

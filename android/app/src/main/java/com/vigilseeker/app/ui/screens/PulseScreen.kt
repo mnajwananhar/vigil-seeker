@@ -141,14 +141,14 @@ fun PulseScreen(
                         ?: "Connect"
                     Surface(
                         color = if (state.walletAddress != null) VigilPalette.SurfaceMid else VigilPalette.VoltContainer,
-                        shape = RoundedCornerShape(VigilRadius.full),
+                        shape = RoundedCornerShape(VigilRadius.sm),
                         border = BorderStroke(
                             1.dp,
                             if (state.walletAddress != null) VigilPalette.BorderSubtle else VigilPalette.Volt.copy(alpha = 0.55f),
                         ),
                         modifier = Modifier
                             .height(34.dp)
-                            .clip(RoundedCornerShape(VigilRadius.full))
+                            .clip(RoundedCornerShape(VigilRadius.sm))
                             .clickable { onOpenVaultTab() },
                     ) {
                         Box(
@@ -168,11 +168,11 @@ fun PulseScreen(
 
                     Surface(
                         color = VigilPalette.SurfaceMid,
-                        shape = RoundedCornerShape(VigilRadius.full),
+                        shape = RoundedCornerShape(VigilRadius.sm),
                         border = BorderStroke(1.dp, VigilPalette.Hairline),
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(RoundedCornerShape(VigilRadius.full))
+                            .clip(RoundedCornerShape(VigilRadius.sm))
                             .clickable { onOpenSettings() },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -192,7 +192,7 @@ fun PulseScreen(
         item {
             Surface(
                 color = VigilPalette.SurfaceLow,
-                shape = RoundedCornerShape(VigilRadius.full),
+                shape = RoundedCornerShape(VigilRadius.sm),
                 border = BorderStroke(1.dp, VigilPalette.Hairline),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -256,10 +256,10 @@ fun PulseScreen(
                     }
                     Surface(
                         color = VigilPalette.Volt,
-                        shape = RoundedCornerShape(VigilRadius.full),
+                        shape = RoundedCornerShape(VigilRadius.xs),
                         modifier = Modifier
                             .height(36.dp)
-                            .clip(RoundedCornerShape(VigilRadius.full))
+                            .clip(RoundedCornerShape(VigilRadius.xs))
                             .clickable { onOpenScanTab() },
                     ) {
                         Row(
@@ -443,7 +443,7 @@ fun PulseScreen(
                     )
                     Surface(
                         color = VigilPalette.SurfaceMid,
-                        shape = RoundedCornerShape(VigilRadius.full),
+                        shape = RoundedCornerShape(VigilRadius.sm),
                         border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                         modifier = Modifier.clickable { onRefresh() },
                     ) {

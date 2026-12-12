@@ -124,10 +124,11 @@ fun BuyTokenSheet(
 
                     Surface(
                         color = VigilPalette.SurfaceHigh,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(VigilRadius.xs),
+                        border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(VigilRadius.xs))
                             .clickable { onDismiss() },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -227,13 +228,13 @@ fun BuyTokenSheet(
                             val sel = state.buySolInput == preset
                             Surface(
                                 color = if (sel) VigilPalette.VoltContainer else VigilPalette.SurfaceMid,
-                                shape = RoundedCornerShape(VigilRadius.full),
+                                shape = RoundedCornerShape(VigilRadius.xs),
                                 border = BorderStroke(
                                     1.dp,
                                     if (sel) VigilPalette.Volt else VigilPalette.Hairline,
                                 ),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(VigilRadius.full))
+                                    .clip(RoundedCornerShape(VigilRadius.xs))
                                     .clickable { onAmountChange(preset) },
                             ) {
                                 Text(
@@ -320,11 +321,11 @@ fun BuyTokenSheet(
 
                 Surface(
                     color = if (quote != null || state.walletAddress == null) VigilPalette.Volt else VigilPalette.SurfaceHigh,
-                    shape = RoundedCornerShape(VigilRadius.full),
+                    shape = RoundedCornerShape(VigilRadius.sm),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
-                        .clip(RoundedCornerShape(VigilRadius.full))
+                        .clip(RoundedCornerShape(VigilRadius.sm))
                         .clickable(enabled = !state.isWalletBusy && (quote != null || state.walletAddress == null)) {
                             onConfirmBuy()
                         },

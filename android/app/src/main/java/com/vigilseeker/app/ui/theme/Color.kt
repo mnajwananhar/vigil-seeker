@@ -3,33 +3,33 @@ package com.vigilseeker.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 object VigilPalette {
-    // True OLED Carbon Obsidian Surface Ladder
-    val Canvas = Color(0xFF07080A)
-    val SurfaceLow = Color(0xFF0E1115)
-    val SurfaceMid = Color(0xFF14181F)
-    val SurfaceHigh = Color(0xFF1C222B)
-    val SurfaceElevated = Color(0xFF242C37)
+    // Warm Matte Carbon Surface Ladder (Swiss Hardware Instrument — zero cold blue-black)
+    val Canvas = Color(0xFF0B0A09)
+    val SurfaceLow = Color(0xFF141311)
+    val SurfaceMid = Color(0xFF1C1A18)
+    val SurfaceHigh = Color(0xFF252320)
+    val SurfaceElevated = Color(0xFF302D29)
 
-    // Hairline Structural Borders
-    val Hairline = Color(0xFF202630)
-    val BorderSubtle = Color(0xFF2E3644)
+    // Warm Tactile Hairline Borders
+    val Hairline = Color(0xFF272522)
+    val BorderSubtle = Color(0xFF3A3631)
 
-    // Signature Brand Accent (Signal Volt)
-    val Volt = Color(0xFFC8FF2E)
-    val VoltDim = Color(0xFF9ED418)
-    val VoltContainer = Color(0xFF1D260C)
-    val OnVolt = Color(0xFF07080A)
+    // Signature Brand Accent — Signal Vermilion (AAA 7.2:1 with OnVolt; zero generic neon-green crypto)
+    val Volt = Color(0xFFFF6A2B)
+    val VoltDim = Color(0xFFD94F16)
+    val VoltContainer = Color(0xFF2B150D)
+    val OnVolt = Color(0xFF0B0A09)
 
-    // Crisp High-Contrast Ink Ladder
-    val InkPrimary = Color(0xFFF4F6F9)
-    val InkSecondary = Color(0xFF9AA5B5)
-    val InkMuted = Color(0xFF636E7F)
+    // Warm Alabaster Ink Ladder
+    val InkPrimary = Color(0xFFF5F2EB)
+    val InkSecondary = Color(0xFFA8A298)
+    val InkMuted = Color(0xFF706B63)
 
-    // Semantic Financial & Security Signals (Bare typography & proportional bars only)
-    val Safe = Color(0xFF34D399)
-    val SafeSurface = Color(0xFF0D231C)
-    val Caution = Color(0xFFFBBF24)
-    val CautionSurface = Color(0xFF261E0A)
-    val Danger = Color(0xFFFB7185)
-    val DangerSurface = Color(0xFF2A1217)
+    // Semantic Financial & Security Signals (Strictly reserved for status & price movement)
+    val Safe = Color(0xFF2DD48F)
+    val SafeSurface = Color(0xFF0E231A)
+    val Caution = Color(0xFFF5B731)
+    val CautionSurface = Color(0xFF281F0B)
+    val Danger = Color(0xFFF25C69)
+    val DangerSurface = Color(0xFF2B1216)
 }

@@ -38,21 +38,27 @@ class GuardAlertStore(context: Context) {
         }
         return runCatching {
             val arr = JSONArray(raw)
-            val list = mutableListOf<GuardAlert>()
+            val seen = mutableSetOf<String>()
+            val deduped = mutableListOf<GuardAlert>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                list += GuardAlert(
-                    id = o.getString("id"),
-                    symbol = o.getString("symbol"),
-                    tokenAddress = o.getString("tokenAddress"),
-                    condition = GuardCondition.valueOf(o.getString("condition")),
-                    threshold = o.getDouble("threshold"),
-                    active = o.optBoolean("active", true),
-                    triggered = o.optBoolean("triggered", false),
-                    lastValue = o.optDouble("lastValue", 0.0),
-                )
+                val sym = o.getString("symbol").uppercase()
+                val cond = GuardCondition.valueOf(o.getString("condition"))
+                val key = "${sym}_${cond.name}"
+                if (seen.add(key)) {
+                    deduped += GuardAlert(
+                        id = o.getString("id"),
+                        symbol = sym,
+                        tokenAddress = o.getString("tokenAddress"),
+                        condition = cond,
+                        threshold = o.getDouble("threshold"),
+                        active = o.optBoolean("active", true),
+                        triggered = o.optBoolean("triggered", false),
+                        lastValue = o.optDouble("lastValue", 0.0),
+                    )
+                }
             }
-            list
+            deduped
         }.getOrElse { defaultAlerts() }
     }
 

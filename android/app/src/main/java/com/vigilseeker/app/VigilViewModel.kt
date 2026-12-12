@@ -85,6 +85,7 @@ data class VigilUiState(
     // Deep Token Dossier
     val selectedPool: PoolRadarItem? = null,
     val activeAuditMint: String? = null,
+    val auditOpenedFromScan: Boolean = false,
     val auditTimeframe: ChartTimeframe = ChartTimeframe.H24,
     val tokenAudit: TokenAuditResult? = null,
     val isAuditingToken: Boolean = false,
@@ -566,7 +567,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is ScannedPayload.SolanaAddress -> {
-                openTokenAudit(parsed.address)
+                openTokenAudit(parsed.address, fromScan = true)
             }
 
             is ScannedPayload.Unknown -> {
@@ -681,6 +682,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 selectedPool = pool,
                 activeAuditMint = pool.tokenAddress,
+                auditOpenedFromScan = false,
                 auditTimeframe = ChartTimeframe.H24,
                 tokenAudit = null,
                 auditError = null,
@@ -691,12 +693,13 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         fetchAuditForCurrent(pool.tokenAddress, ChartTimeframe.H24)
     }
 
-    fun openTokenAudit(mintAddress: String) {
+    fun openTokenAudit(mintAddress: String, fromScan: Boolean = false) {
         HapticEngine.pulseTick(getApplication())
         _uiState.update {
             it.copy(
                 selectedPool = null,
                 activeAuditMint = mintAddress,
+                auditOpenedFromScan = fromScan,
                 auditTimeframe = ChartTimeframe.H24,
                 tokenAudit = null,
                 auditError = null,
@@ -738,6 +741,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 selectedPool = null,
                 activeAuditMint = null,
+                auditOpenedFromScan = false,
                 tokenAudit = null,
                 auditError = null,
                 isAuditingToken = false,

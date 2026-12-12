@@ -76,7 +76,7 @@ fun TokenDossierSheet(
     activeTimeframe: ChartTimeframe,
     isLoading: Boolean,
     error: String?,
-    isWalletConnected: Boolean,
+    openedFromScan: Boolean,
     onDismiss: () -> Unit,
     onSelectTimeframe: (ChartTimeframe) -> Unit,
     onOpenBuySheet: () -> Unit,
@@ -205,11 +205,11 @@ fun TokenDossierSheet(
 
                     Surface(
                         color = VigilPalette.SurfaceMid,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, VigilPalette.Hairline),
+                        shape = RoundedCornerShape(VigilRadius.xs),
+                        border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(VigilRadius.xs))
                             .clickable { onDismiss() },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -244,6 +244,23 @@ fun TokenDossierSheet(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
+                    // Dramatic Scan Reveal: when opened from QR/address scan, put the VIGIL Safety Gauge hero right at top!
+                    if (openedFromScan) {
+                        item {
+                            VigilSafetyGaugeCard(
+                                riskLevel = riskLevel,
+                                riskScore = riskScore,
+                                liquidityUsd = liqUsd,
+                                top10HolderPct = audit?.security?.top10HolderPct,
+                                prominent = true,
+                                modifier = Modifier.padding(
+                                    horizontal = VigilSpacing.lg,
+                                    vertical = 12.dp,
+                                ),
+                            )
+                        }
+                    }
+
                     // Hero Price + Scrub Readout
                     item {
                         Column(
@@ -336,39 +353,20 @@ fun TokenDossierSheet(
                         }
                     }
 
-                    // Editorial Borderless Safety Summary (NO tinted AI-slop box!)
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = VigilSpacing.lg, vertical = 10.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(40.dp)
-                                    .background(safetyTone, RoundedCornerShape(2.dp)),
+                    // Signature VIGIL Precision Safety Gauge (compact instrument bay when opened from Markets)
+                    if (!openedFromScan) {
+                        item {
+                            VigilSafetyGaugeCard(
+                                riskLevel = riskLevel,
+                                riskScore = riskScore,
+                                liquidityUsd = liqUsd,
+                                top10HolderPct = audit?.security?.top10HolderPct,
+                                prominent = false,
+                                modifier = Modifier.padding(
+                                    horizontal = VigilSpacing.lg,
+                                    vertical = 8.dp,
+                                ),
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(
-                                    text = riskHumanHeadline(riskLevel),
-                                    color = safetyTone,
-                                    fontFamily = VigilFonts.Display,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                )
-                                Text(
-                                    text = riskHumanSummary(
-                                        riskLevel,
-                                        liqUsd,
-                                        audit?.security?.top10HolderPct,
-                                    ),
-                                    color = VigilPalette.InkSecondary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
                         }
                     }
 
@@ -461,11 +459,11 @@ fun TokenDossierSheet(
                 ) {
                     Surface(
                         color = VigilPalette.Volt,
-                        shape = RoundedCornerShape(VigilRadius.full),
+                        shape = RoundedCornerShape(VigilRadius.sm),
                         modifier = Modifier
                             .weight(1.45f)
                             .height(48.dp)
-                            .clip(RoundedCornerShape(VigilRadius.full))
+                            .clip(RoundedCornerShape(VigilRadius.sm))
                             .clickable { onOpenBuySheet() },
                     ) {
                         Row(
@@ -491,11 +489,11 @@ fun TokenDossierSheet(
 
                     Surface(
                         color = VigilPalette.SurfaceHigh,
-                        shape = RoundedCornerShape(VigilRadius.full),
+                        shape = RoundedCornerShape(VigilRadius.sm),
                         border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                         modifier = Modifier
                             .height(48.dp)
-                            .clip(RoundedCornerShape(VigilRadius.full))
+                            .clip(RoundedCornerShape(VigilRadius.sm))
                             .clickable {
                                 val target = if (priceUsd > 0) priceUsd * 0.92 else 1.0
                                 onArmGuard(symbol, mint, GuardCondition.PRICE_BELOW, target)
@@ -515,11 +513,11 @@ fun TokenDossierSheet(
 
                     Surface(
                         color = VigilPalette.SurfaceHigh,
-                        shape = RoundedCornerShape(VigilRadius.full),
+                        shape = RoundedCornerShape(VigilRadius.sm),
                         border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                         modifier = Modifier
                             .height(48.dp)
-                            .clip(RoundedCornerShape(VigilRadius.full))
+                            .clip(RoundedCornerShape(VigilRadius.sm))
                             .clickable { onSignAttestation(symbol, riskScore, riskLevel) },
                     ) {
                         Box(
