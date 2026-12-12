@@ -1624,11 +1624,18 @@ export async function fetchCoinGeckoWalletActivity(
     const { data } = await withCache<WalletHistoryItem[]>(
       cacheKey,
       async () => {
+        // Explicitly request the maximum 29-day window (omitting from/to caps CoinGecko at 7 days)
+        const now = new Date();
+        const fromDate = new Date(now.getTime() - 29 * 24 * 60 * 60 * 1000);
+        const toIso = now.toISOString().slice(0, 16);
+        const fromIso = fromDate.toISOString().slice(0, 16);
+        const rangeQs = `from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&per_page=${safeLimit}`;
+
         const tradesReq = buildOnchainRequest(
-          `/networks/solana/wallets/${encodeURIComponent(clean)}/trades?per_page=${safeLimit}`
+          `/networks/solana/wallets/${encodeURIComponent(clean)}/trades?${rangeQs}`
         );
         const transfersReq = buildOnchainRequest(
-          `/networks/solana/wallets/${encodeURIComponent(clean)}/transfers?per_page=${safeLimit}`
+          `/networks/solana/wallets/${encodeURIComponent(clean)}/transfers?${rangeQs}`
         );
 
         const [tradesRes, transfersRes] = await Promise.allSettled([
