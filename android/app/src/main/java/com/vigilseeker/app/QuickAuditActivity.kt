@@ -1,7 +1,12 @@
 package com.vigilseeker.app
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,11 +31,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,10 +52,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,28 +84,34 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * Android OS-Exclusive Floating Cross-App Safety Overlay ("Check with VIGIL").
- * Triggered directly from Chrome, Telegram, X, or WhatsApp via ACTION_PROCESS_TEXT
- * or Share Sheet without leaving the host app.
+ * Android OS-Exclusive Cross-App Safety Overlay ("VIGIL Quick Audit").
+ * Triggered from ANY app (Telegram, X, WhatsApp, Discord, Chrome) via:
+ * 1. Shake to Audit (reads copied CA legally on Android 10-16 window focus).
+ * 2. Native Android text selection ("Check with VIGIL") or Share Sheet.
  * - Stage 1 (Shazam): Translucent Warm Carbon resolving pill.
- * - Stage 2 (<= 58% viewport): Compact dark bottom sheet with bespoke CNC metallic Safety Seal,
- *   non-truncated Round-Trip Exit simulation, 4 borderless diff-tinted checks, and sticky Quick buy | Open | Alert bar.
+ * - Stage 2 (<= 60% viewport): Compact dark bottom sheet with bespoke CNC metallic Safety Seal,
+ *   Jupiter Round-Trip Exit simulation, borderless diff-tinted checks, and sticky Quick buy | Open | Alert bar.
  */
 class QuickAuditActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_DEMO_TEXT = "vigil_extra_demo_text"
+        const val EXTRA_FROM_CLIPBOARD = "vigil_extra_from_clipboard"
+        const val EXTRA_TRIGGER_TS = "vigil_extra_trigger_ts"
+
+        @Volatile
+        var lastResumedElapsedMs: Long = 0L
     }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val activeRawTextState = mutableStateOf("")
+    private val awaitingClipboardState = mutableStateOf(false)
+    private val requestNonceState = mutableStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
-        val rawText = when (intent?.action) {
-            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
-            else -> intent?.getStringExtra(EXTRA_DEMO_TEXT)
-        }.orEmpty()
+        consumeIntent(intent)
 
         val apiClient = VigilApiClient()
         val store = GuardAlertStore(this)
@@ -100,48 +119,129 @@ class QuickAuditActivity : ComponentActivity() {
         setContent {
             VigilTheme {
                 QuickAuditOverlayScreen(
-                    rawText = rawText,
+                    rawText = activeRawTextState.value,
+                    awaitingClipboard = awaitingClipboardState.value,
+                    requestNonce = requestNonceState.value,
                     proxyUrl = store.loadProxyUrl(),
                     apiClient = apiClient,
+                    onManualSubmit = { manual ->
+                        awaitingClipboardState.value = false
+                        activeRawTextState.value = manual.trim()
+                        requestNonceState.value = SystemClock.elapsedRealtime()
+                    },
                     onDismiss = { finish() },
                     onOpenFullDossier = { mint ->
-                        val open = Intent(this, MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            putExtra(NotificationHelper.EXTRA_OPEN_MINT, mint)
-                        }
-                        startActivity(open)
-                        finish()
+                        openMainDeepLink(openMint = mint)
                     },
                     onQuickSwap = { mint ->
-                        val swap = Intent(this, MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            putExtra(NotificationHelper.EXTRA_OPEN_SWAP_MINT, mint)
-                        }
-                        startActivity(swap)
-                        finish()
+                        openMainDeepLink(openSwapMint = mint)
+                    },
+                    onOpenWalletXray = { addressOrSkr ->
+                        openMainDeepLink(openWallet = addressOrSkr)
+                    },
+                    onOpenScanner = {
+                        openMainDeepLink(openTab = "SCAN")
                     },
                     onOpenAlerts = {
-                        val alertsIntent = Intent(this, MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            putExtra(NotificationHelper.EXTRA_OPEN_TAB, "ALERTS")
-                        }
-                        startActivity(alertsIntent)
-                        finish()
+                        openMainDeepLink(openTab = "ALERTS")
                     },
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lastResumedElapsedMs = SystemClock.elapsedRealtime()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeIntent(intent)
+        if (hasWindowFocus() && awaitingClipboardState.value) {
+            readClipboardForAudit(attempt = 0)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && awaitingClipboardState.value) {
+            readClipboardForAudit(attempt = 0)
+        }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun consumeIntent(incoming: Intent?) {
+        val fromClipboard = incoming?.getBooleanExtra(EXTRA_FROM_CLIPBOARD, false) == true
+        val explicit = when (incoming?.action) {
+            Intent.ACTION_PROCESS_TEXT -> incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+            Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)
+            else -> incoming?.getStringExtra(EXTRA_DEMO_TEXT)
+        }.orEmpty().trim()
+
+        if (fromClipboard && explicit.isBlank()) {
+            activeRawTextState.value = ""
+            awaitingClipboardState.value = true
+            requestNonceState.value = SystemClock.elapsedRealtime()
+        } else {
+            awaitingClipboardState.value = false
+            activeRawTextState.value = explicit
+            requestNonceState.value = SystemClock.elapsedRealtime()
+        }
+    }
+
+    private fun readClipboardForAudit(attempt: Int) {
+        if (!awaitingClipboardState.value) return
+        val clip = runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+        }.getOrNull().orEmpty()
+
+        if (clip.isBlank() && attempt == 0) {
+            mainHandler.postDelayed({ readClipboardForAudit(attempt = 1) }, 160L)
+            return
+        }
+        awaitingClipboardState.value = false
+        activeRawTextState.value = clip
+        requestNonceState.value = SystemClock.elapsedRealtime()
+    }
+
+    private fun openMainDeepLink(
+        openTab: String? = null,
+        openMint: String? = null,
+        openSwapMint: String? = null,
+        openWallet: String? = null,
+    ) {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            openTab?.let { putExtra(NotificationHelper.EXTRA_OPEN_TAB, it) }
+            openMint?.let { putExtra(NotificationHelper.EXTRA_OPEN_MINT, it) }
+            openSwapMint?.let { putExtra(NotificationHelper.EXTRA_OPEN_SWAP_MINT, it) }
+            openWallet?.let { putExtra(NotificationHelper.EXTRA_OPEN_WALLET, it) }
+        }
+        startActivity(intent)
+        finish()
     }
 }
 
 @Composable
 private fun QuickAuditOverlayScreen(
     rawText: String,
+    awaitingClipboard: Boolean,
+    requestNonce: Long,
     proxyUrl: String,
     apiClient: VigilApiClient,
+    onManualSubmit: (String) -> Unit,
     onDismiss: () -> Unit,
     onOpenFullDossier: (String) -> Unit,
     onQuickSwap: (String) -> Unit,
+    onOpenWalletXray: (String) -> Unit,
+    onOpenScanner: () -> Unit,
     onOpenAlerts: () -> Unit,
 ) {
     BackHandler { onDismiss() }
@@ -154,20 +254,23 @@ private fun QuickAuditOverlayScreen(
             else -> null
         }
     }
-
-    var isLoading by remember { mutableStateOf(targetMint != null) }
-    var audit by remember { mutableStateOf<TokenAuditResult?>(null) }
-    var errorMsg by remember {
-        mutableStateOf(
-            if (targetMint == null) "No Solana token address found in the highlighted text." else null,
-        )
+    val targetSkrDomain = remember(parsed) {
+        (parsed as? ParsedSolanaTarget.SkrDomain)?.domain
     }
 
+    var isLoading by remember(targetMint, requestNonce) { mutableStateOf(targetMint != null) }
+    var audit by remember(targetMint, requestNonce) { mutableStateOf<TokenAuditResult?>(null) }
+    var errorMsg by remember(targetMint, requestNonce) { mutableStateOf<String?>(null) }
+    var detectedAsWallet by remember(targetMint, requestNonce) { mutableStateOf(false) }
+    var manualInput by remember(requestNonce) { mutableStateOf("") }
+
     val ctx = LocalContext.current
-    LaunchedEffect(targetMint) {
+    LaunchedEffect(targetMint, requestNonce, awaitingClipboard) {
+        if (awaitingClipboard) return@LaunchedEffect
         val mint = targetMint ?: return@LaunchedEffect
         isLoading = true
         errorMsg = null
+        detectedAsWallet = false
         val res = withContext(Dispatchers.IO) {
             runCatching { apiClient.auditToken(proxyUrl, mint, ChartTimeframe.H24) }
         }
@@ -176,8 +279,10 @@ private fun QuickAuditOverlayScreen(
             audit = loaded
             isLoading = false
         }.onFailure { err ->
-            errorMsg = if (err.message.orEmpty().contains("404")) {
-                "Not an active Solana token pool yet."
+            val notPool = err.message.orEmpty().contains("404")
+            detectedAsWallet = notPool
+            errorMsg = if (notPool) {
+                "Not an active Solana token pool. This address may be a wallet."
             } else {
                 "Could not reach VIGIL right now."
             }
@@ -185,7 +290,7 @@ private fun QuickAuditOverlayScreen(
         }
     }
 
-    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.58f).dp
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
 
     Box(
         modifier = Modifier
@@ -197,15 +302,15 @@ private fun QuickAuditOverlayScreen(
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        if (isLoading && targetMint != null) {
-            // Stage 1 (Shazam): Translucent Warm Carbon resolving pill floating over Chrome/Telegram
+        if (awaitingClipboard || (isLoading && targetMint != null)) {
+            // Stage 1 (Shazam): Translucent Warm Carbon resolving pill floating over Telegram / X / Chrome
             Surface(
                 modifier = Modifier
                     .padding(horizontal = 24.dp, vertical = 32.dp)
                     .navigationBarsPadding()
                     .clickable(enabled = false) {},
                 shape = RoundedCornerShape(999.dp),
-                color = VigilPalette.SurfaceLow.copy(alpha = 0.95f),
+                color = VigilPalette.SurfaceLow.copy(alpha = 0.96f),
                 shadowElevation = 14.dp,
             ) {
                 Row(
@@ -219,7 +324,11 @@ private fun QuickAuditOverlayScreen(
                         color = VigilPalette.Volt,
                     )
                     Text(
-                        text = "Checking ${PriceFormatter.shortAddress(targetMint, 6, 4)}...",
+                        text = if (awaitingClipboard) {
+                            "Reading copied address..."
+                        } else {
+                            "Checking ${PriceFormatter.shortAddress(targetMint.orEmpty(), 6, 4)}..."
+                        },
                         color = VigilPalette.InkPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -227,11 +336,12 @@ private fun QuickAuditOverlayScreen(
                 }
             }
         } else {
-            // Stage 2: Compact Warm Carbon Safety Sheet (<= 58% viewport, zero outer border cage)
+            // Stage 2: Compact Warm Carbon Safety Sheet (<= 62% viewport, zero outer border cage)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = maxSheetHeight)
+                    .imePadding()
                     .clickable(enabled = false) {},
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 color = VigilPalette.Canvas,
@@ -254,65 +364,262 @@ private fun QuickAuditOverlayScreen(
                     Spacer(Modifier.height(12.dp))
 
                     val data = audit
-                    if (data != null) {
-                        OverlayAuditContent(
-                            audit = data,
-                            onDismiss = onDismiss,
-                            onQuickSwap = { onQuickSwap(data.tokenAddress) },
-                            onOpenAlerts = onOpenAlerts,
-                            onOpenFull = { onOpenFullDossier(data.tokenAddress) },
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "VIGIL quick check",
-                                color = VigilPalette.InkPrimary,
-                                fontFamily = VigilFonts.Display,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
+                    when {
+                        data != null -> {
+                            OverlayAuditContent(
+                                audit = data,
+                                onDismiss = onDismiss,
+                                onQuickSwap = { onQuickSwap(data.tokenAddress) },
+                                onOpenAlerts = onOpenAlerts,
+                                onOpenFull = { onOpenFullDossier(data.tokenAddress) },
                             )
-                            Surface(
-                                onClick = onDismiss,
-                                shape = CircleShape,
-                                color = VigilPalette.SurfaceMid,
-                                modifier = Modifier.size(34.dp),
+                        }
+                        targetSkrDomain != null -> {
+                            OverlayHeaderRow(
+                                title = targetSkrDomain,
+                                onDismiss = onDismiss,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Seeker domain detected on your clipboard. Inspect wallet holdings, PnL, and safety in VIGIL.",
+                                color = VigilPalette.InkSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_close),
-                                        contentDescription = "Close",
-                                        tint = VigilPalette.InkSecondary,
-                                        modifier = Modifier.size(15.dp),
-                                    )
+                                Button(
+                                    onClick = { onOpenWalletXray(targetSkrDomain) },
+                                    modifier = Modifier
+                                        .weight(1.2f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = VigilPalette.Volt,
+                                        contentColor = VigilPalette.OnVolt,
+                                    ),
+                                ) {
+                                    Text("Inspect wallet", fontWeight = FontWeight.Bold)
+                                }
+                                Surface(
+                                    onClick = onDismiss,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = VigilPalette.SurfaceMid,
+                                    modifier = Modifier
+                                        .weight(0.8f)
+                                        .height(48.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("Close", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = errorMsg ?: "Unable to check this selection.",
-                            color = VigilPalette.InkSecondary,
-                            fontSize = 14.sp,
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VigilPalette.SurfaceMid,
-                                contentColor = VigilPalette.InkPrimary,
-                            ),
-                        ) {
-                            Text("Close", fontWeight = FontWeight.SemiBold)
+                        detectedAsWallet && targetMint != null -> {
+                            OverlayHeaderRow(
+                                title = PriceFormatter.shortAddress(targetMint, 6, 6),
+                                onDismiss = onDismiss,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = errorMsg ?: "Not an active token pool. Check it as a Solana wallet instead?",
+                                color = VigilPalette.InkSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    onClick = { onOpenWalletXray(targetMint) },
+                                    modifier = Modifier
+                                        .weight(1.25f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = VigilPalette.Volt,
+                                        contentColor = VigilPalette.OnVolt,
+                                    ),
+                                ) {
+                                    Text("Check as wallet", fontWeight = FontWeight.Bold)
+                                }
+                                Surface(
+                                    onClick = onDismiss,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = VigilPalette.SurfaceMid,
+                                    modifier = Modifier
+                                        .weight(0.75f)
+                                        .height(48.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("Close", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            // Zero dead-end fallback: Quick Paste & Audit bar right over Telegram / X / Chrome
+                            OverlayHeaderRow(
+                                title = "VIGIL Quick Audit",
+                                onDismiss = onDismiss,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = errorMsg ?: "No Solana CA on clipboard yet. Copy any token address or DEX link first, or paste one below.",
+                                color = VigilPalette.InkSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = VigilPalette.SurfaceLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(start = 14.dp, end = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                        if (manualInput.isEmpty()) {
+                                            Text(
+                                                text = "Paste Solana CA, link, or .skr",
+                                                color = VigilPalette.InkMuted,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = manualInput,
+                                            onValueChange = { manualInput = it },
+                                            singleLine = true,
+                                            textStyle = TextStyle(
+                                                color = VigilPalette.InkPrimary,
+                                                fontFamily = VigilFonts.Body,
+                                                fontSize = 14.sp,
+                                            ),
+                                            cursorBrush = SolidColor(VigilPalette.Volt),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(
+                                                onSearch = {
+                                                    if (manualInput.isNotBlank()) onManualSubmit(manualInput)
+                                                },
+                                            ),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                            if (clip.isNotBlank()) {
+                                                manualInput = clip
+                                                onManualSubmit(clip)
+                                            }
+                                        },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_v_paste),
+                                            contentDescription = "Paste",
+                                            tint = VigilPalette.Volt,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (manualInput.isNotBlank()) {
+                                            onManualSubmit(manualInput)
+                                        } else {
+                                            onOpenScanner()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1.25f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = VigilPalette.Volt,
+                                        contentColor = VigilPalette.OnVolt,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = if (manualInput.isNotBlank()) "Audit token" else "Scan QR",
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Surface(
+                                    onClick = onDismiss,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = VigilPalette.SurfaceMid,
+                                    modifier = Modifier
+                                        .weight(0.75f)
+                                        .height(48.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("Close", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayHeaderRow(
+    title: String,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            color = VigilPalette.InkPrimary,
+            fontFamily = VigilFonts.Display,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        Surface(
+            onClick = onDismiss,
+            shape = CircleShape,
+            color = VigilPalette.SurfaceMid,
+            modifier = Modifier.size(34.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = "Close",
+                    tint = VigilPalette.InkSecondary,
+                    modifier = Modifier.size(15.dp),
+                )
             }
         }
     }
@@ -371,13 +678,30 @@ private fun OverlayAuditContent(
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                Text(
-                    text = "${PriceFormatter.formatUsdPrice(audit.priceUsd)} · ${PriceFormatter.formatSignedPct(audit.priceChange24h)} · Liq ${PriceFormatter.formatCompactUsd(audit.totalLiquidityUsd)}",
-                    color = VigilPalette.InkSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = PriceFormatter.formatUsdPrice(audit.priceUsd),
+                        color = VigilPalette.InkPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = PriceFormatter.formatSignedPct(audit.priceChange24h),
+                        color = if (audit.priceChange24h >= 0) VigilPalette.Safe else VigilPalette.Danger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Liq ${PriceFormatter.formatCompactUsd(audit.totalLiquidityUsd)}",
+                        color = VigilPalette.InkMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             VigilSafetySealImage(
                 riskLevel = if (isHoneypot) RiskLevel.CRITICAL else audit.riskLevel,
@@ -403,7 +727,7 @@ private fun OverlayAuditContent(
 
         Spacer(Modifier.height(12.dp))
 
-        // Scrollable compact body: Non-Truncated Exit Simulation + 4 Borderless Diff-Tinted Checks
+        // Scrollable compact body: Non-Truncated Exit Simulation + Borderless Diff-Tinted Checks
         Column(
             modifier = Modifier
                 .weight(1f, fill = false)
@@ -575,7 +899,7 @@ private fun OverlayAuditContent(
 
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Data by CoinGecko & Jupiter · Not financial advice",
+            text = "Data by CoinGecko and Jupiter",
             color = VigilPalette.InkMuted,
             fontSize = 10.sp,
             modifier = Modifier.align(Alignment.CenterHorizontally),

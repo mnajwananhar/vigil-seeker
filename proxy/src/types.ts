@@ -210,6 +210,9 @@ export interface TokenizedStockItem {
   priceChange24h: number;
   marketCapUsd: number;
   volume24hUsd: number;
+  tokenAddress: string | null;
+  issuerName: string | null;
+  verified: boolean;
 }
 
 export interface FxRatesResponse {
@@ -292,6 +295,36 @@ export interface WalletHoldingXray {
   securityFlags?: string[];
   isVerified?: boolean;
   isSpamOrDust?: boolean;
+  realizedPnlUsd?: number | null;
+  unrealizedPnlUsd?: number | null;
+}
+
+export interface WalletTokenPnlItem {
+  mint: string;
+  symbol: string;
+  name: string;
+  realizedPnlUsd: number;
+  unrealizedPnlUsd: number;
+  totalPnlUsd: number;
+  totalBuyUsd: number;
+  totalSellUsd: number;
+  buyCount: number;
+  sellCount: number;
+}
+
+export interface WalletPnlSummary {
+  address: string;
+  network: "mainnet" | "devnet";
+  hasData: boolean;
+  realizedPnlUsd: number;
+  unrealizedPnlUsd: number;
+  totalPnlUsd: number;
+  winRatePct: number | null;
+  tradedTokenCount: number;
+  totalTrades: number;
+  topTokens: WalletTokenPnlItem[];
+  fetchedAt: string;
+  attribution: string;
 }
 
 export interface WalletXrayResponse {
@@ -304,6 +337,70 @@ export interface WalletXrayResponse {
   highRiskCount: number;
   tokenCount: number;
   holdings: WalletHoldingXray[];
+  pnl?: WalletPnlSummary | null;
   scannedAt: string;
+  attribution: string;
+}
+
+export interface NewsRelatedToken {
+  coinId: string;
+  symbol: string;
+  mint: string;
+}
+
+export interface CryptoNewsArticle {
+  id: string;
+  title: string;
+  url: string;
+  imageUrl: string | null;
+  sourceName: string;
+  author: string | null;
+  publishedAtMs: number;
+  relatedTokens: NewsRelatedToken[];
+}
+
+export interface CryptoNewsResponse {
+  scope: "solana" | "all";
+  coinId: string | null;
+  page: number;
+  hasMore: boolean;
+  source: "coingecko" | "rss";
+  items: CryptoNewsArticle[];
+  fetchedAt: string;
+  attribution: string;
+}
+
+export type WalletTxKind = "SWAP" | "RECEIVE" | "SEND" | "CONTRACT" | "FAILED";
+
+export interface WalletHistoryItem {
+  signature: string;
+  blockTimeMs: number;
+  status: "Confirmed" | "Failed";
+  kind: WalletTxKind;
+  title: string;
+  subtitle: string;
+  primarySymbol: string;
+  primaryMint: string | null;
+  primaryImageUrl: string | null;
+  primaryDelta: number;
+  primaryUsdValue: number | null;
+  secondarySymbol: string | null;
+  secondaryMint: string | null;
+  secondaryDelta: number | null;
+  counterparty: string | null;
+  protocol: string | null;
+  feeSol: number;
+  memo: string | null;
+  network: "mainnet" | "devnet";
+  explorerUrl: string;
+}
+
+export interface WalletHistoryResponse {
+  address: string;
+  network: "mainnet" | "devnet";
+  items: WalletHistoryItem[];
+  nextBefore: string | null;
+  hasMore: boolean;
+  fetchedAt: string;
   attribution: string;
 }

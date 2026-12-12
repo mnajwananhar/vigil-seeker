@@ -21,7 +21,13 @@ enum class FeedTab(val apiValue: String, val label: String) {
     TOP_VOLUME("volume", "Top Volume"),
     NEW_POOLS("new", "New"),
     STOCKS("stocks", "Stocks"),
+    NEWS("news", "News"),
     WATCHLIST("watchlist", "Watchlist"),
+}
+
+enum class NewsScope(val apiValue: String, val label: String) {
+    SOLANA("solana", "Solana"),
+    ALL("all", "All"),
 }
 
 enum class TrendingDuration(val apiValue: String, val label: String) {
@@ -154,6 +160,9 @@ data class TokenizedStockItem(
     val priceChange24h: Double,
     val marketCapUsd: Double,
     val volume24hUsd: Double,
+    val tokenAddress: String? = null,
+    val issuerName: String? = null,
+    val verified: Boolean = false,
 )
 
 @Immutable
@@ -355,6 +364,34 @@ data class WalletHoldingXray(
     val securityFlags: List<String> = emptyList(),
     val isVerified: Boolean = false,
     val isSpamOrDust: Boolean = false,
+    val realizedPnlUsd: Double? = null,
+    val unrealizedPnlUsd: Double? = null,
+)
+
+@Immutable
+data class WalletTokenPnlItem(
+    val mint: String,
+    val symbol: String,
+    val name: String,
+    val realizedPnlUsd: Double,
+    val unrealizedPnlUsd: Double,
+    val totalPnlUsd: Double,
+    val buyCount: Int,
+    val sellCount: Int,
+)
+
+@Immutable
+data class WalletPnlSummary(
+    val address: String,
+    val network: String,
+    val hasData: Boolean,
+    val realizedPnlUsd: Double,
+    val unrealizedPnlUsd: Double,
+    val totalPnlUsd: Double,
+    val winRatePct: Double?,
+    val tradedTokenCount: Int,
+    val totalTrades: Int,
+    val topTokens: List<WalletTokenPnlItem> = emptyList(),
 )
 
 @Immutable
@@ -368,7 +405,78 @@ data class WalletXrayResult(
     val highRiskCount: Int,
     val tokenCount: Int,
     val holdings: List<WalletHoldingXray>,
+    val pnl: WalletPnlSummary? = null,
     val attribution: String,
+)
+
+@Immutable
+data class NewsRelatedToken(
+    val coinId: String,
+    val symbol: String,
+    val mint: String,
+)
+
+@Immutable
+data class CryptoNewsArticle(
+    val id: String,
+    val title: String,
+    val url: String,
+    val imageUrl: String?,
+    val sourceName: String,
+    val author: String?,
+    val publishedAtMs: Long,
+    val relatedTokens: List<NewsRelatedToken> = emptyList(),
+)
+
+@Immutable
+data class CryptoNewsPage(
+    val scope: String,
+    val coinId: String?,
+    val page: Int,
+    val hasMore: Boolean,
+    val items: List<CryptoNewsArticle>,
+    val attribution: String,
+)
+
+enum class WalletTxKind {
+    SWAP,
+    RECEIVE,
+    SEND,
+    CONTRACT,
+    FAILED,
+}
+
+@Immutable
+data class WalletHistoryItem(
+    val signature: String,
+    val blockTimeMs: Long,
+    val status: String, // "Confirmed" | "Failed" | "Signed"
+    val kind: WalletTxKind,
+    val title: String,
+    val subtitle: String,
+    val primarySymbol: String,
+    val primaryMint: String?,
+    val primaryImageUrl: String?,
+    val primaryDelta: Double,
+    val primaryUsdValue: Double?,
+    val secondarySymbol: String?,
+    val secondaryMint: String?,
+    val secondaryDelta: Double?,
+    val counterparty: String?,
+    val protocol: String?,
+    val feeSol: Double,
+    val memo: String?,
+    val network: String,
+    val explorerUrl: String?,
+)
+
+@Immutable
+data class WalletHistoryPage(
+    val address: String,
+    val network: String,
+    val items: List<WalletHistoryItem>,
+    val nextBefore: String?,
+    val hasMore: Boolean,
 )
 
 @Immutable

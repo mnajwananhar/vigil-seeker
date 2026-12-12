@@ -3,7 +3,6 @@ package com.vigilseeker.app.ui.components
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -46,8 +45,9 @@ import kotlin.math.sin
 private val VigilEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
 /**
- * Snappy precision optical-aperture launch splash (~640ms total; honors system reduced motion).
- * Warm Matte Carbon ground + Signal Vermilion viewfinder brackets & faceted Aperture-V lock-in.
+ * Deliberate precision optical-aperture launch splash (~1.5s total; honors system reduced motion).
+ * Warm Matte Carbon ground + Signal Vermilion viewfinder brackets, 3-beat mechanical aperture lock-in,
+ * and a clear hold so the VIGIL mark registers cleanly after Android's launcher transition finishes.
  */
 @Composable
 fun VigilSplashOverlay(
@@ -65,44 +65,50 @@ fun VigilSplashOverlay(
         }.getOrDefault(false)
     }
 
-    val bracketExpand = remember { Animatable(if (reduceMotion) 0f else 0.72f) }
+    val bracketExpand = remember { Animatable(if (reduceMotion) 0f else 0.78f) }
     val ringSweep = remember { Animatable(if (reduceMotion) 360f else 0f) }
-    val markScale = remember { Animatable(if (reduceMotion) 1f else 0.90f) }
-    val markAlpha = remember { Animatable(if (reduceMotion) 1f else 0.35f) }
+    val markScale = remember { Animatable(if (reduceMotion) 1f else 0.84f) }
+    val markAlpha = remember { Animatable(if (reduceMotion) 1f else 0.0f) }
     val titleProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
     val exitAlpha = remember { Animatable(1f) }
+    val exitScale = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
         if (reduceMotion) {
-            delay(140L)
+            delay(550L)
             onFinished()
             return@LaunchedEffect
         }
+        // Let Android's window launch transition finish before starting aperture choreography
+        delay(140L)
         launch {
             bracketExpand.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                animationSpec = spring(dampingRatio = 0.76f, stiffness = 300f),
             )
         }
         launch {
             ringSweep.animateTo(
                 targetValue = 360f,
-                animationSpec = tween(durationMillis = 360, easing = VigilEaseOut),
+                animationSpec = tween(durationMillis = 560, easing = VigilEaseOut),
             )
         }
-        delay(80L)
-        launch { markAlpha.animateTo(1f, tween(180, easing = VigilEaseOut)) }
+        delay(180L)
+        launch { markAlpha.animateTo(1f, tween(280, easing = VigilEaseOut)) }
         launch {
             markScale.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f),
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 340f),
             )
         }
-        delay(90L)
-        HapticEngine.pulseTick(context)
-        launch { titleProgress.animateTo(1f, tween(200, easing = VigilEaseOut)) }
-        delay(290L)
-        exitAlpha.animateTo(0f, tween(180, easing = VigilEaseOut))
+        // 3-beat mechanical camera-aperture haptic cadence as emblem locks into center
+        HapticEngine.pulseApertureLock(context)
+        delay(220L)
+        launch { titleProgress.animateTo(1f, tween(300, easing = VigilEaseOut)) }
+        // Hold logo & VIGIL wordmark cleanly on screen so user actually sees the brand mark
+        delay(680L)
+        launch { exitScale.animateTo(1.04f, tween(240, easing = VigilEaseOut)) }
+        exitAlpha.animateTo(0f, tween(240, easing = VigilEaseOut))
         onFinished()
     }
 
@@ -127,6 +133,10 @@ fun VigilSplashOverlay(
         }
 
         Column(
+            modifier = Modifier.graphicsLayer {
+                scaleX = exitScale.value
+                scaleY = exitScale.value
+            },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {

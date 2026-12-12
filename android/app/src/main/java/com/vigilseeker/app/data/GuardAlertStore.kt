@@ -31,6 +31,13 @@ class GuardAlertStore(context: Context) {
         prefs.edit().putString("solana_cluster", clean).apply()
     }
 
+    fun loadShakeAuditEnabled(): Boolean =
+        prefs.getBoolean("shake_audit_enabled_v1", false)
+
+    fun saveShakeAuditEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("shake_audit_enabled_v1", enabled).apply()
+    }
+
     fun loadCachedRadarJson(): String? = prefs.getString("cached_radar_json_v6", null)
         ?: prefs.getString("cached_radar_json_v5", null)
 

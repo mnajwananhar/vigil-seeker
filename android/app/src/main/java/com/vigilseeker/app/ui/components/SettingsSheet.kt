@@ -1,10 +1,10 @@
 package com.vigilseeker.app.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,30 +22,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,9 +51,9 @@ import com.vigilseeker.app.util.HapticEngine
 
 /**
  * Clean Consumer Settings Sheet:
- * - Zero stock Icons.Rounded.*, zero 1dp cages, zero developer marketing prose.
- * - Grouped borderless tonal rows: Home screen widget, Floating quick check, Solana network,
- *   Devnet test SOL, collapsible Advanced (custom proxy URL), and crimson Disconnect wallet.
+ * - Zero developer/proxy clutter, zero stock Material icons, zero 1dp cages.
+ * - Grouped borderless tonal rows: Home screen widget, Floating overlay preview,
+ *   Alert notifications preview, Solana network, Devnet test SOL, and Disconnect wallet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,15 +61,14 @@ fun SettingsSheet(
     state: VigilUiState,
     onDismiss: () -> Unit,
     onOpenWidgetPreview: () -> Unit,
+    onToggleShakeAudit: (Boolean) -> Unit,
+    onPreviewNotification: () -> Unit,
     onSelectCluster: (String) -> Unit,
     onRequestDevnetAirdrop: () -> Unit,
-    onSaveProxyUrl: (String) -> Unit,
     onRequestDisconnectWallet: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var proxyDraft by remember(state.proxyUrl) { mutableStateOf(state.proxyUrl) }
-    var showAdvanced by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -184,11 +176,7 @@ fun SettingsSheet(
                             .fillMaxWidth()
                             .clickable {
                                 HapticEngine.pulseTick(ctx)
-                                onDismiss()
-                                val demoIntent = Intent(ctx, QuickAuditActivity::class.java).apply {
-                                    putExtra(QuickAuditActivity.EXTRA_DEMO_TEXT, "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN")
-                                }
-                                runCatching { ctx.startActivity(demoIntent) }
+                                onToggleShakeAudit(!state.shakeAuditEnabled)
                             }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -202,12 +190,91 @@ fun SettingsSheet(
                             Icon(
                                 painter = painterResource(R.drawable.ic_v_overlay),
                                 contentDescription = null,
+                                tint = if (state.shakeAuditEnabled) VigilPalette.Volt else VigilPalette.InkPrimary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Shake to audit",
+                                    color = VigilPalette.InkPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = if (state.shakeAuditEnabled) {
+                                        "Active in Telegram, X, and all apps"
+                                    } else {
+                                        "Copy any CA in any app, then shake phone"
+                                    },
+                                    color = if (state.shakeAuditEnabled) VigilPalette.Safe else VigilPalette.InkSecondary,
+                                    fontSize = 12.sp,
+                                )
+                                Text(
+                                    text = "Preview overlay card",
+                                    color = VigilPalette.Volt,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .padding(top = 3.dp)
+                                        .clickable {
+                                            HapticEngine.pulseTick(ctx)
+                                            onDismiss()
+                                            val demoIntent = Intent(ctx, QuickAuditActivity::class.java).apply {
+                                                putExtra(QuickAuditActivity.EXTRA_DEMO_TEXT, "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN")
+                                            }
+                                            runCatching { ctx.startActivity(demoIntent) }
+                                        },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(
+                            checked = state.shakeAuditEnabled,
+                            onCheckedChange = { enabled ->
+                                HapticEngine.pulseTick(ctx)
+                                onToggleShakeAudit(enabled)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = VigilPalette.OnVolt,
+                                checkedTrackColor = VigilPalette.Volt,
+                                checkedBorderColor = VigilPalette.Volt,
+                                uncheckedThumbColor = VigilPalette.InkSecondary,
+                                uncheckedTrackColor = VigilPalette.SurfaceMid,
+                                uncheckedBorderColor = VigilPalette.BorderSubtle,
+                            ),
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = VigilPalette.Hairline,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onPreviewNotification()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_bell_ping),
+                                contentDescription = null,
                                 tint = VigilPalette.InkPrimary,
                                 modifier = Modifier.size(19.dp),
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text("Floating overlay", color = VigilPalette.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Highlight any CA in Chrome or Telegram", color = VigilPalette.InkSecondary, fontSize = 12.sp)
+                                Text("Alert notifications", color = VigilPalette.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Preview how price & risk alerts arrive", color = VigilPalette.InkSecondary, fontSize = 12.sp)
                             }
                         }
                         Spacer(Modifier.width(8.dp))
@@ -239,12 +306,19 @@ fun SettingsSheet(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = "Solana network",
-                        color = VigilPalette.InkPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Solana network",
+                            color = VigilPalette.InkPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Switch anytime without disconnecting your wallet",
+                            color = VigilPalette.InkSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = VigilPalette.Canvas,
@@ -306,110 +380,75 @@ fun SettingsSheet(
                             }
                             Surface(
                                 onClick = {
-                                    if (!state.isWalletBusy) {
+                                    if (!state.isRequestingAirdrop) {
                                         HapticEngine.pulseTick(ctx)
                                         onRequestDevnetAirdrop()
                                     }
                                 },
+                                enabled = !state.isRequestingAirdrop,
                                 shape = RoundedCornerShape(10.dp),
-                                color = VigilPalette.Volt,
+                                color = if (state.isRequestingAirdrop) VigilPalette.SurfaceMid else VigilPalette.Volt,
                             ) {
-                                Text(
-                                    text = "Get 1 SOL",
-                                    color = VigilPalette.OnVolt,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
+                                Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Collapsible Advanced Disclosure (Custom Proxy Endpoint tucked cleanly out of consumer clutter)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = VigilPalette.SurfaceLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(animationSpec = tween(180, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f))),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                HapticEngine.pulseTick(ctx)
-                                showAdvanced = !showAdvanced
-                            }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_v_sliders),
-                                contentDescription = null,
-                                tint = VigilPalette.InkSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text("Advanced", color = VigilPalette.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_v_chevron_down),
-                            contentDescription = "Toggle advanced settings",
-                            tint = VigilPalette.InkMuted,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .rotate(if (showAdvanced) 180f else 0f),
-                        )
-                    }
-                    AnimatedVisibility(visible = showAdvanced) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
-                            Text("Market data proxy", color = VigilPalette.InkMuted, fontSize = 12.sp)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = VigilPalette.SurfaceMid,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                BasicTextField(
-                                    value = proxyDraft,
-                                    onValueChange = { proxyDraft = it },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        color = VigilPalette.InkPrimary,
-                                        fontSize = 13.sp,
-                                        fontFamily = VigilFonts.Mono,
-                                    ),
-                                    cursorBrush = SolidColor(VigilPalette.Volt),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                                )
-                            }
-                            if (proxyDraft.trim() != state.proxyUrl) {
-                                Button(
-                                    onClick = { onSaveProxyUrl(proxyDraft) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = VigilPalette.Volt,
-                                        contentColor = VigilPalette.OnVolt,
-                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text("Save endpoint", fontWeight = FontWeight.Bold)
+                                    if (state.isRequestingAirdrop) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(13.dp),
+                                            strokeWidth = 2.dp,
+                                            color = VigilPalette.Volt,
+                                        )
+                                        Text(
+                                            text = "Requesting",
+                                            color = VigilPalette.InkSecondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Get 1 SOL",
+                                            color = VigilPalette.OnVolt,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        state.airdropStatusMessage?.let { statusMsg ->
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = statusMsg,
+                                    color = if (state.airdropStatusIsError) VigilPalette.Caution else VigilPalette.Safe,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                )
+                                if (state.airdropStatusIsError && state.walletAddress != null) {
+                                    Surface(
+                                        onClick = {
+                                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Solana address", state.walletAddress))
+                                            HapticEngine.pulseTick(ctx)
+                                            runCatching {
+                                                ctx.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://faucet.solana.com")),
+                                                )
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = VigilPalette.SurfaceMid,
+                                    ) {
+                                        Text(
+                                            text = "Copy address & open faucet.solana.com",
+                                            color = VigilPalette.Volt,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

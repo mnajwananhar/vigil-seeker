@@ -21,13 +21,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -58,12 +59,11 @@ import java.util.Locale
 
 /**
  * Tab 3: Alerts — Ground-up CoinStats + Oura Redesign.
- * - Single-row editorial header: "Alerts" left; compact Check pill, Test bell circle & 48dp Vermilion "+" circle right.
- * - Zero WorkManager jargon, zero "<=" / ">=" symbols, zero 1dp border cages, zero stock Icons.Rounded.*.
+ * - Clean single-row editorial header: "Alerts" left + 48dp Signal Vermilion "+" circle right.
+ * - Native pull-to-refresh runs a live check across all active alerts (no manual refresh clutter).
  * - Bespoke art_empty_alerts hardware illustration for empty state.
- * - Borderless tonal cards with real squircle token logos, plain-English rules, thin price-proximity bar,
- *   native Signal Vermilion Switch, inline Quick swap when triggered, and Confirm -> UNDO delete flow.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlertsScreen(
     state: VigilUiState,
@@ -75,111 +75,44 @@ fun AlertsScreen(
     onInspectMint: (String) -> Unit,
     onQuickSwapMint: (String) -> Unit,
     onRunCheckNow: () -> Unit,
-    onTestNotification: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val livePrices by livePricesFlow.collectAsStateWithLifecycle()
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = state.isCheckingAlertsNow,
+        onRefresh = onRunCheckNow,
         modifier = Modifier
             .fillMaxSize()
             .background(VigilPalette.Canvas),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 14.dp,
-            bottom = VigilSpacing.bottomDockClearance + 16.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // CoinStats Single-Row Header: "Alerts" + Check pill + Test Bell + 48dp Vermilion "+" Circle
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Alerts",
-                    color = VigilPalette.InkPrimary,
-                    fontFamily = VigilFonts.Display,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 28.sp,
-                )
-
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 14.dp,
+                bottom = VigilSpacing.bottomDockClearance + 16.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // CoinStats Clean Header: "Alerts" left + single Signal Vermilion "+" Circle right
+            item {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // Compact Check now pill
-                    Surface(
-                        onClick = {
-                            if (!state.isCheckingAlertsNow) {
-                                HapticEngine.pulseTick(ctx)
-                                onRunCheckNow()
-                            }
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = VigilPalette.SurfaceMid,
-                        modifier = Modifier.height(40.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (state.isCheckingAlertsNow) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = VigilPalette.Volt,
-                                )
-                                Text(
-                                    text = "Checking",
-                                    color = VigilPalette.InkSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            } else {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_refresh),
-                                    contentDescription = "Check alerts now",
-                                    tint = VigilPalette.InkPrimary,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "Check",
-                                    color = VigilPalette.InkPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = "Alerts",
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 28.sp,
+                    )
 
-                    // Quiet Test Notification Circle
-                    Surface(
-                        onClick = {
-                            HapticEngine.pulseTick(ctx)
-                            onTestNotification()
-                        },
-                        shape = CircleShape,
-                        color = VigilPalette.SurfaceMid,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_bell_ping),
-                                contentDescription = "Send test alert",
-                                tint = VigilPalette.InkSecondary,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
-
-                    // Crisp 48dp Signal Vermilion "+" Circle (CoinStats signature)
                     Surface(
                         onClick = {
                             HapticEngine.pulseTick(ctx)
@@ -200,7 +133,6 @@ fun AlertsScreen(
                     }
                 }
             }
-        }
 
         if (state.alerts.isEmpty()) {
             // Composed Empty State with Bespoke Hardware Illustration
@@ -277,6 +209,7 @@ fun AlertsScreen(
         }
 
         item { CoinGeckoFooter() }
+        }
     }
 }
 

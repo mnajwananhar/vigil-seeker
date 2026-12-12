@@ -11,6 +11,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -76,12 +78,16 @@ import com.vigilseeker.app.RiskFilter
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.FeedTab
 import com.vigilseeker.app.data.LivePriceTick
+import com.vigilseeker.app.data.NewsScope
 import com.vigilseeker.app.data.PoolRadarItem
 import com.vigilseeker.app.data.PriceStreamState
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.TokenizedStockItem
 import com.vigilseeker.app.data.TrendingDuration
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
+import com.vigilseeker.app.ui.components.NewsCompactArticle
+import com.vigilseeker.app.ui.components.NewsLeadArticle
+import com.vigilseeker.app.ui.components.NewsSkeletonRow
 import com.vigilseeker.app.ui.components.VigilLivePriceText
 import com.vigilseeker.app.ui.components.VigilSkeletonBox
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
@@ -120,13 +126,16 @@ fun PulseScreen(
     onAcceptClipboard: () -> Unit,
     onDismissClipboard: () -> Unit,
     onSelectFeedTab: (FeedTab) -> Unit,
+    onSelectNewsScope: (NewsScope) -> Unit,
+    onRetryNews: () -> Unit,
     onSelectDuration: (TrendingDuration) -> Unit,
     onFilterSelect: (RiskFilter) -> Unit,
     onCycleSort: () -> Unit,
     onRefresh: () -> Unit,
     onLoadNextPage: () -> Unit,
     onSelectPool: (PoolRadarItem) -> Unit,
-    onInspectStock: (String) -> Unit,
+    onInspectTokenMint: (String) -> Unit,
+    onInspectStock: (TokenizedStockItem) -> Unit,
 ) {
     val ctx = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -165,11 +174,25 @@ fun PulseScreen(
 
     val activeTabState = state.activeTabState
     val isStocksTab = state.activeFeedTab == FeedTab.STOCKS && state.searchResults == null
+    val isNewsTab = state.activeFeedTab == FeedTab.NEWS && state.searchResults == null
     val isWatchlistTab = state.activeFeedTab == FeedTab.WATCHLIST && state.searchResults == null
 
-    val shouldLoadMore by remember(activeTabState.hasMore, activeTabState.isLoadingMore, state.searchResults, state.activeFeedTab) {
+    val shouldLoadMore by remember(
+        activeTabState.hasMore,
+        activeTabState.isLoadingMore,
+        state.newsHasMore,
+        state.isLoadingNews,
+        state.isLoadingMoreNews,
+        state.searchResults,
+        state.activeFeedTab,
+    ) {
         derivedStateOf {
-            if (state.searchResults != null || isWatchlistTab || !activeTabState.hasMore || activeTabState.isLoadingMore) {
+            val canMore = when {
+                state.searchResults != null || isWatchlistTab -> false
+                isNewsTab -> state.newsHasMore && !state.isLoadingNews && !state.isLoadingMoreNews
+                else -> activeTabState.hasMore && !activeTabState.isLoadingMore
+            }
+            if (!canMore) {
                 false
             } else {
                 val total = listState.layoutInfo.totalItemsCount
@@ -352,7 +375,7 @@ fun PulseScreen(
             }
         }
 
-        // Optional explicit clipboard suggestion pill
+        // Smart Clipboard Auto-Detect banner (fires automatically when returning to VIGIL with a copied CA or .skr)
         state.clipboardSuggestion?.let { clip ->
             Surface(
                 shape = RoundedCornerShape(VigilRadius.sm),
@@ -361,21 +384,52 @@ fun PulseScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(VigilRadius.sm))
-                    .clickable { onAcceptClipboard() },
+                    .clickable {
+                        HapticEngine.pulseTick(ctx)
+                        onAcceptClipboard()
+                    },
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = "Inspect ${clip.displayLabel}",
-                        color = VigilPalette.InkPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f),
+                    Icon(
+                        painter = painterResource(R.drawable.ic_v_paste),
+                        contentDescription = null,
+                        tint = VigilPalette.Volt,
+                        modifier = Modifier.size(16.dp),
                     )
-                    IconButton(onClick = onDismissClipboard, modifier = Modifier.size(32.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (clip.isSkrDomain) "Copied Seeker domain" else "Copied Solana address",
+                            color = VigilPalette.InkMuted,
+                            fontSize = 11.sp,
+                        )
+                        Text(
+                            text = clip.displayLabel,
+                            color = VigilPalette.InkPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = VigilPalette.Volt,
+                    ) {
+                        Text(
+                            text = if (clip.isSkrDomain) "Inspect" else "Audit",
+                            color = VigilPalette.OnVolt,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                    IconButton(onClick = onDismissClipboard, modifier = Modifier.size(30.dp)) {
                         Icon(
                             painter = painterResource(R.drawable.ic_close),
                             contentDescription = "Dismiss",
@@ -395,13 +449,15 @@ fun PulseScreen(
             FeedTab.TOP_VOLUME to "Volume",
             FeedTab.NEW_POOLS to "New",
             FeedTab.STOCKS to "Stocks",
+            FeedTab.NEWS to "News",
             FeedTab.WATCHLIST to "Watchlist",
         )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabLabels.forEach { (tab, label) ->
@@ -438,7 +494,7 @@ fun PulseScreen(
         }
         HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
 
-        // 4. Compact Utility Sub-Row — Filter / Timeframe left + Interactive "MCap <-> Price" switcher right
+        // 4. Compact Utility Sub-Row — News Scope OR Filter / Timeframe + "MCap / Price" switcher
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -446,7 +502,35 @@ fun PulseScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (isStocksTab) {
+            if (isNewsTab) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NewsScope.entries.forEach { scope ->
+                        val selected = state.newsScope == scope
+                        Surface(
+                            onClick = { onSelectNewsScope(scope) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
+                        ) {
+                            Text(
+                                text = scope.label,
+                                color = if (selected) VigilPalette.Volt else VigilPalette.InkSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "CoinGecko News",
+                    color = VigilPalette.InkMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            } else if (isStocksTab) {
                 Text(
                     text = "Tokenized equities",
                     color = VigilPalette.InkMuted,
@@ -577,35 +661,37 @@ fun PulseScreen(
             }
 
             // Right: Interactive MCap <-> Price switcher pill synced with tapping any row's right number!
-            Surface(
-                shape = RoundedCornerShape(VigilRadius.xs),
-                color = VigilPalette.SurfaceLow,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(VigilRadius.xs))
-                    .clickable { toggleMetricMode() },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+            if (!isNewsTab) {
+                Surface(
+                    shape = RoundedCornerShape(VigilRadius.xs),
+                    color = VigilPalette.SurfaceLow,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(VigilRadius.xs))
+                        .clickable { toggleMetricMode() },
                 ) {
-                    Text(
-                        text = if (showPriceMode) "Price" else "MCap",
-                        color = VigilPalette.InkPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "/",
-                        color = VigilPalette.InkMuted,
-                        fontSize = 11.sp,
-                    )
-                    Text(
-                        text = if (showPriceMode) "MCap" else "Price",
-                        color = VigilPalette.InkMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = if (showPriceMode) "Price" else "MCap",
+                            color = VigilPalette.InkPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "/",
+                            color = VigilPalette.InkMuted,
+                            fontSize = 11.sp,
+                        )
+                        Text(
+                            text = if (showPriceMode) "MCap" else "Price",
+                            color = VigilPalette.InkMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
         }
@@ -622,6 +708,77 @@ fun PulseScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 when {
+                    isNewsTab -> {
+                        when {
+                            state.isLoadingNews && state.newsArticles.isEmpty() -> {
+                                items(6) { NewsSkeletonRow() }
+                            }
+                            state.newsError != null && state.newsArticles.isEmpty() -> {
+                                item {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(32.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Text(
+                                            text = state.newsError,
+                                            color = VigilPalette.InkSecondary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        Button(
+                                            onClick = onRetryNews,
+                                            shape = RoundedCornerShape(VigilRadius.sm),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = VigilPalette.Volt,
+                                                contentColor = VigilPalette.OnVolt,
+                                            ),
+                                        ) {
+                                            Text("Retry", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                            state.newsArticles.isEmpty() -> {
+                                item {
+                                    EmptyMarketState(
+                                        artRes = R.drawable.art_empty_watchlist,
+                                        title = "No news stories yet",
+                                        subtitle = "Pull down to refresh the CoinGecko News feed.",
+                                        actionLabel = "Refresh",
+                                        onAction = onRetryNews,
+                                    )
+                                }
+                            }
+                            else -> {
+                                itemsIndexed(
+                                    items = state.newsArticles,
+                                    key = { idx, art -> "news_${art.id}_$idx" },
+                                ) { idx, article ->
+                                    if (idx == 0) {
+                                        NewsLeadArticle(
+                                            article = article,
+                                            onInspectTokenMint = onInspectTokenMint,
+                                        )
+                                    } else {
+                                        NewsCompactArticle(
+                                            article = article,
+                                            showRelatedChips = true,
+                                            onInspectTokenMint = onInspectTokenMint,
+                                        )
+                                    }
+                                    if (idx < state.newsArticles.lastIndex) {
+                                        HorizontalDivider(
+                                            color = VigilPalette.Hairline,
+                                            thickness = 0.5.dp,
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     (state.isLoadingRadar || activeTabState.isLoading) &&
                         filteredPools.isEmpty() &&
                         (!isStocksTab || activeTabState.stocks.isEmpty()) -> {
@@ -670,12 +827,12 @@ fun PulseScreen(
                                 )
                             }
                         } else {
-                            itemsIndexed(stocks, key = { _, s -> s.id }) { idx, stock ->
+                            itemsIndexed(stocks, key = { _, s -> s.tokenAddress ?: s.id }) { idx, stock ->
                                 TokenizedStockRow(
                                     stock = stock,
                                     showPriceMode = showPriceMode,
                                     onToggleMetric = toggleMetricMode,
-                                    onClick = { onInspectStock(stock.symbol) },
+                                    onClick = { onInspectStock(stock) },
                                 )
                                 if (idx < stocks.lastIndex) {
                                     HorizontalDivider(
@@ -735,17 +892,23 @@ fun PulseScreen(
                 }
 
                 // Infinite-scroll Pagination Footer
-                if (state.searchResults == null &&
-                    !isWatchlistTab &&
-                    (filteredPools.isNotEmpty() || (isStocksTab && activeTabState.stocks.isNotEmpty()))
-                ) {
+                val hasActiveList = when {
+                    isNewsTab -> state.newsArticles.isNotEmpty()
+                    isStocksTab -> activeTabState.stocks.isNotEmpty()
+                    else -> filteredPools.isNotEmpty()
+                }
+                val isLoadingMoreNow = if (isNewsTab) state.isLoadingMoreNews else activeTabState.isLoadingMore
+                val hasMoreNow = if (isNewsTab) state.newsHasMore else activeTabState.hasMore
+                val nextPageNumber = if (isNewsTab) state.newsPage + 1 else activeTabState.page + 1
+
+                if (state.searchResults == null && !isWatchlistTab && hasActiveList) {
                     item(key = "pagination_footer") {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp, horizontal = 16.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             when {
-                                activeTabState.isLoadingMore -> {
+                                isLoadingMoreNow -> {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -756,13 +919,13 @@ fun PulseScreen(
                                             color = VigilPalette.Volt,
                                         )
                                         Text(
-                                            text = "Loading page ${activeTabState.page + 1}",
+                                            text = "Loading page $nextPageNumber",
                                             color = VigilPalette.InkSecondary,
                                             fontSize = 12.sp,
                                         )
                                     }
                                 }
-                                activeTabState.hasMore -> {
+                                hasMoreNow -> {
                                     Surface(
                                         shape = RoundedCornerShape(VigilRadius.full),
                                         color = VigilPalette.SurfaceLow,
@@ -771,7 +934,7 @@ fun PulseScreen(
                                             .clickable { onLoadNextPage() },
                                     ) {
                                         Text(
-                                            text = "Load more tokens",
+                                            text = if (isNewsTab) "Load more news" else "Load more tokens",
                                             color = VigilPalette.InkPrimary,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -848,20 +1011,34 @@ private fun MarketPoolRow(
             )
             Spacer(Modifier.width(13.dp))
 
-            // STRICTLY 2 CLEAN LINES: Token Name + Ticker Symbol (ZERO liq · DEX clutter!)
+            // Clean 2-line token hierarchy: Name + optional CoinGecko verified seal, Ticker below
+            val isVerifiedToken = !pool.coingeckoCoinId.isNullOrBlank() && pool.riskLevel != RiskLevel.CRITICAL
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = displayTitle,
-                    color = VigilPalette.InkPrimary,
-                    fontFamily = VigilFonts.Body,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = displayTitle,
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Body,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isVerifiedToken) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_verified_badge),
+                            contentDescription = "CoinGecko verified",
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
                 Text(
                     text = ticker,
                     color = VigilPalette.InkMuted,
@@ -973,25 +1150,59 @@ private fun TokenizedStockRow(
                 shape = RoundedCornerShape(12.dp),
             )
             Spacer(Modifier.width(13.dp))
+            val cleanStockTitle = remember(stock.name, stock.symbol) {
+                stock.name
+                    .replace(Regex("\\s*\\((?:Backpack Securities|Ondo Tokenized|Ondo|xStocks)\\)\\s*", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                    .ifBlank { stock.symbol.uppercase() }
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = stock.name.ifBlank { stock.symbol.uppercase() },
-                    color = VigilPalette.InkPrimary,
-                    fontFamily = VigilFonts.Body,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = stock.symbol.uppercase(),
-                    color = VigilPalette.InkMuted,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = cleanStockTitle,
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Body,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (stock.verified) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_verified_badge),
+                            contentDescription = "Verified Solana RWA",
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stock.symbol.uppercase(),
+                        color = VigilPalette.InkMuted,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                    )
+                    stock.issuerName?.takeIf { it.isNotBlank() }?.let { issuer ->
+                        Text(
+                            text = issuer,
+                            color = VigilPalette.InkSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             Spacer(Modifier.width(10.dp))
             Column(

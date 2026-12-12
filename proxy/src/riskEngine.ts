@@ -13,6 +13,7 @@ export interface RiskInput {
   sells1h: number;
   poolAgeHours: number | null;
   hasCoingeckoId: boolean;
+  verifiedRwaIssuer?: string | null;
 }
 
 export interface RiskAssessment {
@@ -69,6 +70,7 @@ export function assessPoolRisk(input: RiskInput): RiskAssessment {
     };
   }
   const isBlueChip = Boolean(addr && CANONICAL_BLUECHIPS.has(addr));
+  const rwaIssuer = input.verifiedRwaIssuer?.trim() || null;
 
   const signals: RiskSignal[] = [];
   let penalty = 0;
@@ -76,6 +78,44 @@ export function assessPoolRisk(input: RiskInput): RiskAssessment {
   const liq = Math.max(0, Number.isFinite(input.liquidityUsd) ? input.liquidityUsd : 0);
   const vol = Math.max(0, Number.isFinite(input.volume24hUsd) ? input.volume24hUsd : 0);
   const fdv = Math.max(0, Number.isFinite(input.fdvUsd) ? input.fdvUsd : 0);
+
+  if (rwaIssuer) {
+    signals.push({
+      code: "VERIFIED_RWA_ISSUER",
+      label: `Verified RWA Issuer (${rwaIssuer})`,
+      severity: "LOW",
+      detail: `Official CoinGecko-listed Solana tokenized asset issued by ${rwaIssuer}.`,
+      penalty: 0,
+    });
+    if (liq < 15_000) {
+      const p = 24;
+      penalty += p;
+      signals.push({
+        code: "RWA_THIN_DEX_LIQUIDITY",
+        label: "Shallow Solana DEX Liquidity",
+        severity: "MODERATE",
+        detail: `On-chain pool holds $${Math.round(liq).toLocaleString("en-US")}. Use small sizes or check slippage before swapping.`,
+        penalty: p,
+      });
+    } else if (liq < 75_000) {
+      const p = 12;
+      penalty += p;
+      signals.push({
+        code: "RWA_MID_LIQUIDITY",
+        label: "Mid-Depth DEX Pool",
+        severity: "MODERATE",
+        detail: `On-chain Solana reserves total $${Math.round(liq).toLocaleString("en-US")}.`,
+        penalty: p,
+      });
+    }
+    const riskScore = Math.max(0, Math.min(100, Math.round(penalty)));
+    return {
+      riskScore,
+      healthScore: 100 - riskScore,
+      riskLevel: classifyRiskLevel(riskScore),
+      signals,
+    };
+  }
 
   // 1. Liquidity Depth
   if (liq < 15_000) {
@@ -231,7 +271,7 @@ export function assessPoolRisk(input: RiskInput): RiskAssessment {
       code: "HYPER_TURNOVER",
       label: "Abnormal Volume / Liquidity Turnover",
       severity: "HIGH",
-      detail: `24h volume is ${(vol / liq).toFixed(1)}x pool reserves — typical of bot churn or fragile momentum.`,
+      detail: `24h volume is ${(vol / liq).toFixed(1)}x pool reserves, typical of bot churn or fragile momentum.`,
       penalty: p,
     });
   }

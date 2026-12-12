@@ -497,6 +497,74 @@ class VigilApiClient {
         )
     }
 
+    suspend fun fetchWalletHistory(
+        proxyBaseUrl: String,
+        address: String,
+        network: String = "mainnet",
+        limit: Int = 12,
+        before: String? = null,
+    ): WalletHistoryPage = withContext(Dispatchers.IO) {
+        val cleanAddr = address.trim()
+        val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
+        val beforeQuery = if (!before.isNullOrBlank()) "&before=${URLEncoder.encode(before.trim(), "UTF-8")}" else ""
+        val proxies = candidateProxies(proxyBaseUrl)
+
+        var lastError: Throwable? = null
+        for (proxy in proxies) {
+            val res = runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 8_000 else 25_000
+                val raw = httpGet(
+                    "$proxy/api/v1/wallet/$encoded/history?network=$network&limit=$limit$beforeQuery",
+                    timeoutMs = timeout,
+                )
+                val root = JSONObject(raw)
+                val arr = root.optJSONArray("items") ?: JSONArray()
+                val items = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val kind = runCatching {
+                            WalletTxKind.valueOf(o.optString("kind", "CONTRACT").uppercase())
+                        }.getOrDefault(WalletTxKind.CONTRACT)
+                        add(
+                            WalletHistoryItem(
+                                signature = o.optString("signature"),
+                                blockTimeMs = o.optLong("blockTimeMs", System.currentTimeMillis()),
+                                status = o.optString("status", "Confirmed"),
+                                kind = kind,
+                                title = o.optString("title", "Solana transaction"),
+                                subtitle = o.optString("subtitle", ""),
+                                primarySymbol = o.optString("primarySymbol", "SOL"),
+                                primaryMint = o.optString("primaryMint").takeIf { it.isNotBlank() && it != "null" },
+                                primaryImageUrl = cleanImageUrl(o.optString("primaryImageUrl")),
+                                primaryDelta = o.optDouble("primaryDelta", 0.0),
+                                primaryUsdValue = if (o.isNull("primaryUsdValue")) null else o.optDouble("primaryUsdValue"),
+                                secondarySymbol = o.optString("secondarySymbol").takeIf { it.isNotBlank() && it != "null" },
+                                secondaryMint = o.optString("secondaryMint").takeIf { it.isNotBlank() && it != "null" },
+                                secondaryDelta = if (o.isNull("secondaryDelta")) null else o.optDouble("secondaryDelta"),
+                                counterparty = o.optString("counterparty").takeIf { it.isNotBlank() && it != "null" },
+                                protocol = o.optString("protocol").takeIf { it.isNotBlank() && it != "null" },
+                                feeSol = o.optDouble("feeSol", 0.000005),
+                                memo = o.optString("memo").takeIf { it.isNotBlank() && it != "null" },
+                                network = o.optString("network", network),
+                                explorerUrl = o.optString("explorerUrl").takeIf { it.isNotBlank() && it != "null" },
+                            ),
+                        )
+                    }
+                }
+                WalletHistoryPage(
+                    address = root.optString("address", cleanAddr),
+                    network = root.optString("network", network),
+                    items = items,
+                    nextBefore = root.optString("nextBefore").takeIf { it.isNotBlank() && it != "null" },
+                    hasMore = root.optBoolean("hasMore", false),
+                )
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastError = res.exceptionOrNull()
+        }
+        throw lastError ?: IllegalStateException("Could not load wallet history")
+    }
+
     suspend fun auditToken(
         proxyBaseUrl: String,
         tokenAddress: String,
@@ -789,6 +857,8 @@ class VigilApiClient {
         val out = ArrayList<TokenizedStockItem>(arr.length())
         for (i in 0 until arr.length()) {
             val s = arr.optJSONObject(i) ?: continue
+            val mint = if (s.isNull("tokenAddress")) null else s.optString("tokenAddress").takeIf { it.isNotBlank() }
+            val issuer = if (s.isNull("issuerName")) null else s.optString("issuerName").takeIf { it.isNotBlank() }
             out += TokenizedStockItem(
                 id = s.optString("id"),
                 symbol = s.optString("symbol"),
@@ -798,6 +868,9 @@ class VigilApiClient {
                 priceChange24h = s.optDouble("priceChange24h", 0.0),
                 marketCapUsd = s.optDouble("marketCapUsd", 0.0),
                 volume24hUsd = s.optDouble("volume24hUsd", 0.0),
+                tokenAddress = mint,
+                issuerName = issuer,
+                verified = s.optBoolean("verified", mint != null),
             )
         }
         return out
@@ -837,8 +910,12 @@ class VigilApiClient {
                 securityFlags = flags,
                 isVerified = h.optBoolean("isVerified", false),
                 isSpamOrDust = h.optBoolean("isSpamOrDust", false),
+                realizedPnlUsd = if (h.isNull("realizedPnlUsd")) null else h.optDouble("realizedPnlUsd").takeIf { it.isFinite() },
+                unrealizedPnlUsd = if (h.isNull("unrealizedPnlUsd")) null else h.optDouble("unrealizedPnlUsd").takeIf { it.isFinite() },
             )
         }
+        val pnlObj = j.optJSONObject("pnl")
+        val pnlSummary = pnlObj?.let { parseWalletPnl(it, cleanAddr, network) }?.takeIf { it.hasData }
         return WalletXrayResult(
             address = j.optString("address", cleanAddr),
             network = j.optString("network", network),
@@ -849,8 +926,124 @@ class VigilApiClient {
             highRiskCount = j.optInt("highRiskCount", 0),
             tokenCount = j.optInt("tokenCount", holdings.size),
             holdings = holdings,
+            pnl = pnlSummary,
             attribution = j.optString("attribution", ATTRIBUTION),
         )
+    }
+
+    private fun parseWalletPnl(
+        j: JSONObject,
+        fallbackAddress: String,
+        fallbackNetwork: String,
+    ): WalletPnlSummary {
+        val tokensArr = j.optJSONArray("topTokens")
+        val topTokens = buildList {
+            if (tokensArr != null) {
+                for (i in 0 until tokensArr.length()) {
+                    val t = tokensArr.optJSONObject(i) ?: continue
+                    val mint = t.optString("mint").trim()
+                    if (mint.isBlank()) continue
+                    add(
+                        WalletTokenPnlItem(
+                            mint = mint,
+                            symbol = t.optString("symbol", mint.take(4)),
+                            name = t.optString("name", t.optString("symbol", "Token")),
+                            realizedPnlUsd = t.optDouble("realizedPnlUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                            unrealizedPnlUsd = t.optDouble("unrealizedPnlUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                            totalPnlUsd = t.optDouble("totalPnlUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                            buyCount = t.optInt("buyCount", 0),
+                            sellCount = t.optInt("sellCount", 0),
+                        ),
+                    )
+                }
+            }
+        }
+        return WalletPnlSummary(
+            address = j.optString("address", fallbackAddress),
+            network = j.optString("network", fallbackNetwork),
+            hasData = j.optBoolean("hasData", false),
+            realizedPnlUsd = j.optDouble("realizedPnlUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            unrealizedPnlUsd = j.optDouble("unrealizedPnlUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            totalPnlUsd = j.optDouble("totalPnlUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            winRatePct = if (j.isNull("winRatePct")) null else j.optDouble("winRatePct").takeIf { it.isFinite() },
+            tradedTokenCount = j.optInt("tradedTokenCount", topTokens.size),
+            totalTrades = j.optInt("totalTrades", 0),
+            topTokens = topTokens,
+        )
+    }
+
+    suspend fun fetchCryptoNews(
+        proxyBaseUrl: String,
+        scope: String = "solana",
+        coinId: String? = null,
+        page: Int = 1,
+        perPage: Int = 15,
+    ): CryptoNewsPage = withContext(Dispatchers.IO) {
+        val safePage = page.coerceIn(1, 20)
+        val safePerPage = perPage.coerceIn(5, 20)
+        val qs = buildString {
+            append("scope=").append(URLEncoder.encode(scope, "UTF-8"))
+            append("&page=").append(safePage)
+            append("&perPage=").append(safePerPage)
+            if (!coinId.isNullOrBlank()) {
+                append("&coinId=").append(URLEncoder.encode(coinId.trim(), "UTF-8"))
+            }
+        }
+        var lastError: Throwable? = null
+        for (base in candidateProxies(proxyBaseUrl)) {
+            try {
+                val raw = httpGet("$base/api/v1/news?$qs", timeoutMs = 15_000)
+                val j = JSONObject(raw)
+                val arr = j.optJSONArray("items") ?: JSONArray()
+                val items = ArrayList<CryptoNewsArticle>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val title = o.optString("title").trim()
+                    val url = o.optString("url").trim()
+                    if (title.isBlank() || url.isBlank()) continue
+                    val relArr = o.optJSONArray("relatedTokens")
+                    val related = buildList {
+                        if (relArr != null) {
+                            for (ri in 0 until relArr.length()) {
+                                val r = relArr.optJSONObject(ri) ?: continue
+                                val sym = r.optString("symbol").trim()
+                                val mint = r.optString("mint").trim()
+                                if (sym.isNotBlank() && mint.isNotBlank()) {
+                                    add(
+                                        NewsRelatedToken(
+                                            coinId = r.optString("coinId"),
+                                            symbol = sym,
+                                            mint = mint,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    items += CryptoNewsArticle(
+                        id = o.optString("id", "${safePage}_$i"),
+                        title = title,
+                        url = url,
+                        imageUrl = cleanImageUrl(if (o.isNull("imageUrl")) null else o.optString("imageUrl")),
+                        sourceName = o.optString("sourceName", "Crypto News"),
+                        author = if (o.isNull("author")) null else o.optString("author").takeIf { it.isNotBlank() },
+                        publishedAtMs = o.optLong("publishedAtMs", System.currentTimeMillis()),
+                        relatedTokens = related,
+                    )
+                }
+                return@withContext CryptoNewsPage(
+                    scope = j.optString("scope", scope),
+                    coinId = if (j.isNull("coinId")) null else j.optString("coinId").takeIf { it.isNotBlank() },
+                    page = j.optInt("page", safePage),
+                    hasMore = j.optBoolean("hasMore", false),
+                    items = items,
+                    attribution = j.optString("attribution", "News and market data by CoinGecko"),
+                )
+            } catch (err: Throwable) {
+                lastError = err
+            }
+        }
+        throw lastError ?: IllegalStateException("Could not load CoinGecko news")
     }
 
     private fun fetchPublicMarket(): MarketOverview {

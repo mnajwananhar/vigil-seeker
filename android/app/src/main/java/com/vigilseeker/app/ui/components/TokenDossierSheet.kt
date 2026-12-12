@@ -72,6 +72,7 @@ import com.vigilseeker.app.data.OhlcvPoint
 import com.vigilseeker.app.data.PoolRadarItem
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.RoundTripSimResult
+import com.vigilseeker.app.data.CryptoNewsArticle
 import com.vigilseeker.app.data.SecurityCheckItem
 import com.vigilseeker.app.data.SecurityCheckStatus
 import com.vigilseeker.app.data.SourcesHealth
@@ -88,6 +89,7 @@ private enum class DossierSubTab(val label: String) {
     SAFETY("Safety"),
     HOLDERS("Holders"),
     TRADES("Trades"),
+    NEWS("News"),
 }
 
 private val DossierEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
@@ -106,6 +108,8 @@ private val DossierEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 fun TokenDossierSheet(
     pool: PoolRadarItem?,
     audit: TokenAuditResult?,
+    tokenNews: List<CryptoNewsArticle> = emptyList(),
+    isLoadingTokenNews: Boolean = false,
     liveTick: LivePriceTick?,
     activeAddress: String?,
     activeTimeframe: ChartTimeframe,
@@ -165,16 +169,31 @@ fun TokenDossierSheet(
                         shape = RoundedCornerShape(12.dp),
                     )
                     Spacer(Modifier.width(12.dp))
+                    val isVerifiedAsset = !pool?.coingeckoCoinId.isNullOrBlank() ||
+                        (audit?.coingeckoGlobalPriceUsd != null && audit.riskLevel != RiskLevel.CRITICAL)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = cleanName.ifBlank { symbol.ifBlank { "Token" } },
-                            color = VigilPalette.InkPrimary,
-                            fontFamily = VigilFonts.Display,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = cleanName.ifBlank { symbol.ifBlank { "Token" } },
+                                color = VigilPalette.InkPrimary,
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (isVerifiedAsset) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_verified_badge),
+                                    contentDescription = "Verified on CoinGecko",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -544,22 +563,31 @@ fun TokenDossierSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    StatColumn("Market cap", if (fdvUsd > 0) PriceFormatter.formatCompactUsd(fdvUsd) else "—", Alignment.Start)
+                                    StatColumn("Market cap", if (fdvUsd > 0) PriceFormatter.formatCompactUsd(fdvUsd) else "--", Alignment.Start)
                                     StatColumn("Liquidity", PriceFormatter.formatCompactUsd(liqUsd), Alignment.CenterHorizontally)
                                     StatColumn("24h volume", PriceFormatter.formatCompactUsd(volUsd), Alignment.End)
                                 }
 
                                 if (dexName != null || poolAgeHours != null) {
-                                    val venueParts = buildList {
-                                        add("Solana")
-                                        if (dexName != null) add(dexName)
-                                        if (poolAgeHours != null) add("Age ${formatPoolAge(poolAgeHours)}")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = dexName ?: "Solana",
+                                            color = VigilPalette.InkMuted,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        if (poolAgeHours != null) {
+                                            Text(
+                                                text = "Pool age ${formatPoolAge(poolAgeHours)}",
+                                                color = VigilPalette.InkMuted,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
                                     }
-                                    Text(
-                                        text = venueParts.joinToString("  •  "),
-                                        color = VigilPalette.InkMuted,
-                                        fontSize = 11.sp,
-                                    )
                                 }
 
                                 HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
@@ -891,6 +919,47 @@ fun TokenDossierSheet(
                                     }
                                 }
                             }
+
+                            DossierSubTab.NEWS -> {
+                                when {
+                                    isLoadingTokenNews && tokenNews.isEmpty() -> {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            repeat(3) { NewsSkeletonRow(horizontalPadding = 0.dp) }
+                                        }
+                                    }
+                                    tokenNews.isEmpty() -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(VigilRadius.md),
+                                            color = VigilPalette.SurfaceLow,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = "No recent CoinGecko news indexed for ${symbol.ifBlank { "this token" }} yet.",
+                                                color = VigilPalette.InkMuted,
+                                                fontSize = 13.sp,
+                                                modifier = Modifier.padding(16.dp),
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            tokenNews.forEachIndexed { idx, article ->
+                                                NewsCompactArticle(
+                                                    article = article,
+                                                    showRelatedChips = false,
+                                                    horizontalPadding = 0.dp,
+                                                )
+                                                if (idx < tokenNews.lastIndex) {
+                                                    HorizontalDivider(
+                                                        color = VigilPalette.Hairline,
+                                                        thickness = 0.5.dp,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         Text(
@@ -1131,7 +1200,7 @@ private fun SafetyInstrumentBay(
                         Text(
                             text = when {
                                 !sim.canSell -> "Cannot sell"
-                                sim.roundTripLossPct != null -> "Can sell  •  ${String.format(Locale.US, "%.2f", sim.roundTripLossPct)}% cost"
+                                sim.roundTripLossPct != null -> "${String.format(Locale.US, "%.2f", sim.roundTripLossPct)}% exit cost"
                                 else -> "Checked"
                             },
                             color = exitTone,

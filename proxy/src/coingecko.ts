@@ -10,12 +10,15 @@ import {
 } from "./securityClients.js";
 import type {
   BatchPricesResponse,
+  CryptoNewsArticle,
+  CryptoNewsResponse,
   FxRatesResponse,
   HolderDistribution,
   HolderGrowthPoint,
   LivePriceEntry,
   LiveTokenTrade,
   MarketOverview,
+  NewsRelatedToken,
   OhlcvPoint,
   PaginatedMarketsResponse,
   PoolRadarItem,
@@ -25,6 +28,9 @@ import type {
   TokenSecurityInfo,
   TokenizedStockItem,
   TopWhaleHolder,
+  WalletHistoryItem,
+  WalletPnlSummary,
+  WalletTokenPnlItem,
 } from "./types.js";
 
 const ATTRIBUTION = "Market data by CoinGecko and GeckoTerminal";
@@ -343,29 +349,136 @@ export async function fetchNewSolanaPools(): Promise<PoolRadarItem[]> {
   return data;
 }
 
+const SOLANA_RWA_ISSUERS = [
+  { id: "xstocks-ecosystem", label: "xStocks" },
+  { id: "ondo-tokenized-assets", label: "Ondo Finance" },
+  { id: "prestocks-ecosystem", label: "PreStocks" },
+  { id: "backpack-securities-ecosystem", label: "Backpack" },
+] as const;
+
+interface SolanaRwaEntry {
+  solanaMint: string;
+  issuerName: string;
+}
+
+function cleanRwaStockName(rawName: string): string {
+  return rawName
+    .replace(/\s*[•·]\s*/g, " ")
+    .replace(/\s*\((?:bStocks|xStocks|Ondo|Coinbase|Robinhood)?\s*Tokenized\s+Stock(?:s)?\)\s*/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function fetchSolanaRwaRegistry(): Promise<Map<string, SolanaRwaEntry>> {
+  const { data } = await withCache<Array<[string, SolanaRwaEntry]>>(
+    "solana_rwa_issuer_registry_v1",
+    async () => {
+      const entries = new Map<string, SolanaRwaEntry>();
+      const settled = await Promise.allSettled(
+        SOLANA_RWA_ISSUERS.map(async (issuer) => {
+          const req = buildCoinGeckoRequest(`/rwas/issuers/${issuer.id}`);
+          const json = await fetchJson<{
+            name?: string;
+            tokens?: Array<{
+              id?: string;
+              platforms?: Record<string, string>;
+            }>;
+          }>(req.url, req.headers);
+          const issuerLabel = issuer.label;
+          for (const t of json?.tokens ?? []) {
+            const coinId = typeof t.id === "string" ? t.id.trim() : "";
+            const solMint = typeof t.platforms?.solana === "string" ? t.platforms.solana.trim() : "";
+            if (coinId && solMint.length >= 32 && solMint.length <= 44) {
+              entries.set(coinId, { solanaMint: solMint, issuerName: issuerLabel });
+            }
+          }
+        })
+      );
+      void settled;
+      return Array.from(entries.entries());
+    },
+    15 * 60_000
+  );
+  return new Map<string, SolanaRwaEntry>(data);
+}
+
+export async function lookupSolanaRwaIssuerByMint(mint: string): Promise<string | null> {
+  const clean = mint.trim();
+  if (!clean) return null;
+  try {
+    const registry = await fetchSolanaRwaRegistry();
+    for (const entry of registry.values()) {
+      if (entry.solanaMint === clean) return entry.issuerName;
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+  return null;
+}
+
 export async function fetchTokenizedStocks(page = 1): Promise<TokenizedStockItem[]> {
   const safePage = Math.min(5, Math.max(1, Math.round(page)));
-  const { data } = await withCache<TokenizedStockItem[]>(
-    `tokenized_stocks_p${safePage}`,
+  const pageSize = 25;
+
+  const { data: allSolanaStocks } = await withCache<TokenizedStockItem[]>(
+    "solana_verified_stocks_all_v1",
     async () => {
-      const req = buildCoinGeckoRequest(
-        `/coins/markets?vs_currency=usd&category=tokenized-stock&order=volume_desc&per_page=25&page=${safePage}&price_change_percentage=24h`
-      );
-      const list = await fetchJson<Array<Record<string, any>>>(req.url, req.headers);
-      return (list ?? []).map((item) => ({
-        id: String(item.id ?? ""),
-        symbol: String(item.symbol ?? "").toUpperCase(),
-        name: String(item.name ?? ""),
-        imageUrl: typeof item.image === "string" ? item.image : null,
-        priceUsd: toNum(item.current_price),
-        priceChange24h: toNum(item.price_change_percentage_24h),
-        marketCapUsd: toNum(item.market_cap),
-        volume24hUsd: toNum(item.total_volume),
-      }));
+      const [registry, ...marketSettled] = await Promise.all([
+        fetchSolanaRwaRegistry(),
+        ...SOLANA_RWA_ISSUERS.map(async (issuer) => {
+          try {
+            const req = buildCoinGeckoRequest(
+              `/coins/markets?vs_currency=usd&category=${issuer.id}&order=volume_desc&per_page=80&page=1&price_change_percentage=24h`
+            );
+            const list = await fetchJson<Array<Record<string, any>>>(req.url, req.headers);
+            return { issuer: issuer.label, list: Array.isArray(list) ? list : [] };
+          } catch {
+            return { issuer: issuer.label, list: [] as Array<Record<string, any>> };
+          }
+        }),
+      ]);
+
+      const byMint = new Map<string, TokenizedStockItem>();
+      for (const batch of marketSettled) {
+        for (const item of batch.list) {
+          const coinId = String(item.id ?? "").trim();
+          const reg = registry.get(coinId);
+          // Strictly Solana-verified RWA tokens with an official Solana SPL mint address
+          if (!reg) continue;
+          const priceUsd = toNum(item.current_price);
+          if (priceUsd <= 0) continue;
+
+          const existing = byMint.get(reg.solanaMint);
+          const volume24hUsd = toNum(item.total_volume);
+          if (existing && existing.volume24hUsd >= volume24hUsd) continue;
+
+          byMint.set(reg.solanaMint, {
+            id: coinId,
+            symbol: String(item.symbol ?? "").toUpperCase(),
+            name: cleanRwaStockName(String(item.name ?? "")),
+            imageUrl: typeof item.image === "string" ? item.image : null,
+            priceUsd,
+            priceChange24h: toNum(item.price_change_percentage_24h),
+            marketCapUsd: toNum(item.market_cap),
+            volume24hUsd,
+            tokenAddress: reg.solanaMint,
+            issuerName: reg.issuerName,
+            verified: true,
+          });
+        }
+      }
+
+      const sorted = Array.from(byMint.values()).sort((a, b) => {
+        if (b.volume24hUsd !== a.volume24hUsd) return b.volume24hUsd - a.volume24hUsd;
+        return b.marketCapUsd - a.marketCapUsd;
+      });
+      return sorted;
     },
-    30_000
+    45_000
   );
-  return data;
+
+  const start = (safePage - 1) * pageSize;
+  return allSolanaStocks.slice(start, start + pageSize);
 }
 
 export async function fetchPaginatedMarkets(
@@ -780,17 +893,21 @@ async function fetchTokenRecentTrades(tokenAddress: string): Promise<LiveTokenTr
 }
 
 const CANONICAL_SAFE_MINTS = new Set([
-  "So11111111111111111111111111111111111111112",
-  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
-  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
-  "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
-  "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
-  "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
-  "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL",
-  "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3",
-  "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+  "So11111111111111111111111111111111111111112", // SOL
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+  "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", // USDS
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3", // SKR
+  "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", // JUP
+  "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", // BONK
+  "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", // RAY
+  "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", // ORCA
+  "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL",  // JTO
+  "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", // PYTH
+  "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", // WIF
 ]);
 
 export async function fetchTokenAudit(
@@ -799,12 +916,12 @@ export async function fetchTokenAudit(
 ): Promise<TokenAuditResponse> {
   const clean = tokenAddress.trim();
   const { data } = await withCache<TokenAuditResponse>(
-    `token_audit_v6_${clean}_${timeframe}`,
+    `token_audit_v7_${clean}_${timeframe}`,
     async () => {
       const req = buildOnchainRequest(
         `/networks/solana/tokens/${encodeURIComponent(clean)}?include=top_pools`
       );
-      // Fault-tolerant 4-API parallel fusion via Promise.allSettled
+      // Fault-tolerant parallel fusion via Promise.allSettled (includes official CoinGecko RWA issuer verification)
       const [
         cgBaseRes,
         secBundleRes,
@@ -815,6 +932,7 @@ export async function fetchTokenAudit(
         shieldRes,
         dexRes,
         roundTripRes,
+        rwaIssuerRes,
       ] = await Promise.allSettled([
         fetchJson<{ data?: RawGtResource; included?: RawGtResource[] }>(req.url, req.headers),
         fetchTokenSecurityBundle(clean),
@@ -825,6 +943,7 @@ export async function fetchTokenAudit(
         fetchJupiterShield([clean]),
         fetchDexScreenerToken(clean),
         simulateRoundTrip(clean, 0.1),
+        lookupSolanaRwaIssuerByMint(clean),
       ]);
 
       const cgJson = cgBaseRes.status === "fulfilled" ? cgBaseRes.value : null;
@@ -855,6 +974,7 @@ export async function fetchTokenAudit(
           ? dexRes.value
           : { status: "unavailable" as const, data: null };
       const roundTripSim = roundTripRes.status === "fulfilled" ? roundTripRes.value : null;
+      const rwaIssuerName = rwaIssuerRes.status === "fulfilled" ? rwaIssuerRes.value : null;
 
       const sourcesStatus: SourcesHealth = {
         coingecko: tokenRes ? "ok" : "unavailable",
@@ -975,6 +1095,7 @@ export async function fetchTokenAudit(
         sells1h,
         poolAgeHours,
         hasCoingeckoId: Boolean(cgId),
+        verifiedRwaIssuer: rwaIssuerName,
       });
 
       const isCanonical = CANONICAL_SAFE_MINTS.has(clean);
@@ -991,6 +1112,7 @@ export async function fetchTokenAudit(
         shieldWarnings,
         roundTrip: roundTripSim,
         isCanonical,
+        rwaIssuerName,
       });
 
       const signals = [...assessment.signals];
@@ -1140,4 +1262,516 @@ export async function fetchMultiTokenMetrics(
     result.set(k, v);
   }
   return result;
+}
+
+// Curated CoinGecko coin_id -> Solana SPL mint mapping for clickable News -> VIGIL Audit jumps
+const SOLANA_COIN_ID_MAP: Record<string, { symbol: string; mint: string }> = {
+  solana: { symbol: "SOL", mint: "So11111111111111111111111111111111111111112" },
+  "wrapped-solana": { symbol: "SOL", mint: "So11111111111111111111111111111111111111112" },
+  "usd-coin": { symbol: "USDC", mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" },
+  "jupiter-exchange-solana": { symbol: "JUP", mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" },
+  bonk: { symbol: "BONK", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" },
+  seeker: { symbol: "SKR", mint: "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3" },
+  dogwifcoin: { symbol: "WIF", mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm" },
+  "pyth-network": { symbol: "PYTH", mint: "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3" },
+  raydium: { symbol: "RAY", mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R" },
+  "jito-governance-token": { symbol: "JTO", mint: "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL" },
+  "pudgy-penguins": { symbol: "PENGU", mint: "2zMMhcVQEXDtdEjfvsFS7oL7H13fA26zK1zQ8E7Zpump" },
+  "official-trump": { symbol: "TRUMP", mint: "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN" },
+  "render-token": { symbol: "RENDER", mint: "rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof" },
+  helium: { symbol: "HNT", mint: "hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux" },
+  orca: { symbol: "ORCA", mint: "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE" },
+  popcat: { symbol: "POPCAT", mint: "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr" },
+  fartcoin: { symbol: "FARTCOIN", mint: "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump" },
+  "cat-in-a-dogs-world": { symbol: "MEW", mint: "MEW1gQWJ3nEXg2qgERiKu7FAFj79PHvQVREQUzScPP5" },
+  kamino: { symbol: "KMNO", mint: "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS" },
+  "drift-protocol": { symbol: "DRIFT", mint: "DriFtupJYLTosbwoN8koMbEYSx54aFAVLddWsbksjwg7" },
+  tensor: { symbol: "TNSR", mint: "TNSRxcUxoT9xBG3de7PiJyTDYu7kskLqcpddxnEJAS6" },
+  "book-of-meme": { symbol: "BOME", mint: "ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82" },
+  ponke: { symbol: "PONKE", mint: "5z3EqYQo9HiCEs3R84RCDMu2n7anpDMxRhdK8PSWmrRC" },
+  "marinade-staked-sol": { symbol: "mSOL", mint: "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So" },
+  "jito-staked-sol": { symbol: "JitoSOL", mint: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn" },
+};
+
+function decodeHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, num) => {
+      const code = Number(num);
+      return Number.isFinite(code) ? String.fromCharCode(code) : "";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractHostName(urlStr: string): string {
+  try {
+    return new URL(urlStr).hostname.replace(/^www\./, "");
+  } catch {
+    return "Crypto News";
+  }
+}
+
+function parseTimestampMs(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw > 1_000_000_000_000 ? raw : raw * 1000;
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const num = Number(raw);
+    if (Number.isFinite(num) && num > 1_000_000_000) {
+      return num > 1_000_000_000_000 ? num : num * 1000;
+    }
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return Date.now();
+}
+
+function extractRelatedSolanaTokens(
+  rawCoinIds: unknown,
+  title: string
+): NewsRelatedToken[] {
+  const out: NewsRelatedToken[] = [];
+  const seen = new Set<string>();
+  const addCoinId = (cid: string) => {
+    const clean = cid.trim().toLowerCase();
+    const mapped = SOLANA_COIN_ID_MAP[clean];
+    if (mapped && !seen.has(mapped.mint)) {
+      seen.add(mapped.mint);
+      out.push({ coinId: clean, symbol: mapped.symbol, mint: mapped.mint });
+    }
+  };
+  if (Array.isArray(rawCoinIds)) {
+    for (const entry of rawCoinIds) {
+      if (typeof entry === "string") addCoinId(entry);
+    }
+  }
+  if (out.length < 2) {
+    const lower = title.toLowerCase();
+    const keywordMap: Array<[RegExp, string]> = [
+      [/\bsolana\b|\$sol\b/, "solana"],
+      [/\bjupiter\b|\$jup\b/, "jupiter-exchange-solana"],
+      [/\bbonk\b/, "bonk"],
+      [/\bdogwifhat\b|\bwif\b/, "dogwifcoin"],
+      [/\braydium\b/, "raydium"],
+      [/\bjito\b/, "jito-governance-token"],
+      [/\bpyth\b/, "pyth-network"],
+      [/\bpudgy\b|\bpengu\b/, "pudgy-penguins"],
+      [/\bseeker\b|\bskr\b/, "seeker"],
+    ];
+    for (const [rx, cid] of keywordMap) {
+      if (rx.test(lower)) addCoinId(cid);
+      if (out.length >= 2) break;
+    }
+  }
+  return out.slice(0, 2);
+}
+
+export async function fetchCryptoNews(options: {
+  scope: "solana" | "all";
+  coinId?: string | null;
+  page?: number;
+  perPage?: number;
+}): Promise<CryptoNewsResponse> {
+  const scope = options.scope === "all" ? "all" : "solana";
+  const coinId = options.coinId?.trim().toLowerCase() || null;
+  const safePage = Math.max(1, Math.min(20, Math.floor(options.page ?? 1)));
+  const safePerPage = Math.max(5, Math.min(20, Math.floor(options.perPage ?? 15)));
+  const effectiveCoinId = coinId ?? (scope === "solana" ? "solana" : null);
+  const cacheKey = `cg_news_${scope}_${effectiveCoinId ?? "all"}_p${safePage}_n${safePerPage}`;
+
+  const { data } = await withCache<CryptoNewsResponse>(
+    cacheKey,
+    async () => {
+      const qs = new URLSearchParams({
+        type: "news",
+        page: String(safePage),
+        per_page: String(safePerPage),
+      });
+      if (effectiveCoinId) {
+        qs.set("coin_id", effectiveCoinId);
+      }
+
+      const req = buildCoinGeckoRequest(`/news?${qs.toString()}`);
+      const rawJson = await fetchJson<unknown>(req.url, req.headers);
+
+      const rawList: any[] = Array.isArray(rawJson)
+        ? rawJson
+        : Array.isArray((rawJson as any)?.data)
+          ? (rawJson as any).data
+          : [];
+
+      const seenUrls = new Set<string>();
+      const items: CryptoNewsArticle[] = [];
+
+      for (let i = 0; i < rawList.length; i++) {
+        const entry = rawList[i] ?? {};
+        const url = typeof entry.url === "string" ? entry.url.trim() : "";
+        const rawTitle = typeof entry.title === "string" ? entry.title : "";
+        const title = decodeHtmlEntities(rawTitle);
+        if (!url || !title || seenUrls.has(url)) continue;
+        seenUrls.add(url);
+
+        const imgCandidate =
+          typeof entry.image === "string" && entry.image.startsWith("http")
+            ? entry.image
+            : typeof entry.thumb_2x === "string" && entry.thumb_2x.startsWith("http")
+              ? entry.thumb_2x
+              : null;
+
+        const sourceName =
+          typeof entry.source_name === "string" && entry.source_name.trim()
+            ? decodeHtmlEntities(entry.source_name)
+            : typeof entry.news_site === "string" && entry.news_site.trim()
+              ? decodeHtmlEntities(entry.news_site)
+              : extractHostName(url);
+
+        const author =
+          typeof entry.author === "string" && entry.author.trim()
+            ? decodeHtmlEntities(entry.author)
+            : null;
+
+        const publishedAtMs = parseTimestampMs(entry.posted_at ?? entry.updated_at);
+        const relatedTokens = extractRelatedSolanaTokens(entry.related_coin_ids, title);
+
+        items.push({
+          id: `${safePage}_${i}_${url.slice(-24)}`,
+          title,
+          url,
+          imageUrl: imgCandidate,
+          sourceName,
+          author,
+          publishedAtMs,
+          relatedTokens,
+        });
+      }
+
+      return {
+        scope,
+        coinId: effectiveCoinId,
+        page: safePage,
+        hasMore: rawList.length >= safePerPage && safePage < 20,
+        source: "coingecko",
+        items,
+        fetchedAt: new Date().toISOString(),
+        attribution: "News and market data by CoinGecko",
+      };
+    },
+    60_000
+  );
+
+  return data;
+}
+
+export async function fetchWalletPnl(
+  address: string,
+  network: "mainnet" | "devnet" = "mainnet"
+): Promise<WalletPnlSummary> {
+  const empty: WalletPnlSummary = {
+    address,
+    network,
+    hasData: false,
+    realizedPnlUsd: 0,
+    unrealizedPnlUsd: 0,
+    totalPnlUsd: 0,
+    winRatePct: null,
+    tradedTokenCount: 0,
+    totalTrades: 0,
+    topTokens: [],
+    fetchedAt: new Date().toISOString(),
+    attribution: ATTRIBUTION,
+  };
+
+  if (network !== "mainnet" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
+    return empty;
+  }
+
+  const cacheKey = `cg_wallet_pnl_${address}`;
+  try {
+    const { data } = await withCache<WalletPnlSummary>(
+      cacheKey,
+      async () => {
+        const req = buildOnchainRequest(
+          `/wallets/${encodeURIComponent(address)}/pnl?networks=solana`
+        );
+        const json = await fetchJson<{ data?: { attributes?: Record<string, any> } }>(
+          req.url,
+          req.headers
+        );
+        const attrs = json?.data?.attributes;
+        if (!attrs) return empty;
+
+        const networksArr: any[] = Array.isArray(attrs.networks) ? attrs.networks : [];
+        const solSlice =
+          networksArr.find((n) => String(n?.network ?? "").toLowerCase() === "solana") ?? null;
+
+        const rawRealized = toNum(
+          solSlice?.realized_pnl_usd ?? attrs.total_realized_pnl_usd,
+          0
+        );
+        const rawUnrealized = toNum(
+          solSlice?.unrealized_pnl_usd ?? attrs.total_unrealized_pnl_usd,
+          0
+        );
+
+        const rawStats: any[] = Array.isArray(attrs.token_stats) ? attrs.token_stats : [];
+        const solStats = rawStats.filter(
+          (t) => !t?.network || String(t.network).toLowerCase() === "solana"
+        );
+
+        let wins = 0;
+        let evaluated = 0;
+        let totalTrades = 0;
+        let sumRealized = 0;
+        let sumUnrealized = 0;
+
+        const mappedTokens: WalletTokenPnlItem[] = solStats
+          .map((t): WalletTokenPnlItem => {
+            const r = toNum(t.realized_pnl_usd, 0);
+            const u = toNum(t.unrealized_pnl_usd, 0);
+            const tot = r + u;
+            sumRealized += r;
+            sumUnrealized += u;
+            const buyCount = Math.max(0, Math.round(toNum(t.total_buy_count, 0)));
+            const sellCount = Math.max(0, Math.round(toNum(t.total_sell_count, 0)));
+            totalTrades += buyCount + sellCount;
+            if (Math.abs(tot) > 0.01) {
+              evaluated += 1;
+              if (tot > 0) wins += 1;
+            }
+            return {
+              mint: String(t.address ?? ""),
+              symbol: String(t.symbol ?? "").toUpperCase() || String(t.address ?? "").slice(0, 4),
+              name: String(t.name ?? t.symbol ?? ""),
+              realizedPnlUsd: r,
+              unrealizedPnlUsd: u,
+              totalPnlUsd: tot,
+              totalBuyUsd: toNum(t.total_buy_usd, 0),
+              totalSellUsd: toNum(t.total_sell_usd, 0),
+              buyCount,
+              sellCount,
+            };
+          })
+          .filter((t) => Boolean(t.mint));
+
+        const realizedPnlUsd =
+          Math.abs(rawRealized) > 0.005 ? rawRealized : sumRealized;
+        const unrealizedPnlUsd =
+          Math.abs(rawUnrealized) > 0.005 ? rawUnrealized : sumUnrealized;
+        const totalPnlUsd = realizedPnlUsd + unrealizedPnlUsd;
+
+        const tradedTokenCount = Math.max(
+          Math.round(toNum(solSlice?.tokens ?? attrs.total_tokens, 0)),
+          mappedTokens.length
+        );
+        const hasData =
+          tradedTokenCount > 0 ||
+          totalTrades > 0 ||
+          Math.abs(realizedPnlUsd) > 0.005 ||
+          Math.abs(unrealizedPnlUsd) > 0.005;
+
+        const winRatePct =
+          evaluated > 0 ? Math.round((wins / evaluated) * 1000) / 10 : null;
+
+        const topTokens = mappedTokens
+          .slice()
+          .sort((a, b) => Math.abs(b.totalPnlUsd) - Math.abs(a.totalPnlUsd))
+          .slice(0, 20);
+
+        return {
+          address,
+          network,
+          hasData,
+          realizedPnlUsd,
+          unrealizedPnlUsd,
+          totalPnlUsd,
+          winRatePct,
+          tradedTokenCount,
+          totalTrades,
+          topTokens,
+          fetchedAt: new Date().toISOString(),
+          attribution: ATTRIBUTION,
+        };
+      },
+      60_000
+    );
+    return data;
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * Fast, rich Solana Mainnet wallet history powered by CoinGecko Analyst endpoints:
+ * - /onchain/networks/solana/wallets/{address}/trades
+ * - /onchain/networks/solana/wallets/{address}/transfers
+ */
+export async function fetchCoinGeckoWalletActivity(
+  address: string,
+  limit = 20
+): Promise<WalletHistoryItem[]> {
+  const clean = address.trim();
+  if (!clean) return [];
+  const safeLimit = Math.min(30, Math.max(5, Math.floor(limit)));
+  const cacheKey = `cg_wallet_activity_v1_${clean}_${safeLimit}`;
+
+  try {
+    const { data } = await withCache<WalletHistoryItem[]>(
+      cacheKey,
+      async () => {
+        const tradesReq = buildOnchainRequest(
+          `/networks/solana/wallets/${encodeURIComponent(clean)}/trades?per_page=${safeLimit}`
+        );
+        const transfersReq = buildOnchainRequest(
+          `/networks/solana/wallets/${encodeURIComponent(clean)}/transfers?per_page=${safeLimit}`
+        );
+
+        const [tradesRes, transfersRes] = await Promise.allSettled([
+          fetchJson<{ data?: Array<{ attributes?: Record<string, any> }> }>(
+            tradesReq.url,
+            tradesReq.headers
+          ),
+          fetchJson<{ data?: Array<{ attributes?: Record<string, any> }> }>(
+            transfersReq.url,
+            transfersReq.headers
+          ),
+        ]);
+
+        const rawTrades = tradesRes.status === "fulfilled" ? tradesRes.value?.data ?? [] : [];
+        const rawTransfers = transfersRes.status === "fulfilled" ? transfersRes.value?.data ?? [] : [];
+
+        // Gather mints from trades so we can resolve symbols & logos in 1 batch
+        const tradeMints = new Set<string>();
+        for (const t of rawTrades) {
+          const a = t.attributes ?? {};
+          if (typeof a.from_token_address === "string") tradeMints.add(a.from_token_address);
+          if (typeof a.to_token_address === "string") tradeMints.add(a.to_token_address);
+        }
+        const metaMap =
+          tradeMints.size > 0
+            ? await fetchMultiTokenMetrics(Array.from(tradeMints).slice(0, 30)).catch(() => new Map())
+            : new Map();
+
+        const bySig = new Map<string, WalletHistoryItem>();
+        const SOL_MINT = "So11111111111111111111111111111111111111112";
+
+        const prettyDex = (raw: string | undefined): string => {
+          const v = (raw ?? "").trim();
+          if (!v) return "Solana DEX";
+          return v
+            .replace(/[_-]+/g, " ")
+            .replace(/\b\w/g, (c) => c.toUpperCase());
+        };
+
+        const shortMint = (m: string) =>
+          m === SOL_MINT
+            ? "SOL"
+            : metaMap.get(m)?.symbol || (m.length > 6 ? m.slice(0, 4).toUpperCase() : m.toUpperCase());
+
+        // 1. Swaps from CoinGecko Analyst Wallet Trades
+        for (const row of rawTrades) {
+          const a = row.attributes ?? {};
+          const sig = String(a.tx_hash ?? "").trim();
+          if (!sig || bySig.has(sig)) continue;
+          const fromMint = String(a.from_token_address ?? "").trim();
+          const toMint = String(a.to_token_address ?? "").trim();
+          const fromAmt = toNum(a.from_token_amount, 0);
+          const toAmt = toNum(a.to_token_amount, 0);
+          const volUsd = toNum(a.volume_in_usd, 0);
+          const tsMs = a.block_timestamp ? Date.parse(String(a.block_timestamp)) : Date.now();
+
+          const fromSym = shortMint(fromMint);
+          const toSym = shortMint(toMint);
+          const toMeta = metaMap.get(toMint);
+          const dexLabel = prettyDex(typeof a.pool_dex === "string" ? a.pool_dex : undefined);
+
+          bySig.set(sig, {
+            signature: sig,
+            blockTimeMs: Number.isFinite(tsMs) ? tsMs : Date.now(),
+            status: "Confirmed",
+            kind: "SWAP",
+            title: `Swapped ${fromSym} to ${toSym}`,
+            subtitle: dexLabel,
+            primarySymbol: toSym,
+            primaryMint: toMint || null,
+            primaryImageUrl: toMeta?.imageUrl ?? null,
+            primaryDelta: toAmt,
+            primaryUsdValue: volUsd >= 0.01 ? volUsd : null,
+            secondarySymbol: fromSym,
+            secondaryMint: fromMint || null,
+            secondaryDelta: fromAmt > 0 ? -fromAmt : null,
+            counterparty: typeof a.pool_address === "string" ? a.pool_address : null,
+            protocol: dexLabel,
+            feeSol: 0.000005,
+            memo: null,
+            network: "mainnet",
+            explorerUrl: `https://solscan.io/tx/${sig}`,
+          });
+        }
+
+        // 2. Token transfers from CoinGecko Analyst Wallet Transfers (skip tx_hash already captured as SWAP)
+        for (const row of rawTransfers) {
+          const a = row.attributes ?? {};
+          const sig = String(a.tx_hash ?? "").trim();
+          if (!sig || bySig.has(sig)) continue;
+          const dir = String(a.direction ?? "").toLowerCase();
+          const isReceive = dir === "in";
+          const mint = String(a.token_address ?? "").trim();
+          const sym = String(a.symbol ?? "").trim().toUpperCase() || shortMint(mint);
+          let amt = toNum(a.amount, 0);
+          if (amt <= 0 && a.amount_raw && a.decimals !== undefined) {
+            const dec = toNum(a.decimals, 0);
+            amt = toNum(a.amount_raw, 0) / Math.pow(10, dec);
+          }
+          if (amt <= 0) continue;
+          const tsMs = a.block_timestamp ? Date.parse(String(a.block_timestamp)) : Date.now();
+          const counterparty = isReceive
+            ? (typeof a.from_address === "string" ? a.from_address : null)
+            : (typeof a.to_address === "string" ? a.to_address : null);
+          const cpShort =
+            counterparty && counterparty.length > 12
+              ? `${counterparty.slice(0, 4)}...${counterparty.slice(-4)}`
+              : counterparty;
+          const meta = metaMap.get(mint);
+
+          bySig.set(sig, {
+            signature: sig,
+            blockTimeMs: Number.isFinite(tsMs) ? tsMs : Date.now(),
+            status: "Confirmed",
+            kind: isReceive ? "RECEIVE" : "SEND",
+            title: isReceive ? `Received ${sym}` : `Sent ${sym}`,
+            subtitle: cpShort ? (isReceive ? `From ${cpShort}` : `To ${cpShort}`) : "Solana transfer",
+            primarySymbol: sym,
+            primaryMint: mint || null,
+            primaryImageUrl: meta?.imageUrl ?? null,
+            primaryDelta: isReceive ? amt : -amt,
+            primaryUsdValue:
+              meta?.priceUsd && meta.priceUsd > 0 ? amt * meta.priceUsd : null,
+            secondarySymbol: null,
+            secondaryMint: null,
+            secondaryDelta: null,
+            counterparty,
+            protocol: "SPL Transfer",
+            feeSol: isReceive ? 0 : 0.000005,
+            memo: null,
+            network: "mainnet",
+            explorerUrl: `https://solscan.io/tx/${sig}`,
+          });
+        }
+
+        return Array.from(bySig.values())
+          .sort((a, b) => b.blockTimeMs - a.blockTimeMs)
+          .slice(0, safeLimit);
+      },
+      25_000
+    );
+    return data;
+  } catch {
+    return [];
+  }
 }

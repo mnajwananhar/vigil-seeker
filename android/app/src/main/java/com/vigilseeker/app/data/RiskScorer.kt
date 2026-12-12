@@ -182,7 +182,7 @@ object RiskScorer {
                 code = "HYPER_TURNOVER",
                 label = "Abnormal Volume / Liquidity Turnover",
                 severity = RiskLevel.HIGH,
-                detail = "24h volume is ${"%.1f".format(vol / liq)}x reserves — typical of bot churn.",
+                detail = "24h volume is ${"%.1f".format(vol / liq)}x reserves, typical of bot churn.",
                 penalty = 12,
             )
         }

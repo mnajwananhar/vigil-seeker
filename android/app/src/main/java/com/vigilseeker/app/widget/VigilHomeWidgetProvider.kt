@@ -73,7 +73,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             val riskiest = pools.maxByOrNull { it.riskScore }
             val highCount = pools.count { it.riskLevel == RiskLevel.HIGH || it.riskLevel == RiskLevel.CRITICAL }
             val posture = when {
-                alertCount > 0 && highCount > 0 -> "$alertCount alerts · $highCount risky"
+                alertCount > 0 && highCount > 0 -> "$alertCount alerts, $highCount risky"
                 alertCount > 0 -> "$alertCount alerts active"
                 highCount > 0 -> "$highCount flagged"
                 else -> "Markets calm"
@@ -112,7 +112,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             val riskiest = pools.maxByOrNull { it.riskScore }
             val highCount = pools.count { it.riskLevel == RiskLevel.HIGH || it.riskLevel == RiskLevel.CRITICAL }
             val posture = when {
-                alertCount > 0 && highCount > 0 -> "$alertCount alerts · $highCount risky"
+                alertCount > 0 && highCount > 0 -> "$alertCount alerts, $highCount risky"
                 alertCount > 0 -> "$alertCount alerts active"
                 highCount > 0 -> "$highCount flagged"
                 else -> "Markets calm"

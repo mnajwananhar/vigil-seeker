@@ -16,12 +16,14 @@ import com.vigilseeker.app.R
 
 object NotificationHelper {
 
-    private const val CHANNEL_ID = "vigil_guard_alerts_v6"
+    private const val CHANNEL_ID = "vigil_guard_alerts_v7"
     private const val SIGNAL_VERMILION = 0xFFFF6A2B.toInt()
+    private val ALERT_VIBRATION_PATTERN = longArrayOf(0, 42, 70, 52, 70, 95)
 
     const val EXTRA_OPEN_TAB = "vigil_extra_open_tab"
     const val EXTRA_OPEN_MINT = "vigil_extra_open_mint"
     const val EXTRA_OPEN_SWAP_MINT = "vigil_extra_open_swap_mint"
+    const val EXTRA_OPEN_WALLET = "vigil_extra_open_wallet"
 
     fun ensureChannel(context: Context) {
         val channel = NotificationChannel(
@@ -31,6 +33,7 @@ object NotificationHelper {
         ).apply {
             description = "Alerts triggered when a watched Solana token crosses a price, liquidity, or safety threshold."
             enableVibration(true)
+            vibrationPattern = ALERT_VIBRATION_PATTERN
         }
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         mgr?.createNotificationChannel(channel)
@@ -75,7 +78,8 @@ object NotificationHelper {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(tapPi)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+            .setVibrate(ALERT_VIBRATION_PATTERN)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)

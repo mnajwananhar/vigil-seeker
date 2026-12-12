@@ -1,5 +1,6 @@
 import {
   fetchBatchLivePrices,
+  fetchCryptoNews,
   fetchMarketOverview,
   fetchMultiFiatFx,
   fetchMultiTokenMetrics,
@@ -8,6 +9,7 @@ import {
   fetchSolanaRadar,
   fetchTokenAudit,
   fetchTokenizedStocks,
+  fetchWalletPnl,
   searchSolanaPools,
 } from "./coingecko.js";
 import { buildJupiterSwapTx, fetchJupiterQuote, simulateRoundTrip } from "./jupiter.js";
@@ -17,6 +19,7 @@ import { setRuntimeEnv } from "./runtimeEnv.js";
 import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
 import {
   SGT_GROUP_ADDRESS,
+  fetchWalletHistory,
   scanWalletPortfolioXray,
   verifySeekerGenesisToken,
 } from "./solanaRpc.js";
@@ -50,12 +53,30 @@ function jsonResponse(body: unknown, status = 200, cacheMaxAgeSec = 0): Response
   return new Response(JSON.stringify(body), { status, headers });
 }
 
+const ANDROID_ASSET_LINKS = [
+  {
+    relation: [
+      "delegate_permission/common.handle_all_urls",
+    ],
+    target: {
+      namespace: "android_app",
+      package_name: "com.vigilseeker.app",
+      sha256_cert_fingerprints: [
+        // Release signing certificate (CN=VIGIL for Seeker)
+        "93:4E:DA:4C:3A:72:37:23:94:3E:06:31:EA:A6:20:35:44:CE:53:CB:EF:8B:73:37:48:B1:D4:FF:75:07:4F:FC",
+        // Local debug signing certificate (for debug builds)
+        "96:16:88:2A:D0:B1:E9:62:0A:D7:0B:C2:6B:07:F9:16:DA:9A:DF:E8:7D:59:74:C5:0C:DA:78:A1:32:22:69:5E",
+      ],
+    },
+  },
+];
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
-    if (request.method !== "GET" && request.method !== "POST") {
+    if (request.method !== "GET" && request.method !== "POST" && request.method !== "HEAD") {
       return jsonResponse({ error: "Method not allowed" }, 405);
     }
 
@@ -68,15 +89,31 @@ export default {
     });
 
     const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const path = url.pathname.replace(/\/+/g, "/").replace(/\/+$/, "") || "/";
+    const isHead = request.method === "HEAD";
 
     try {
+      if (path === "/.well-known/assetlinks.json") {
+        // CRITICAL: Solana Mobile's URISourceVerifier.java checks exact string equality
+        // "application/json".equals(conn.getContentType()) — NEVER append "; charset=utf-8"!
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          ...CORS_HEADERS,
+        };
+        return new Response(isHead ? null : JSON.stringify(ANDROID_ASSET_LINKS, null, 2), {
+          status: 200,
+          headers,
+        });
+      }
+
       if (path === "/favicon.ico" || path === "/icon.png") {
         const bin = Uint8Array.from(atob(VIGIL_FAVICON_PNG_BASE64), (c) => c.charCodeAt(0));
-        return new Response(bin, {
+        return new Response(isHead ? null : bin, {
           status: 200,
           headers: {
             "Content-Type": "image/png",
+            "Content-Length": String(bin.byteLength),
             "Cache-Control": "public, max-age=86400",
             ...CORS_HEADERS,
           },
@@ -334,6 +371,16 @@ export default {
         );
       }
 
+      if (path === "/api/v1/news") {
+        const rawScope = (url.searchParams.get("scope") ?? "solana").toLowerCase();
+        const scope: "solana" | "all" = rawScope === "all" ? "all" : "solana";
+        const coinId = url.searchParams.get("coinId")?.trim() || null;
+        const page = Number(url.searchParams.get("page") ?? 1) || 1;
+        const perPage = Number(url.searchParams.get("perPage") ?? 15) || 15;
+        const news = await fetchCryptoNews({ scope, coinId, page, perPage });
+        return jsonResponse(news, 200, 45);
+      }
+
       const tokenMatch = path.match(/^\/api\/v1\/token\/([^/]+)$/);
       if (tokenMatch) {
         const address = decodeURIComponent(tokenMatch[1]);
@@ -367,6 +414,30 @@ export default {
         const network = url.searchParams.get("network") === "devnet" ? "devnet" : "mainnet";
         const xray = await scanWalletPortfolioXray(address, network);
         return jsonResponse(xray, 200, 20);
+      }
+
+      const pnlMatch = path.match(/^\/api\/v1\/wallet\/([^/]+)\/pnl$/);
+      if (pnlMatch) {
+        const address = decodeURIComponent(pnlMatch[1]);
+        if (!BASE58_ADDR.test(address)) {
+          return jsonResponse({ error: "Invalid Solana wallet address" }, 400);
+        }
+        const network = url.searchParams.get("network") === "devnet" ? "devnet" : "mainnet";
+        const pnl = await fetchWalletPnl(address, network);
+        return jsonResponse(pnl, 200, 45);
+      }
+
+      const historyMatch = path.match(/^\/api\/v1\/wallet\/([^/]+)\/history$/);
+      if (historyMatch) {
+        const address = decodeURIComponent(historyMatch[1]);
+        if (!BASE58_ADDR.test(address)) {
+          return jsonResponse({ error: "Invalid Solana wallet address" }, 400);
+        }
+        const network = url.searchParams.get("network") === "devnet" ? "devnet" : "mainnet";
+        const limit = Number(url.searchParams.get("limit") ?? 12) || 12;
+        const before = url.searchParams.get("before")?.trim() || null;
+        const history = await fetchWalletHistory(address, network, limit, before);
+        return jsonResponse(history, 200, 12);
       }
 
       return jsonResponse({ error: "Not found" }, 404);

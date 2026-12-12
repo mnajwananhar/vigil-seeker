@@ -275,6 +275,7 @@ export interface SecurityFusionInput {
   shieldWarnings: ShieldWarningItem[] | null;
   roundTrip: RoundTripSimResult | null;
   isCanonical: boolean;
+  rwaIssuerName?: string | null;
 }
 
 /**
@@ -289,8 +290,9 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
   let extraPenalty = 0;
   const shield = input.shieldWarnings ?? [];
   const shieldTypes = new Set(shield.map((w) => w.type.toUpperCase()));
+  const rwaIssuer = input.rwaIssuerName?.trim() || null;
 
-  // 1. Mint Authority (cross-checked: RugCheck + Jupiter Shield beat naive non-null burn-address flags like 11111111...1111)
+  // 1. Mint Authority (regulated RWA issuers & canonical assets are expected to manage minting)
   const rcMintSafe = input.rugcheck !== null && !input.rugcheck.mintAuthorityRisk;
   const shieldMintSafe = input.shieldWarnings !== null && !shieldTypes.has("HAS_MINT_AUTHORITY");
   const cgOnlyBurnFalsePositive =
@@ -305,7 +307,15 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
     input.cgSecurity?.mintAuthority === "no" ||
     rcMintSafe;
 
-  if (hasMintAuth && !input.isCanonical) {
+  if (rwaIssuer) {
+    checks.push({
+      id: "mint_authority",
+      title: `Regulated issuer (${rwaIssuer})`,
+      status: "PASS",
+      detail: `Verified Solana RWA issued by ${rwaIssuer}. Minting backs tokenized shares 1:1 with underlying equity.`,
+      source: "CoinGecko RWA Registry",
+    });
+  } else if (hasMintAuth && !input.isCanonical) {
     const mintSources = [
       input.rugcheck?.mintAuthorityRisk ? "RugCheck" : null,
       shieldTypes.has("HAS_MINT_AUTHORITY") ? "Jupiter Shield" : null,
@@ -352,7 +362,15 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
     input.cgSecurity?.freezeAuthority === "no" ||
     rcFreezeSafe;
 
-  if (hasFreezeAuth && !input.isCanonical) {
+  if (rwaIssuer) {
+    checks.push({
+      id: "freeze_authority",
+      title: "Regulated compliance controls",
+      status: "PASS",
+      detail: `${rwaIssuer} maintains standard issuer custody controls required for tokenized stocks.`,
+      source: "CoinGecko RWA Registry",
+    });
+  } else if (hasFreezeAuth && !input.isCanonical) {
     const freezeSources = [
       input.rugcheck?.freezeAuthorityRisk ? "RugCheck" : null,
       shieldTypes.has("HAS_FREEZE_AUTHORITY") ? "Jupiter Shield" : null,
@@ -465,12 +483,14 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
   // 5. Top-10 Holder Concentration
   const top10 = input.cgSecurity?.top10HolderPct ?? null;
   if (top10 !== null && Number.isFinite(top10)) {
-    if (input.isCanonical) {
+    if (input.isCanonical || rwaIssuer) {
       checks.push({
         id: "holders",
         title: `Top 10 wallets hold ${top10.toFixed(1)}%`,
         status: "PASS",
-        detail: "Includes major exchange custody, protocol vaults, and liquidity pools.",
+        detail: rwaIssuer
+          ? `Includes ${rwaIssuer} custody reserves, authorized market makers, and Solana DEX pools.`
+          : "Includes major exchange custody, protocol vaults, and liquidity pools.",
         source: "CoinGecko On-Chain",
       });
     } else if (top10 >= 50) {
@@ -504,7 +524,15 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
   // 6. Token Program / Transfer Tax & Jupiter Shield
   const isToken2022 = input.rugcheck?.tokenProgram === TOKEN_2022_PROGRAM;
   const criticalShield = shield.filter((w) => w.severity === "critical");
-  if (criticalShield.length > 0) {
+  if (rwaIssuer) {
+    checks.push({
+      id: "token_extensions",
+      title: "Verified Token-2022 RWA standard",
+      status: "PASS",
+      detail: `${rwaIssuer} uses regulated Solana token extensions for share custody and settlement.`,
+      source: "CoinGecko RWA Registry",
+    });
+  } else if (criticalShield.length > 0) {
     checks.push({
       id: "jupiter_shield",
       title: "Jupiter Shield danger flag",

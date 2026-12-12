@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.nfc.NdefMessage
 import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -64,6 +66,8 @@ import com.vigilseeker.app.ui.components.VigilActionSnackbar
 import com.vigilseeker.app.ui.components.VigilBottomDock
 import com.vigilseeker.app.ui.components.VigilCanvasBackdrop
 import com.vigilseeker.app.ui.components.VigilConfirmDialog
+import com.vigilseeker.app.ui.components.VigilPaySheet
+import com.vigilseeker.app.ui.components.VigilReceiveSheet
 import com.vigilseeker.app.ui.components.VigilSplashOverlay
 import com.vigilseeker.app.ui.components.WidgetPreviewSheet
 import com.vigilseeker.app.ui.screens.AlertsScreen
@@ -73,12 +77,10 @@ import com.vigilseeker.app.ui.screens.VaultScreen
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilTheme
 import com.vigilseeker.app.util.NotificationHelper
-import com.vigilseeker.app.util.ShakeDetector
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: VigilViewModel by viewModels()
-    private lateinit var shakeDetector: ShakeDetector
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -96,10 +98,6 @@ class MainActivity : ComponentActivity() {
             PackageManager.PERMISSION_GRANTED
         ) {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-
-        shakeDetector = ShakeDetector(this) {
-            runOnUiThread { viewModel.refreshRadar(fromPull = true) }
         }
 
         handleIncomingIntent(intent)
@@ -127,6 +125,8 @@ class MainActivity : ComponentActivity() {
                         state.showWidgetPreviewSheet ||
                         state.showSetAlertSheet ||
                         state.showSettingsSheet ||
+                        state.showPaySheet ||
+                        state.showReceiveSheet ||
                         state.showBuySheet ||
                         showDossier ||
                         state.activeTab != VigilTab.PULSE,
@@ -139,6 +139,8 @@ class MainActivity : ComponentActivity() {
                         state.showWidgetPreviewSheet -> viewModel.dismissWidgetPreviewSheet()
                         state.showSetAlertSheet -> viewModel.dismissSetAlertSheet()
                         state.showSettingsSheet -> viewModel.dismissSettingsSheet()
+                        state.showPaySheet -> viewModel.dismissPaySheet()
+                        state.showReceiveSheet -> viewModel.dismissReceiveSheet()
                         state.showBuySheet -> viewModel.dismissBuySheet()
                         showDossier -> viewModel.dismissAuditSheet()
                         state.activeTab != VigilTab.PULSE -> viewModel.selectTab(VigilTab.PULSE)
@@ -164,7 +166,7 @@ class MainActivity : ComponentActivity() {
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "Offline · Showing cached prices",
+                                    text = "Offline, showing cached prices",
                                     color = VigilPalette.Danger,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -196,6 +198,8 @@ class MainActivity : ComponentActivity() {
                                         onAcceptClipboard = viewModel::acceptClipboardSuggestion,
                                         onDismissClipboard = viewModel::dismissClipboardSuggestion,
                                         onSelectFeedTab = viewModel::selectFeedTab,
+                                        onSelectNewsScope = viewModel::selectNewsScope,
+                                        onRetryNews = { viewModel.loadNewsFeed(loadMore = false) },
                                         onSelectDuration = viewModel::setTrendingDuration,
                                         onFilterSelect = viewModel::setRiskFilter,
                                         onCycleSort = {
@@ -206,29 +210,22 @@ class MainActivity : ComponentActivity() {
                                         onRefresh = { viewModel.refreshRadar(fromPull = true) },
                                         onLoadNextPage = viewModel::loadNextPage,
                                         onSelectPool = viewModel::openPoolDetail,
-                                        onInspectStock = viewModel::inspectStockSymbol,
+                                        onInspectTokenMint = { mint -> viewModel.openTokenAudit(mint) },
+                                        onInspectStock = viewModel::inspectStock,
                                     )
 
                                     VigilTab.SCAN -> ScanPayScreen(
-                                        state = state,
                                         isScannerActive = !showDossier &&
                                             !state.showBuySheet &&
+                                            !state.showPaySheet &&
+                                            !state.showReceiveSheet &&
                                             !state.showSettingsSheet &&
                                             !state.showSetAlertSheet &&
                                             !state.showWidgetPreviewSheet &&
                                             !showSplash,
                                         onScannedText = viewModel::handleScannedInput,
-                                        onExecutePayment = { recipient, solAmt, memo ->
-                                            viewModel.executeSolanaPayment(
-                                                host = this@MainActivity,
-                                                recipientInput = recipient,
-                                                solAmount = solAmt,
-                                                memoNote = memo,
-                                            )
-                                        },
-                                        onClearPayDraft = viewModel::clearPaymentDraft,
-                                        onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
-                                        onOpenVault = { viewModel.selectTab(VigilTab.VAULT) },
+                                        onOpenReceive = viewModel::openReceiveSheet,
+                                        onOpenPay = viewModel::openPaySheet,
                                     )
 
                                     VigilTab.ALERTS -> AlertsScreen(
@@ -244,16 +241,23 @@ class MainActivity : ComponentActivity() {
                                             viewModel.openBuySheet(mint)
                                         },
                                         onRunCheckNow = viewModel::runAlertsCheckNow,
-                                        onTestNotification = viewModel::testGuardNotification,
                                     )
 
                                     VigilTab.VAULT -> VaultScreen(
                                         state = state,
                                         onOpenSettings = viewModel::openSettingsSheet,
                                         onConnect = { viewModel.connectWallet(this@MainActivity) },
-                                        onRefreshWallet = { viewModel.refreshWalletState() },
-                                        onVerifyPass = { viewModel.signSeekerPassVerification(this@MainActivity) },
+                                        onRefreshWallet = {
+                                            viewModel.refreshWalletState()
+                                            viewModel.scanOwnWalletProtection()
+                                        },
+                                        onOpenReceive = viewModel::openReceiveSheet,
+                                        onOpenPay = viewModel::openPaySheet,
                                         onRetryOwnScan = { viewModel.scanOwnWalletProtection() },
+                                        onRefreshOwnHistory = { viewModel.loadOwnWalletHistory(loadMore = false) },
+                                        onLoadMoreOwnHistory = { viewModel.loadOwnWalletHistory(loadMore = true) },
+                                        onRefreshExternalHistory = { viewModel.loadExternalWalletHistory(loadMore = false) },
+                                        onLoadMoreExternalHistory = { viewModel.loadExternalWalletHistory(loadMore = true) },
                                         onInspectSampleWhale = viewModel::inspectSampleWhaleWallet,
                                         onXrayAddressChange = viewModel::updateXrayInput,
                                         onRunXray = viewModel::scanWalletXray,
@@ -267,7 +271,7 @@ class MainActivity : ComponentActivity() {
 
                     // Floating Obsidian Navigation Dock + smooth OLED bottom fade scrim
                     AnimatedVisibility(
-                        visible = !showDossier && !state.showBuySheet,
+                        visible = !showDossier && !state.showBuySheet && !state.showPaySheet && !state.showReceiveSheet,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),
                         modifier = Modifier.align(Alignment.BottomCenter),
@@ -304,6 +308,8 @@ class MainActivity : ComponentActivity() {
                         TokenDossierSheet(
                             pool = state.selectedPool,
                             audit = state.tokenAudit,
+                            tokenNews = state.tokenNews,
+                            isLoadingTokenNews = state.isLoadingTokenNews,
                             liveTick = livePrices[activeMint],
                             activeAddress = activeMint,
                             activeTimeframe = state.auditTimeframe,
@@ -348,15 +354,60 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    // Unified Full-Screen Pay & Send Keypad Sheet
+                    AnimatedVisibility(
+                        visible = state.showPaySheet,
+                        enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 5 },
+                        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
+                    ) {
+                        VigilPaySheet(
+                            state = state,
+                            onDismiss = viewModel::dismissPaySheet,
+                            onOpenScanner = {
+                                viewModel.dismissPaySheet()
+                                viewModel.selectTab(VigilTab.SCAN)
+                            },
+                            onOpenWallet = { viewModel.selectTab(VigilTab.VAULT) },
+                            onClearDraft = viewModel::clearPaymentDraft,
+                            onExecutePayment = { recipient, solAmt, memo ->
+                                viewModel.executeSolanaPayment(
+                                    host = this@MainActivity,
+                                    recipientInput = recipient,
+                                    solAmount = solAmt,
+                                    memoNote = memo,
+                                )
+                            },
+                        )
+                    }
+
+                    // Unified Full-Screen Receive QR Sheet
+                    AnimatedVisibility(
+                        visible = state.showReceiveSheet,
+                        enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 5 },
+                        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
+                    ) {
+                        VigilReceiveSheet(
+                            state = state,
+                            onDismiss = viewModel::dismissReceiveSheet,
+                            onOpenWallet = { viewModel.selectTab(VigilTab.VAULT) },
+                            onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
+                        )
+                    }
+
                     // Modal Bottom Sheets (Settings, Widget Preview, Set/Edit Alert)
                     if (state.showSettingsSheet) {
                         SettingsSheet(
                             state = state,
                             onDismiss = viewModel::dismissSettingsSheet,
                             onOpenWidgetPreview = viewModel::openWidgetPreviewSheet,
+                            onToggleShakeAudit = { enabled ->
+                                if (!viewModel.setShakeAuditEnabled(enabled)) {
+                                    openOverlayPermissionSettings()
+                                }
+                            },
+                            onPreviewNotification = viewModel::testGuardNotification,
                             onSelectCluster = viewModel::requestClusterSwitch,
                             onRequestDevnetAirdrop = viewModel::requestDevnetAirdrop,
-                            onSaveProxyUrl = viewModel::updateProxyUrl,
                             onRequestDisconnectWallet = viewModel::requestDisconnectWallet,
                         )
                     }
@@ -480,8 +531,9 @@ class MainActivity : ComponentActivity() {
         val openTab = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_TAB)
         val openMint = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_MINT)
         val openSwapMint = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_SWAP_MINT)
-        if (openTab != null || openMint != null || openSwapMint != null) {
-            viewModel.handleDeepLink(openTab, openMint, openSwapMint)
+        val openWallet = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_WALLET)
+        if (openTab != null || openMint != null || openSwapMint != null || openWallet != null) {
+            viewModel.handleDeepLink(openTab, openMint, openSwapMint, openWallet)
             return
         }
 
@@ -504,11 +556,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        shakeDetector.start()
+        viewModel.syncShakeAuditRuntimeState()
     }
 
-    override fun onPause() {
-        shakeDetector.stop()
-        super.onPause()
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            val clip = runCatching {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+            }.getOrNull()
+            viewModel.checkClipboardText(clip)
+        }
+    }
+
+    private fun openOverlayPermissionSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName"),
+        )
+        runCatching {
+            startActivity(intent)
+        }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) }
+        }
     }
 }

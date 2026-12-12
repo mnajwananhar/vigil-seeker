@@ -549,19 +549,30 @@ fun BuyTokenSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "${quote.routeLabels.firstOrNull().orEmpty().ifBlank { "Jupiter" }}  •  ${String.format(Locale.US, "%.2f%%", quote.priceImpactPct)} impact",
-                                    color = VigilPalette.InkSecondary,
+                                    text = quote.routeLabels.firstOrNull().orEmpty().ifBlank { "Jupiter" },
+                                    color = VigilPalette.InkPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                 )
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_v_chevron_down),
-                                    contentDescription = "Quote details",
-                                    tint = VigilPalette.InkMuted,
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .graphicsLayer { rotationZ = if (showLedgerExpanded) 180f else 0f },
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "${String.format(Locale.US, "%.2f%%", quote.priceImpactPct)} impact",
+                                        color = impactColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_v_chevron_down),
+                                        contentDescription = "Quote details",
+                                        tint = VigilPalette.InkMuted,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .graphicsLayer { rotationZ = if (showLedgerExpanded) 180f else 0f },
+                                    )
+                                }
                             }
                             AnimatedVisibility(visible = showLedgerExpanded) {
                                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
