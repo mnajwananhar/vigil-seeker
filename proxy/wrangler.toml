@@ -9,4 +9,4 @@ preview_urls = false
 COINGECKO_TIER = "pro"
 CACHE_TTL_MS = "45000"
 SOLANA_RPC_URL = "https://api.devnet.solana.com"
-SOLANA_MAINNET_RPC_URL = "https://api.mainnet-beta.solana.com"
+SOLANA_MAINNET_RPC_URL = "https://solana-rpc.publicnode.com"

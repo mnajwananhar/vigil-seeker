@@ -331,8 +331,18 @@ export default {
         if (mints.length === 0) {
           return jsonResponse({ error: "Provide 1..30 comma-separated Solana mint addresses" }, 400);
         }
-        const metricsMap = await fetchMultiTokenMetrics(mints);
+        const [metricsMap, liveBatch] = await Promise.all([
+          fetchMultiTokenMetrics(mints),
+          fetchBatchLivePrices(mints).catch(() => ({ prices: {} as Record<string, { priceUsd: number; change24h: number | null }> })),
+        ]);
+        const liveMap = liveBatch.prices ?? {};
         const tokens = Array.from(metricsMap.entries()).map(([mint, m]) => {
+          const live = liveMap[mint];
+          const priceUsd = live && Number.isFinite(live.priceUsd) && live.priceUsd > 0 ? live.priceUsd : m.priceUsd;
+          const priceChange24h =
+            live && typeof live.change24h === "number" && Number.isFinite(live.change24h)
+              ? live.change24h
+              : 0;
           const assessment = assessPoolRisk({
             tokenAddress: mint,
             symbol: m.symbol,
@@ -341,7 +351,7 @@ export default {
             fdvUsd: m.fdvUsd,
             priceChange5m: 0,
             priceChange1h: 0,
-            priceChange24h: 0,
+            priceChange24h,
             buys1h: 0,
             sells1h: 0,
             poolAgeHours: null,
@@ -352,7 +362,8 @@ export default {
             symbol: m.symbol,
             name: m.name,
             imageUrl: m.imageUrl,
-            priceUsd: m.priceUsd,
+            priceUsd,
+            priceChange24h,
             liquidityUsd: m.liquidityUsd,
             volume24hUsd: m.volume24hUsd,
             fdvUsd: m.fdvUsd,

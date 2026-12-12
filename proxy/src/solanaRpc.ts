@@ -1,8 +1,8 @@
 import {
+  fetchBatchLivePrices,
   fetchCoinGeckoWalletActivity,
   fetchMarketOverview,
   fetchMultiTokenMetrics,
-  fetchWalletPnl,
   lookupSolanaRwaIssuerByMint,
 } from "./coingecko.js";
 import { assessPoolRisk, classifyRiskLevel } from "./riskEngine.js";
@@ -26,10 +26,15 @@ const ATTRIBUTION = "Market data by CoinGecko and GeckoTerminal";
 
 function getMainnetRpcs(): string[] {
   const custom = getEnv("SOLANA_MAINNET_RPC_URL")?.trim();
-  return [
-    custom || "https://api.mainnet-beta.solana.com",
-    "https://solana-rpc.publicnode.com",
-  ];
+  const list: string[] = [];
+  // Dedicated non-default RPC (e.g. Helius/QuickNode) goes first; otherwise prioritize
+  // PublicNode ahead of api.mainnet-beta.solana.com which rate-limits/drops Cloudflare Worker IPs.
+  if (custom && !custom.includes("api.mainnet-beta.solana.com")) {
+    list.push(custom);
+  }
+  list.push("https://solana-rpc.publicnode.com");
+  list.push("https://api.mainnet-beta.solana.com");
+  return Array.from(new Set(list));
 }
 
 function getDevnetRpcs(): string[] {
@@ -215,15 +220,13 @@ export async function scanWalletPortfolioXray(
     ...allMints.filter((m) => !priorityMints.has(m)),
   ];
   const mintList = prioritized.slice(0, 30);
-  const [tokenMetrics, shieldOutcome, pnlSummary] = await Promise.all([
+  const [tokenMetrics, shieldOutcome, liveBatchPrices] = await Promise.all([
     fetchMultiTokenMetrics(mintList),
     fetchJupiterShield(mintList),
-    fetchWalletPnl(address, network),
+    fetchBatchLivePrices(mintList).catch(() => ({ prices: {} as Record<string, { priceUsd: number; change24h: number | null }> })),
   ]);
   const shieldMap = shieldOutcome.data ?? new Map();
-  const pnlByMint = new Map(
-    (pnlSummary?.topTokens ?? []).map((t) => [t.mint, t] as const)
-  );
+  const livePriceMap = liveBatchPrices.prices ?? {};
 
   const holdings: WalletHoldingXray[] = [];
 
@@ -281,7 +284,16 @@ export async function scanWalletPortfolioXray(
       continue;
     }
 
-    const valueUsd = balance * m.priceUsd;
+    const liveEntry = livePriceMap[mint];
+    const effectivePriceUsd =
+      liveEntry && Number.isFinite(liveEntry.priceUsd) && liveEntry.priceUsd > 0
+        ? liveEntry.priceUsd
+        : m.priceUsd;
+    const rawChange24h =
+      liveEntry && typeof liveEntry.change24h === "number" && Number.isFinite(liveEntry.change24h)
+        ? liveEntry.change24h
+        : 0;
+    const valueUsd = balance * effectivePriceUsd;
     const isDust = valueUsd < 0.25;
     const rwaIssuer = await lookupSolanaRwaIssuerByMint(mint);
     const assessment = assessPoolRisk({
@@ -292,7 +304,7 @@ export async function scanWalletPortfolioXray(
       fdvUsd: m.fdvUsd,
       priceChange5m: 0,
       priceChange1h: 0,
-      priceChange24h: 0,
+      priceChange24h: rawChange24h,
       buys1h: 0,
       sells1h: 0,
       poolAgeHours: null,
@@ -315,9 +327,9 @@ export async function scanWalletPortfolioXray(
       name: m.name,
       imageUrl: m.imageUrl,
       balance,
-      priceUsd: m.priceUsd,
+      priceUsd: effectivePriceUsd,
       valueUsd,
-      priceChange24h: 0,
+      priceChange24h: rawChange24h,
       liquidityUsd: m.liquidityUsd,
       riskScore: boostedRisk,
       healthScore: 100 - boostedRisk,
@@ -326,14 +338,21 @@ export async function scanWalletPortfolioXray(
       securityFlags: rwaIssuer ? [] : shieldFlags,
       isVerified: Boolean(rwaIssuer) || (Boolean(m.coingeckoCoinId) && shieldFlags.length === 0),
       isSpamOrDust,
-      realizedPnlUsd: pnlByMint.get(mint)?.realizedPnlUsd ?? null,
-      unrealizedPnlUsd: pnlByMint.get(mint)?.unrealizedPnlUsd ?? null,
     });
   }
 
   holdings.sort((a, b) => b.valueUsd - a.valueUsd);
   const topHoldings = holdings.slice(0, 20);
   const totalValueUsd = topHoldings.reduce((acc, h) => acc + h.valueUsd, 0);
+  let prevTotal24hUsd = 0;
+  for (const h of topHoldings) {
+    if (h.valueUsd <= 0) continue;
+    const clampedPct = Math.max(-95, Math.min(5000, Number.isFinite(h.priceChange24h) ? h.priceChange24h : 0));
+    const denom = 1 + clampedPct / 100;
+    prevTotal24hUsd += denom > 0.01 ? h.valueUsd / denom : h.valueUsd;
+  }
+  const change24hUsd = totalValueUsd - prevTotal24hUsd;
+  const change24hPct = prevTotal24hUsd > 0.0001 ? (change24hUsd / prevTotal24hUsd) * 100 : 0;
   const weightedHealth =
     totalValueUsd > 0
       ? Math.round(
@@ -356,11 +375,13 @@ export async function scanWalletPortfolioXray(
     solBalance,
     solValueUsd,
     totalValueUsd,
+    change24hUsd,
+    change24hPct,
     portfolioHealthScore: finalHealth,
     highRiskCount,
     tokenCount: topHoldings.length,
     holdings: topHoldings,
-    pnl: pnlSummary?.hasData ? pnlSummary : null,
+    pnl: null,
     scannedAt: new Date().toISOString(),
     attribution: ATTRIBUTION,
   };

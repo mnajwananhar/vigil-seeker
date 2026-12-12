@@ -333,6 +333,8 @@ export interface WalletXrayResponse {
   solBalance: number;
   solValueUsd: number;
   totalValueUsd: number;
+  change24hUsd: number;
+  change24hPct: number;
   portfolioHealthScore: number;
   highRiskCount: number;
   tokenCount: number;
