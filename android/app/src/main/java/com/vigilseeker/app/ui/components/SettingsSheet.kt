@@ -1,5 +1,7 @@
 package com.vigilseeker.app.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -47,6 +50,7 @@ fun SettingsSheet(
     onRequestDevnetAirdrop: () -> Unit,
     onDisconnectWallet: () -> Unit,
 ) {
+    val context = LocalContext.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -206,9 +210,20 @@ fun SettingsSheet(
 
                 HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
 
-                // Clean Consumer Market Data Info (no raw developer URL box!)
+                // Clean Consumer Market Data Attribution (links to CoinGecko per Attribution Guide)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse("https://www.coingecko.com?utm_source=vigil_seeker&utm_medium=referral"),
+                                    ),
+                                )
+                            }
+                        },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -219,7 +234,7 @@ fun SettingsSheet(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = "CoinGecko Pro & GeckoTerminal",
+                            text = "Data by CoinGecko & GeckoTerminal",
                             color = VigilPalette.InkMuted,
                             style = MaterialTheme.typography.bodySmall,
                         )

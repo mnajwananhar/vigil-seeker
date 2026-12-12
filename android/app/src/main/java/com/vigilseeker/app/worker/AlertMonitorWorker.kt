@@ -61,11 +61,11 @@ class AlertMonitorWorker(
 
             if (hit && !alert.triggered) {
                 val title = when (alert.condition) {
-                    GuardCondition.RISK_ABOVE -> "${alert.symbol} Risk Score ${currentVal.toInt()}"
+                    GuardCondition.RISK_ABOVE -> "${alert.symbol} safety warning triggered"
                     GuardCondition.PRICE_BELOW -> "${alert.symbol} dropped to \$${String.format("%.4f", currentVal)}"
                     GuardCondition.PRICE_ABOVE -> "${alert.symbol} reached \$${String.format("%.4f", currentVal)}"
                 }
-                val body = "Threshold crossed on live CoinGecko Solana feed. Tap to open VIGIL dossier."
+                val body = "Threshold crossed on live CoinGecko data. Tap to open VIGIL."
                 NotificationHelper.sendGuardNotification(
                     context = applicationContext,
                     id = alert.id.hashCode(),

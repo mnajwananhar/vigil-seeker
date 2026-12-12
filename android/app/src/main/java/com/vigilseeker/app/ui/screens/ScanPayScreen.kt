@@ -162,13 +162,17 @@ fun ScanPayScreen(
                     .padding(horizontal = VigilSpacing.lg, vertical = VigilSpacing.sm),
             ) {
                 Text(
-                    text = "Scan Before You Buy",
+                    text = if (mode == ScanPayMode.SCAN) "Scan Before You Buy" else "Pay & Receive",
                     color = VigilPalette.InkPrimary,
                     style = MaterialTheme.typography.headlineLarge,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Scan any coin QR for live CoinGecko checks, or generate a Solana Pay QR",
+                    text = if (mode == ScanPayMode.SCAN) {
+                        "Scan any coin QR for live CoinGecko safety checks"
+                    } else {
+                        "Request or send SOL using live CoinGecko fiat rates"
+                    },
                     color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                 )

@@ -17,8 +17,12 @@ android/.gradle/
 android/.kotlin/
 android/build/
 android/app/build/
+android/keystore/
 android/*.jks
 android/*.keystore
+*.jks
+*.keystore
+keystore.properties
 *.iml
 .idea/
 .DS_Store

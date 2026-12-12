@@ -1,5 +1,7 @@
 package com.vigilseeker.app.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -806,11 +808,18 @@ fun VigilInteractiveChart(
 }
 
 /**
- * Clean CoinGecko + GeckoTerminal brand attribution footer (required by hackathon rules).
- * Zero middot concatenation.
+ * Official CoinGecko + GeckoTerminal brand attribution footer (logo + clickable link
+ * per CoinGecko Attribution Guide: https://brand.coingecko.com/resources/attribution-guide).
  */
 @Composable
 fun CoinGeckoFooter(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    fun openUrl(url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -827,6 +836,10 @@ fun CoinGeckoFooter(modifier: Modifier = Modifier) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(VigilRadius.xs))
+                    .clickable { openUrl("https://www.coingecko.com?utm_source=vigil_seeker&utm_medium=referral") }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
                 Image(
                     painter = painterResource(R.drawable.brand_coingecko),
@@ -837,13 +850,18 @@ fun CoinGeckoFooter(modifier: Modifier = Modifier) {
                 )
                 Text(
                     text = "Data by CoinGecko",
-                    color = VigilPalette.InkMuted,
+                    color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodySmall,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                 )
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(VigilRadius.xs))
+                    .clickable { openUrl("https://www.geckoterminal.com?utm_source=vigil_seeker&utm_medium=referral") }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
                 Image(
                     painter = painterResource(R.drawable.brand_geckoterminal),
@@ -854,8 +872,9 @@ fun CoinGeckoFooter(modifier: Modifier = Modifier) {
                 )
                 Text(
                     text = "On-chain by GeckoTerminal",
-                    color = VigilPalette.InkMuted,
+                    color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodySmall,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                 )
             }
         }

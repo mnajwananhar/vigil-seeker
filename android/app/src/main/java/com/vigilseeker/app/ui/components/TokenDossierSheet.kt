@@ -606,7 +606,11 @@ private fun PlainEnglishSafetyTab(
                 val spreadOk = pct <= 50.0
                 HumanCheckRow(
                     title = "Top 10 wallets share",
-                    subtitle = if (spreadOk) "Ownership is well distributed across holders" else "Large wallets hold a major share of supply",
+                    subtitle = if (spreadOk) {
+                        "Ownership is well distributed across holders"
+                    } else {
+                        "Includes protocol vaults, DEX pools, and exchanges"
+                    },
                     status = String.format(Locale.US, "%.1f%%", pct),
                     statusColor = if (spreadOk) VigilPalette.InkPrimary else VigilPalette.Caution,
                 )
@@ -783,11 +787,18 @@ private fun HoldersTab(audit: TokenAuditResult?, isLoading: Boolean) {
                 style = MaterialTheme.typography.bodyMedium,
             )
         } else {
-            Text(
-                text = "Largest Wallets",
-                color = VigilPalette.InkSecondary,
-                style = MaterialTheme.typography.titleSmall,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Largest Wallets",
+                    color = VigilPalette.InkSecondary,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = "Top balances often include protocol treasuries, DEX pools, and exchanges.",
+                    color = VigilPalette.InkMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             holders.forEach { w ->
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     Row(
