@@ -381,7 +381,7 @@ private fun QuickAuditOverlayScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Seeker domain detected on your clipboard. Inspect wallet holdings, PnL, and safety in VIGIL.",
+                                text = "Seeker domain detected on your clipboard. Inspect wallet holdings, 24h change, and safety in VIGIL.",
                                 color = VigilPalette.InkSecondary,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,

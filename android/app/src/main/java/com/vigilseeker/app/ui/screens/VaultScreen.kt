@@ -71,7 +71,6 @@ import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.ActivityReceipt
 import com.vigilseeker.app.data.WalletHistoryItem
 import com.vigilseeker.app.data.WalletHoldingXray
-import com.vigilseeker.app.data.WalletPnlSummary
 import com.vigilseeker.app.data.WalletTxKind
 import com.vigilseeker.app.data.WalletXrayResult
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
@@ -104,7 +103,7 @@ internal enum class HistoryFilter(val label: String) {
 }
 
 /**
- * Tab 4: Wallet - Clean Personal Solana Wallet (Balance, CoinGecko PnL, Receive, Send,
+ * Tab 4: Wallet - Clean Personal Solana Wallet (Balance, 24h Portfolio Change, Receive, Send,
  * Connected Tokens Protection, and Full Archival On-Chain History).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1108,6 +1107,19 @@ private fun ConnectedSeekerPassHero(
     val solAmt = state.solBalanceCluster ?: 0.0
     val solValUsd = solAmt * state.market.solPriceUsd
     val totalUsd = state.ownWalletXray?.totalValueUsd?.takeIf { it > solValUsd } ?: solValUsd
+    val (change24hUsd, change24hPct) = remember(state.ownWalletXray, solValUsd, state.market.solChange24h) {
+        val own = state.ownWalletXray
+        if (own != null && own.totalValueUsd >= 0.01) {
+            own.change24hUsd to own.change24hPct
+        } else if (solValUsd >= 0.01) {
+            val pct = state.market.solChange24h.takeIf { it.isFinite() } ?: 0.0
+            val denom = 1.0 + pct.coerceIn(-95.0, 5000.0) / 100.0
+            val prev = if (denom > 0.01) solValUsd / denom else solValUsd
+            (solValUsd - prev) to pct
+        } else {
+            0.0 to 0.0
+        }
+    }
     val (wholeStr, decStr) = splitUsdBalance(totalUsd)
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1182,7 +1194,7 @@ private fun ConnectedSeekerPassHero(
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
                             text = buildAnnotatedString {
                                 withStyle(
@@ -1207,6 +1219,12 @@ private fun ConnectedSeekerPassHero(
                             fontFamily = VigilFonts.Display,
                             maxLines = 1,
                         )
+                        if (totalUsd >= 0.01) {
+                            Wallet24hChangeRow(
+                                changeUsd = change24hUsd,
+                                changePct = change24hPct,
+                            )
+                        }
                         Text(
                             text = state.solBalanceCluster?.let {
                                 "${String.format(Locale.US, "%.4f", it)} SOL"
@@ -1215,15 +1233,6 @@ private fun ConnectedSeekerPassHero(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
-                    }
-
-                    val ownPnl = state.ownWalletXray?.pnl?.takeIf { it.hasData }
-                    if (ownPnl != null) {
-                        HorizontalDivider(
-                            color = VigilPalette.Hairline,
-                            thickness = 0.5.dp,
-                        )
-                        WalletPnlMetricsRow(pnl = ownPnl)
                     }
 
                     Surface(
@@ -1329,10 +1338,10 @@ private fun splitUsdBalance(amount: Double): Pair<String, String> {
     }
 }
 
-private fun formatSignedPnlUsd(amount: Double): String {
-    if (!amount.isFinite() || kotlin.math.abs(amount) < 0.005) return "$0.00"
+private fun formatSignedUsdDelta(amount: Double): String {
+    if (!amount.isFinite() || abs(amount) < 0.005) return "$0.00"
     val sign = if (amount > 0) "+" else "-"
-    val absVal = kotlin.math.abs(amount)
+    val absVal = abs(amount)
     val body = when {
         absVal >= 1_000_000_000.0 -> String.format(Locale.US, "%.2fB", absVal / 1_000_000_000.0)
         absVal >= 1_000_000.0 -> String.format(Locale.US, "%.2fM", absVal / 1_000_000.0)
@@ -1342,181 +1351,51 @@ private fun formatSignedPnlUsd(amount: Double): String {
     return "$sign$$body"
 }
 
-private fun pnlToneColor(amount: Double): Color = when {
-    amount > 0.005 -> VigilPalette.Safe
-    amount < -0.005 -> VigilPalette.Danger
-    else -> VigilPalette.InkSecondary
-}
-
 @Composable
-private fun WalletPnlMetricsRow(pnl: WalletPnlSummary) {
+private fun Wallet24hChangeRow(
+    changeUsd: Double,
+    changePct: Double,
+) {
+    val isPos = changePct > 0.005 || (abs(changePct) <= 0.005 && changeUsd > 0.005)
+    val isNeg = changePct < -0.005 || (abs(changePct) <= 0.005 && changeUsd < -0.005)
+    val toneColor = when {
+        isPos -> VigilPalette.Safe
+        isNeg -> VigilPalette.Danger
+        else -> VigilPalette.InkSecondary
+    }
+    val pillBg = when {
+        isPos -> VigilPalette.SafeSurface
+        isNeg -> VigilPalette.DangerSurface
+        else -> VigilPalette.SurfaceMid
+    }
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "Unrealized",
-                color = VigilPalette.InkMuted,
-                fontSize = 11.sp,
-            )
-            Text(
-                text = formatSignedPnlUsd(pnl.unrealizedPnlUsd),
-                color = pnlToneColor(pnl.unrealizedPnlUsd),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Text(
+            text = formatSignedUsdDelta(changeUsd),
+            color = toneColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Surface(
+            shape = RoundedCornerShape(7.dp),
+            color = pillBg,
         ) {
             Text(
-                text = "Realized",
-                color = VigilPalette.InkMuted,
-                fontSize = 11.sp,
-            )
-            Text(
-                text = formatSignedPnlUsd(pnl.realizedPnlUsd),
-                color = pnlToneColor(pnl.realizedPnlUsd),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.labelLarge,
+                text = PriceFormatter.formatSignedPct(changePct),
+                color = toneColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
             )
         }
-        if (pnl.winRatePct != null) {
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "Win rate",
-                    color = VigilPalette.InkMuted,
-                    fontSize = 11.sp,
-                )
-                Text(
-                    text = "${String.format(Locale.US, "%.1f", pnl.winRatePct)}%",
-                    color = VigilPalette.InkPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun WalletPnlBreakdownSection(
-    pnl: WalletPnlSummary,
-    showHeaderMetrics: Boolean,
-    onInspectMint: (String) -> Unit,
-) {
-    val ctx = LocalContext.current
-    var expanded by remember(pnl.address) { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (showHeaderMetrics) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Trading PnL",
-                    color = VigilPalette.InkSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (pnl.totalTrades > 0) {
-                    Text(
-                        text = "${String.format(Locale.US, "%,d", pnl.totalTrades)} trades",
-                        color = VigilPalette.InkMuted,
-                        fontSize = 11.sp,
-                    )
-                }
-            }
-            WalletPnlMetricsRow(pnl = pnl)
-        }
-
-        if (pnl.topTokens.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable {
-                        HapticEngine.pulseTick(ctx)
-                        expanded = !expanded
-                    }
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (expanded) "Hide PnL by token" else "PnL by token (${pnl.topTokens.size})",
-                    color = VigilPalette.InkSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Icon(
-                    painter = painterResource(R.drawable.ic_v_chevron_down),
-                    contentDescription = "Toggle token PnL breakdown",
-                    tint = VigilPalette.InkMuted,
-                    modifier = Modifier
-                        .size(14.dp)
-                        .rotate(if (expanded) 180f else 0f),
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    pnl.topTokens.take(6).forEachIndexed { idx, tok ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    HapticEngine.pulseTick(ctx)
-                                    onInspectMint(tok.mint)
-                                }
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tok.symbol,
-                                    color = VigilPalette.InkPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${tok.buyCount} buys, ${tok.sellCount} sells",
-                                    color = VigilPalette.InkMuted,
-                                    fontSize = 11.sp,
-                                )
-                            }
-                            Text(
-                                text = formatSignedPnlUsd(tok.totalPnlUsd),
-                                color = pnlToneColor(tok.totalPnlUsd),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        if (idx < minOf(6, pnl.topTokens.size) - 1) {
-                            HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
-                        }
-                    }
-                }
-            }
-        }
+        Text(
+            text = "24h",
+            color = VigilPalette.InkMuted,
+            fontSize = 12.sp,
+        )
     }
 }
 
@@ -1599,13 +1478,10 @@ internal fun WalletProtectionResultCard(
                 tokenCount = xray.tokenCount,
             )
 
-            val pnl = xray.pnl?.takeIf { it.hasData }
-            if (pnl != null) {
-                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
-                WalletPnlBreakdownSection(
-                    pnl = pnl,
-                    showHeaderMetrics = !isOwnWallet,
-                    onInspectMint = onInspectHoldingMint,
+            if (!isOwnWallet && xray.totalValueUsd >= 0.01) {
+                Wallet24hChangeRow(
+                    changeUsd = xray.change24hUsd,
+                    changePct = xray.change24hPct,
                 )
             }
 
@@ -1714,10 +1590,20 @@ private fun HoldingRow(
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+            val hasPct = holding.priceChange24h.isFinite() && abs(holding.priceChange24h) >= 0.01
             Text(
-                text = PriceFormatter.formatUsdPrice(holding.priceUsd),
-                color = VigilPalette.InkMuted,
+                text = if (hasPct) {
+                    PriceFormatter.formatSignedPct(holding.priceChange24h)
+                } else {
+                    PriceFormatter.formatUsdPrice(holding.priceUsd)
+                },
+                color = when {
+                    !hasPct -> VigilPalette.InkMuted
+                    holding.priceChange24h > 0.0 -> VigilPalette.Safe
+                    else -> VigilPalette.Danger
+                },
                 fontSize = 12.sp,
+                fontWeight = if (hasPct) FontWeight.Medium else FontWeight.Normal,
             )
         }
     }

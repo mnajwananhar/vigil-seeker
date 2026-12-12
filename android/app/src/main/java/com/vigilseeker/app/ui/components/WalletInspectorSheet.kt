@@ -148,7 +148,7 @@ fun WalletInspectorSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Holdings, PnL, and history",
+                            text = "Holdings and history",
                             color = VigilPalette.InkMuted,
                             fontSize = 13.sp,
                         )
@@ -318,7 +318,7 @@ fun WalletInspectorSheet(
                                     textAlign = TextAlign.Center,
                                 )
                                 Text(
-                                    text = "Inspect token risk exposure, CoinGecko trading PnL, spam dust, and full on-chain history before you trade or send SOL.",
+                                    text = "Inspect token risk exposure, 24h portfolio change, spam dust, and full on-chain history before you trade or send SOL.",
                                     color = VigilPalette.InkSecondary,
                                     fontSize = 13.sp,
                                     lineHeight = 19.sp,

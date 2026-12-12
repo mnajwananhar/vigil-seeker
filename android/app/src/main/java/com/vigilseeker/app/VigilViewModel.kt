@@ -272,7 +272,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         const val SOL_MINT = "So11111111111111111111111111111111111111112"
-        const val SAMPLE_WHALE_WALLET = "5sqoADGnXLMDYDeNU9itjP2WSxRFmYPVGeKp5u2uCyW1"
+        const val SAMPLE_WHALE_WALLET = "86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY"
         private const val QUOTE_REFRESH_SECONDS = 8
         private const val QUOTE_STALE_MS = 25_000L
         private val KNOWN_SOLANA_COIN_IDS = mapOf(
@@ -506,8 +506,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val persisted = store.loadShakeAuditEnabled()
-        if (persisted && canOverlay && !VigilShakeGuardService.isRunning.value) {
-            VigilShakeGuardService.start(app)
+        if (persisted && canOverlay) {
+            if (!VigilShakeGuardService.isRunning.value) {
+                VigilShakeGuardService.start(app)
+            } else {
+                VigilShakeGuardService.ensureListening(app)
+            }
         } else if (persisted && !canOverlay) {
             store.saveShakeAuditEnabled(false)
             VigilShakeGuardService.stop(app)

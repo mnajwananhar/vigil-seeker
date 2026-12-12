@@ -437,6 +437,7 @@ class VigilApiClient {
                 balance = solBal,
                 priceUsd = resolvedMarket.solPriceUsd,
                 valueUsd = solVal,
+                priceChange24h = resolvedMarket.solChange24h,
                 liquidityUsd = resolvedMarket.solVolume24hUsd,
                 riskScore = 0,
                 healthScore = 100,
@@ -459,6 +460,7 @@ class VigilApiClient {
                 balance = balance,
                 priceUsd = priceUsd,
                 valueUsd = valueUsd,
+                priceChange24h = t.optDouble("priceChange24h", 0.0).takeIf { it.isFinite() } ?: 0.0,
                 liquidityUsd = t.optDouble("liquidityUsd", 0.0),
                 riskScore = t.optInt("riskScore", 0),
                 healthScore = t.optInt("healthScore", 100),
@@ -469,6 +471,7 @@ class VigilApiClient {
 
         val topHoldings = holdings.sortedByDescending { it.valueUsd }.take(12)
         val totalValueUsd = topHoldings.sumOf { it.valueUsd }
+        val (change24hUsd, change24hPct) = computePortfolioChange24h(topHoldings, totalValueUsd)
         val weightedHealth = if (totalValueUsd > 0.0) {
             kotlin.math.round(topHoldings.sumOf { it.healthScore * (it.valueUsd / totalValueUsd) }).toInt()
         } else {
@@ -489,6 +492,8 @@ class VigilApiClient {
             solBalance = solBal,
             solValueUsd = solVal,
             totalValueUsd = totalValueUsd,
+            change24hUsd = change24hUsd,
+            change24hPct = change24hPct,
             portfolioHealthScore = finalHealth,
             highRiskCount = highRiskCount,
             tokenCount = topHoldings.size,
@@ -902,6 +907,7 @@ class VigilApiClient {
                 balance = h.optDouble("balance", 0.0),
                 priceUsd = h.optDouble("priceUsd", 0.0),
                 valueUsd = h.optDouble("valueUsd", 0.0),
+                priceChange24h = h.optDouble("priceChange24h", 0.0).takeIf { it.isFinite() } ?: 0.0,
                 liquidityUsd = h.optDouble("liquidityUsd", 0.0),
                 riskScore = h.optInt("riskScore", 0),
                 healthScore = h.optInt("healthScore", 100),
@@ -914,21 +920,43 @@ class VigilApiClient {
                 unrealizedPnlUsd = if (h.isNull("unrealizedPnlUsd")) null else h.optDouble("unrealizedPnlUsd").takeIf { it.isFinite() },
             )
         }
-        val pnlObj = j.optJSONObject("pnl")
-        val pnlSummary = pnlObj?.let { parseWalletPnl(it, cleanAddr, network) }?.takeIf { it.hasData }
+        val totalValueUsd = j.optDouble("totalValueUsd", 0.0)
+        val hasApiChange = j.has("change24hUsd") && !j.isNull("change24hUsd") && j.has("change24hPct") && !j.isNull("change24hPct")
+        val (computedUsd, computedPct) = computePortfolioChange24h(holdings, totalValueUsd)
+        val change24hUsd = if (hasApiChange) j.optDouble("change24hUsd", computedUsd).takeIf { it.isFinite() } ?: computedUsd else computedUsd
+        val change24hPct = if (hasApiChange) j.optDouble("change24hPct", computedPct).takeIf { it.isFinite() } ?: computedPct else computedPct
         return WalletXrayResult(
             address = j.optString("address", cleanAddr),
             network = j.optString("network", network),
             solBalance = j.optDouble("solBalance", 0.0),
             solValueUsd = j.optDouble("solValueUsd", 0.0),
-            totalValueUsd = j.optDouble("totalValueUsd", 0.0),
+            totalValueUsd = totalValueUsd,
+            change24hUsd = change24hUsd,
+            change24hPct = change24hPct,
             portfolioHealthScore = j.optInt("portfolioHealthScore", 100),
             highRiskCount = j.optInt("highRiskCount", 0),
             tokenCount = j.optInt("tokenCount", holdings.size),
             holdings = holdings,
-            pnl = pnlSummary,
+            pnl = null,
             attribution = j.optString("attribution", ATTRIBUTION),
         )
+    }
+
+    private fun computePortfolioChange24h(
+        holdings: List<WalletHoldingXray>,
+        totalValueUsd: Double,
+    ): Pair<Double, Double> {
+        if (totalValueUsd <= 0.0) return 0.0 to 0.0
+        var prevTotal = 0.0
+        for (h in holdings) {
+            if (h.valueUsd <= 0.0) continue
+            val pct = h.priceChange24h.takeIf { it.isFinite() }?.coerceIn(-95.0, 5000.0) ?: 0.0
+            val denom = 1.0 + pct / 100.0
+            prevTotal += if (denom > 0.01) h.valueUsd / denom else h.valueUsd
+        }
+        val deltaUsd = totalValueUsd - prevTotal
+        val deltaPct = if (prevTotal > 0.0001) (deltaUsd / prevTotal) * 100.0 else 0.0
+        return deltaUsd to deltaPct
     }
 
     private fun parseWalletPnl(

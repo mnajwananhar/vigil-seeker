@@ -1,5 +1,6 @@
 package com.vigilseeker.app.service
 
+import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -24,6 +25,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -75,9 +77,11 @@ import java.util.Locale
 class VigilShakeGuardService : Service() {
 
     companion object {
+        private const val TAG = "VigilShake"
         private const val CHANNEL_ID = "vigil_shake_radar_v1"
         private const val NOTIF_ID = 4401
         private const val ACTION_START = "com.vigilseeker.app.action.SHAKE_START"
+        private const val ACTION_ENSURE = "com.vigilseeker.app.action.SHAKE_ENSURE"
         private const val ACTION_STOP = "com.vigilseeker.app.action.SHAKE_STOP"
         private const val ACTION_AUDIT_NOW = "com.vigilseeker.app.action.SHAKE_AUDIT_NOW"
 
@@ -92,6 +96,13 @@ class VigilShakeGuardService : Service() {
                 ContextCompat.startForegroundService(context, intent)
                 true
             }.getOrDefault(false)
+        }
+
+        fun ensureListening(context: Context) {
+            val intent = Intent(context, VigilShakeGuardService::class.java).apply {
+                action = ACTION_ENSURE
+            }
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun stop(context: Context) {
@@ -123,7 +134,9 @@ class VigilShakeGuardService : Service() {
                 Intent.ACTION_SCREEN_ON,
                 Intent.ACTION_USER_PRESENT,
                 -> {
-                    if (isDeviceInteractiveAndUnlocked()) {
+                    // Always re-arm sensor immediately when the screen wakes (even if biometric unlock
+                    // takes another 200ms). Lockscreen shakes are safely ignored in onDoubleShakeDetected().
+                    if (isScreenInteractive()) {
                         shakeDetector.start()
                     }
                 }
@@ -156,7 +169,7 @@ class VigilShakeGuardService : Service() {
         }
 
         _isRunning.value = true
-        if (isDeviceInteractiveAndUnlocked()) {
+        if (isScreenInteractive()) {
             shakeDetector.start()
         }
         return START_STICKY
@@ -189,21 +202,27 @@ class VigilShakeGuardService : Service() {
             this,
             screenReceiver,
             filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
         screenReceiverRegistered = true
     }
 
-    private fun isDeviceInteractiveAndUnlocked(): Boolean {
+    private fun isScreenInteractive(): Boolean {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isInteractive ?: true
+    }
+
+    private fun isDeviceInteractiveAndUnlocked(): Boolean {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        val interactive = pm?.isInteractive ?: true
         val locked = km?.isKeyguardLocked ?: false
-        return interactive && !locked
+        return isScreenInteractive() && !locked
     }
 
     private fun onDoubleShakeDetected() {
-        if (!isDeviceInteractiveAndUnlocked()) return
+        if (!isDeviceInteractiveAndUnlocked()) {
+            Log.d(TAG, "Ignoring shake while screen is off or locked")
+            return
+        }
         triggerClipboardAudit(fromShake = true)
     }
 
@@ -213,6 +232,15 @@ class VigilShakeGuardService : Service() {
         }
         dismissFallbackOverlay()
         pendingFallbackCheck?.let { mainHandler.removeCallbacks(it) }
+
+        // Instant zero-latency path: when Display-over-other-apps is granted, draw the focusable
+        // Warm Carbon TYPE_APPLICATION_OVERLAY card immediately (<20ms). This completely bypasses
+        // Xiaomi HyperOS / Android 14+ background activity start (BAL) blocks in Telegram, X, and Chrome!
+        if (Settings.canDrawOverlays(this)) {
+            Log.d(TAG, "Opening instant Warm Carbon overlay (fromShake=$fromShake)")
+            showNativeWarmCarbonOverlay()
+            return
+        }
 
         val triggerAtMs = SystemClock.elapsedRealtime()
         val overlayIntent = Intent(this, QuickAuditActivity::class.java).apply {
@@ -228,21 +256,16 @@ class VigilShakeGuardService : Service() {
             true
         }.getOrDefault(false)
 
-        // Verify QuickAuditActivity actually reached foreground (protects Xiaomi HyperOS / OEM BAL)
         val checkRunnable = Runnable {
             pendingFallbackCheck = null
             val activityReachedForeground = QuickAuditActivity.lastResumedElapsedMs >= triggerAtMs
             if (!startedOk || !activityReachedForeground) {
-                if (Settings.canDrawOverlays(this)) {
-                    showNativeWarmCarbonOverlay()
-                } else {
-                    NotificationHelper.sendGuardNotification(
-                        context = this,
-                        id = 4409,
-                        title = "VIGIL Ready to Audit",
-                        body = "Tap to audit the Solana address on your clipboard.",
-                    )
-                }
+                NotificationHelper.sendGuardNotification(
+                    context = this,
+                    id = 4409,
+                    title = "VIGIL Ready to Audit",
+                    body = "Tap to audit the Solana address on your clipboard.",
+                )
             }
         }
         pendingFallbackCheck = checkRunnable
@@ -433,18 +456,22 @@ class VigilShakeGuardService : Service() {
         val added = runCatching {
             wm.addView(container, params)
             true
-        }.getOrDefault(false)
+        }.getOrElse { err ->
+            Log.e(TAG, "addView TYPE_APPLICATION_OVERLAY failed", err)
+            false
+        }
         if (!added) return
 
         fallbackOverlayView = container
+        container.requestFocus()
 
         // Read clipboard legally once this overlay window receives Android OS focus
         var clipboardHandled = false
         fun readAndAudit(attempt: Int) {
             if (clipboardHandled || fallbackOverlayView !== container) return
             val clip = readClipboardSafely()
-            if (clip.isNullOrBlank() && attempt == 0) {
-                mainHandler.postDelayed({ readAndAudit(1) }, 160L)
+            if (clip.isNullOrBlank() && attempt < 2) {
+                mainHandler.postDelayed({ readAndAudit(attempt + 1) }, if (attempt == 0) 140L else 220L)
                 return
             }
             clipboardHandled = true
@@ -518,17 +545,41 @@ class VigilShakeGuardService : Service() {
             }
             null -> {
                 titleText.text = "No Solana CA copied"
-                subtitleText.text = "Copy any token CA or DEX link in Telegram, X, or Chrome, then shake your phone."
+                subtitleText.text = "Copy any token CA or DEX link in Telegram, X, or Chrome, then tap Paste or shake."
                 actionsRow.visibility = View.VISIBLE
                 actionsRow.removeAllViews()
                 actionsRow.addView(
-                    buildActionButton("Open VIGIL Scan", vermilion, onVermilion, 1.2f) {
+                    buildActionButton("Paste & check", vermilion, onVermilion, 1.15f) {
+                        val retryClip = readClipboardSafely().orEmpty()
+                        if (retryClip.isNotBlank() && SolanaInputParser.parse(retryClip) != null) {
+                            populateFallbackOverlay(
+                                rawClipboard = retryClip,
+                                titleText = titleText,
+                                verdictText = verdictText,
+                                subtitleText = subtitleText,
+                                bodyContainer = bodyContainer,
+                                actionsRow = actionsRow,
+                                vermilion = vermilion,
+                                onVermilion = onVermilion,
+                                surfaceLow = surfaceLow,
+                                surfaceMid = surfaceMid,
+                                inkPrimary = inkPrimary,
+                                inkSecondary = inkSecondary,
+                            )
+                        } else {
+                            subtitleText.text = "Clipboard still has no Solana address. Copy a token CA first."
+                        }
+                    },
+                )
+                actionsRow.addView(spaceView(dp(8)))
+                actionsRow.addView(
+                    buildActionButton("Scan", surfaceMid, inkPrimary, 0.7f) {
                         launchMainDeepLink(openTab = "SCAN")
                     },
                 )
                 actionsRow.addView(spaceView(dp(8)))
                 actionsRow.addView(
-                    buildActionButton("Close", surfaceMid, inkPrimary, 0.8f) {
+                    buildActionButton("Close", surfaceMid, inkPrimary, 0.65f) {
                         dismissFallbackOverlay()
                     },
                 )
@@ -838,7 +889,25 @@ class VigilShakeGuardService : Service() {
             openSwapMint?.let { putExtra(NotificationHelper.EXTRA_OPEN_SWAP_MINT, it) }
             openWallet?.let { putExtra(NotificationHelper.EXTRA_OPEN_WALLET, it) }
         }
-        runCatching { startActivity(intent) }
+        val pi = PendingIntent.getActivity(
+            this,
+            (SystemClock.elapsedRealtime() and 0x7FFF).toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val opts = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                    )
+                pi.send(this, 0, null, null, null, null, opts.toBundle())
+            } else {
+                pi.send()
+            }
+        }.onFailure {
+            runCatching { startActivity(intent) }
+        }
     }
 
     private fun readClipboardSafely(): String? = runCatching {
