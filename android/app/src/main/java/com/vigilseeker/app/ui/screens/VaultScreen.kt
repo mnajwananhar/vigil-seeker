@@ -69,12 +69,10 @@ import java.util.Locale
 fun VaultScreen(
     state: VigilUiState,
     onOpenSettings: () -> Unit,
+    onOpenScanPay: () -> Unit,
     onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
     onRefreshWallet: () -> Unit,
-    onRequestAirdrop: () -> Unit,
     onSignPortfolioAttestation: () -> Unit,
-    onStampOnChainMemo: () -> Unit,
     onPinWidget: () -> Unit,
     onXrayAddressChange: (String) -> Unit,
     onRunXray: () -> Unit,
@@ -133,12 +131,11 @@ fun VaultScreen(
             SeekerPassHeroCard(
                 state = state,
                 onConnect = onConnect,
-                onDisconnect = onDisconnect,
                 onRefreshWallet = onRefreshWallet,
             )
         }
 
-        // Clean Consumer Actions (Plain English — no developer jargon!)
+        // Clean Consumer Actions (Zero hackathon demo clutter!)
         item {
             Row(
                 modifier = Modifier
@@ -146,6 +143,13 @@ fun VaultScreen(
                     .padding(horizontal = VigilSpacing.lg, vertical = VigilSpacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                VaultActionTile(
+                    label = "Scan & Pay",
+                    iconRes = R.drawable.ic_action_scan,
+                    accent = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenScanPay,
+                )
                 VaultActionTile(
                     label = "Widget",
                     iconRes = R.drawable.ic_action_widget,
@@ -155,18 +159,11 @@ fun VaultScreen(
                 )
                 if (state.walletAddress != null) {
                     VaultActionTile(
-                        label = "Sign",
+                        label = "Sign Check",
                         iconRes = R.drawable.ic_check_circle,
                         accent = false,
                         modifier = Modifier.weight(1f),
                         onClick = onSignPortfolioAttestation,
-                    )
-                    VaultActionTile(
-                        label = "Save Proof",
-                        iconRes = R.drawable.ic_send,
-                        accent = true,
-                        modifier = Modifier.weight(1f),
-                        onClick = onStampOnChainMemo,
                     )
                 }
             }
@@ -295,7 +292,7 @@ fun VaultScreen(
                     val statusHeadline = when {
                         xray.highRiskCount == 1 -> "1 Risky Coin"
                         xray.highRiskCount > 1 -> "${xray.highRiskCount} Risky Coins"
-                        else -> "All Coins Safe"
+                        else -> "No Red Flags"
                     }
                     Row(
                         modifier = Modifier
@@ -394,16 +391,14 @@ fun VaultScreen(
 private fun SeekerPassHeroCard(
     state: VigilUiState,
     onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
     onRefreshWallet: () -> Unit,
 ) {
-    val solDevnet = state.solBalanceDevnet ?: 0.0
-    val usdEst = solDevnet * state.market.solPriceUsd
+    val solBalance = state.solBalanceCluster ?: 0.0
+    val usdEst = solBalance * state.market.solPriceUsd
     val sgtStatus = when {
-        state.sgt.hasOnChainSgt -> "Seeker Verified"
+        state.sgt.hasOnChainSgt -> "SGT Verified"
         state.sgt.isSeekerHardware -> "Seeker Device"
-        state.sgt.previewModeEnabled -> "Seeker Member"
-        state.walletAddress != null -> "Connected"
+        state.walletAddress != null -> "No SGT Found"
         else -> "Not Connected"
     }
 
@@ -478,7 +473,7 @@ private fun SeekerPassHeroCard(
             if (addr != null) {
                 Column {
                     Text(
-                        text = "${String.format(Locale.US, "%.4f", solDevnet)} SOL",
+                        text = "${String.format(Locale.US, "%.4f", solBalance)} SOL",
                         color = VigilPalette.InkPrimary,
                         style = MaterialTheme.typography.displayMedium,
                     )
@@ -497,24 +492,20 @@ private fun SeekerPassHeroCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Value ${formatPriceUsd(usdEst)}",
+                        text = if (state.sgt.hasOnChainSgt) {
+                            "On-chain Token-2022 SGT verified"
+                        } else {
+                            "Value ${formatPriceUsd(usdEst)}"
+                        },
                         color = VigilPalette.InkSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(
-                            text = "Refresh",
-                            color = VigilPalette.InkPrimary,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.clickable { onRefreshWallet() },
-                        )
-                        Text(
-                            text = "Disconnect",
-                            color = VigilPalette.Danger,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.clickable { onDisconnect() },
-                        )
-                    }
+                    Text(
+                        text = "Refresh",
+                        color = VigilPalette.InkPrimary,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.clickable { onRefreshWallet() },
+                    )
                 }
             } else {
                 Column {
@@ -606,7 +597,7 @@ private fun HoldingRow(
     onClick: () -> Unit,
 ) {
     val safeTone = riskToneColor(holding.riskLevel)
-    val labelWord = if (holding.riskLevel == RiskLevel.LOW) "Safe" else riskShortWord(holding.riskLevel)
+    val labelWord = riskShortWord(holding.riskLevel)
     Column(
         modifier = Modifier
             .fillMaxWidth()

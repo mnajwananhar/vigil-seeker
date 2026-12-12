@@ -2,6 +2,8 @@ package com.vigilseeker.app.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.nfc.NfcAdapter
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,6 +48,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,13 +83,16 @@ import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.ui.theme.VigilSpacing
+import com.vigilseeker.app.nfc.SolanaPayNfcService
 import com.vigilseeker.app.util.QrCodeGenerator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.Executors
 
 private enum class ScanPayMode(val label: String) {
-    SCAN("Scan QR"),
-    PAY("Pay & Receive"),
+    SCAN("Scan Token"),
+    PAY("Pay QR"),
 }
 
 private enum class PayDirection(val label: String) {
@@ -156,13 +162,13 @@ fun ScanPayScreen(
                     .padding(horizontal = VigilSpacing.lg, vertical = VigilSpacing.sm),
             ) {
                 Text(
-                    text = "Scan & Pay",
+                    text = "Scan Before You Buy",
                     color = VigilPalette.InkPrimary,
                     style = MaterialTheme.typography.headlineLarge,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Scan a coin QR to check safety, or pay in local currency",
+                    text = "Scan any coin QR for live CoinGecko checks, or generate a Solana Pay QR",
                     color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -535,7 +541,21 @@ fun ScanPayScreen(
                                 message = "Live CoinGecko rate",
                             )
                         }
-                        val qrBitmap = remember(payUri) { QrCodeGenerator.generateBitmap(payUri, 540) }
+                        val nfcReady = remember(context) {
+                            runCatching { NfcAdapter.getDefaultAdapter(context)?.isEnabled == true }
+                                .getOrDefault(false)
+                        }
+                        // Broadcast live Solana Pay NDEF URI over Android NFC HCE Type-4 Tag
+                        DisposableEffect(payUri) {
+                            SolanaPayNfcService.setActiveSolanaPayUri(payUri)
+                            onDispose { SolanaPayNfcService.setActiveSolanaPayUri(null) }
+                        }
+                        // Render QR bitmap off the main UI thread for 60fps transitions
+                        val qrBitmap by produceState<Bitmap?>(initialValue = null, payUri) {
+                            value = withContext(Dispatchers.Default) {
+                                QrCodeGenerator.generateBitmap(payUri, 540)
+                            }
+                        }
 
                         Column(
                             modifier = Modifier
@@ -545,7 +565,8 @@ fun ScanPayScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            if (qrBitmap != null) {
+                            val bmp = qrBitmap
+                            if (bmp != null) {
                                 Box(
                                     modifier = Modifier
                                         .size(176.dp)
@@ -554,10 +575,17 @@ fun ScanPayScreen(
                                         .padding(8.dp),
                                 ) {
                                     Image(
-                                        bitmap = qrBitmap.asImageBitmap(),
+                                        bitmap = bmp.asImageBitmap(),
                                         contentDescription = "Solana Pay QR",
                                         modifier = Modifier.fillMaxSize(),
                                     )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier.size(176.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(color = VigilPalette.Volt, strokeWidth = 2.dp)
                                 }
                             }
                             Text(
@@ -572,13 +600,13 @@ fun ScanPayScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_nfc),
+                                    painter = painterResource(if (nfcReady) R.drawable.ic_nfc else R.drawable.ic_qr),
                                     contentDescription = null,
                                     tint = VigilPalette.Volt,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = "Ready for QR scan or NFC tap",
+                                    text = if (nfcReady) "Tap another phone (NFC) or scan QR" else "Scan QR with any Solana wallet",
                                     color = VigilPalette.InkSecondary,
                                     style = MaterialTheme.typography.bodySmall,
                                 )

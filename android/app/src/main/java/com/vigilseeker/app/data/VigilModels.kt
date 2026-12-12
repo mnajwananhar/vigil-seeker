@@ -93,6 +93,22 @@ data class SkrResolution(
     val expiresAt: String? = null,
 )
 
+data class JupiterQuoteResult(
+    val inputMint: String,
+    val outputMint: String,
+    val inAmountLamports: Long,
+    val outAmountRaw: String,
+    val priceImpactPct: Double,
+    val slippageBps: Int,
+    val routeLabels: List<String>,
+    val rawQuoteJson: String,
+)
+
+data class JupiterSwapTxResult(
+    val swapTransactionBase64: String,
+    val lastValidBlockHeight: Long,
+)
+
 data class SolanaPayDraft(
     val recipientAddress: String,
     val recipientDomain: String? = null,
@@ -113,6 +129,7 @@ data class GtScoreBreakdown(
 )
 
 data class TokenSecurityInfo(
+    val decimals: Int? = null,
     val bannerImageUrl: String? = null,
     val gtScore: Double? = null,
     val gtScoreDetails: GtScoreBreakdown? = null,
@@ -273,7 +290,7 @@ enum class DataSourceMode {
 
 enum class VigilTab(val label: String) {
     PULSE("Markets"),
-    SCAN("Pay"),
+    SCAN("Scan"),
     ALERTS("Alerts"),
     VAULT("Wallet"),
 }

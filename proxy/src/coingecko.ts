@@ -453,6 +453,7 @@ async function fetchTokenSecurityInfo(tokenAddress: string): Promise<TokenSecuri
       websites.find((w) => typeof w === "string" && w.startsWith("http")) as string | undefined;
 
     return {
+      decimals: toNullableNum(a.decimals),
       bannerImageUrl:
         typeof a.banner_image_url === "string" && a.banner_image_url.startsWith("http")
           ? a.banner_image_url

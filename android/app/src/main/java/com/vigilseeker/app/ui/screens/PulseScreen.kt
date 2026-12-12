@@ -615,8 +615,7 @@ private fun ConsumerCoinRow(
     val warnColor = riskToneColor(pool.riskLevel)
     val warnWord = when (pool.riskLevel) {
         RiskLevel.MODERATE -> "Caution"
-        RiskLevel.HIGH -> "Risky"
-        RiskLevel.CRITICAL -> "High Risk"
+        RiskLevel.HIGH, RiskLevel.CRITICAL -> "Risky"
         RiskLevel.LOW -> ""
     }
 

@@ -78,6 +78,7 @@ export interface GtScoreBreakdown {
 }
 
 export interface TokenSecurityInfo {
+  decimals: number | null;
   bannerImageUrl: string | null;
   gtScore: number | null;
   gtScoreDetails: GtScoreBreakdown | null;

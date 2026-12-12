@@ -8,6 +8,7 @@ import {
   fetchTokenizedStocks,
   searchSolanaPools,
 } from "./coingecko.js";
+import { buildJupiterSwapTx, fetchJupiterQuote } from "./jupiter.js";
 import { assessPoolRisk } from "./riskEngine.js";
 import { setRuntimeEnv } from "./runtimeEnv.js";
 import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
@@ -27,7 +28,7 @@ export interface WorkerEnv {
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
 };
 
@@ -50,7 +51,7 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
-    if (request.method !== "GET") {
+    if (request.method !== "GET" && request.method !== "POST") {
       return jsonResponse({ error: "Method not allowed" }, 405);
     }
 
@@ -141,6 +142,42 @@ export default {
           200,
           30
         );
+      }
+
+      if (path === "/api/v1/swap/quote" && request.method === "GET") {
+        const inputMint = (url.searchParams.get("inputMint") ?? "So11111111111111111111111111111111111111112").trim();
+        const outputMint = (url.searchParams.get("outputMint") ?? "").trim();
+        const amount = (url.searchParams.get("amount") ?? "100000000").trim();
+        const slippageBps = Math.min(1000, Math.max(10, Number(url.searchParams.get("slippageBps") ?? 50)));
+        if (!BASE58_ADDR.test(inputMint) || !BASE58_ADDR.test(outputMint)) {
+          return jsonResponse({ error: "Invalid inputMint or outputMint" }, 400);
+        }
+        if (!/^\d+$/.test(amount) || Number(amount) <= 0) {
+          return jsonResponse({ error: "Invalid lamport amount" }, 400);
+        }
+        const quote = await fetchJupiterQuote({
+          inputMint,
+          outputMint,
+          amountLamports: amount,
+          slippageBps,
+        });
+        return jsonResponse(quote, 200, 0);
+      }
+
+      if (path === "/api/v1/swap/build" && request.method === "POST") {
+        const body = (await request.json().catch(() => null)) as {
+          quoteResponse?: Record<string, unknown>;
+          userPublicKey?: string;
+        } | null;
+        const userPublicKey = (body?.userPublicKey ?? "").trim();
+        if (!body?.quoteResponse || !BASE58_ADDR.test(userPublicKey)) {
+          return jsonResponse({ error: "Missing quoteResponse or valid userPublicKey" }, 400);
+        }
+        const built = await buildJupiterSwapTx({
+          quoteResponse: body.quoteResponse,
+          userPublicKey,
+        });
+        return jsonResponse(built, 200, 0);
       }
 
       if (path === "/api/v1/fx") {

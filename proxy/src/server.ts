@@ -11,6 +11,7 @@ import {
   fetchTokenizedStocks,
   searchSolanaPools,
 } from "./coingecko.js";
+import { buildJupiterSwapTx, fetchJupiterQuote } from "./jupiter.js";
 import { assessPoolRisk } from "./riskEngine.js";
 import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
 import {
@@ -113,6 +114,38 @@ app.get("/api/v1/feed", async (req, res) => {
       error: "Failed to fetch feed",
       detail: err instanceof Error ? err.message : String(err),
     });
+  }
+});
+
+app.get("/api/v1/swap/quote", async (req, res) => {
+  const inputMint = String(req.query.inputMint ?? "So11111111111111111111111111111111111111112").trim();
+  const outputMint = String(req.query.outputMint ?? "").trim();
+  const amount = String(req.query.amount ?? "100000000").trim();
+  const slippageBps = Math.min(1000, Math.max(10, Number(req.query.slippageBps ?? 50)));
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(inputMint) || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(outputMint)) {
+    res.status(400).json({ error: "Invalid mint address" });
+    return;
+  }
+  try {
+    const quote = await fetchJupiterQuote({ inputMint, outputMint, amountLamports: amount, slippageBps });
+    res.json(quote);
+  } catch (err) {
+    res.status(502).json({ error: "Failed to fetch Jupiter quote", detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post("/api/v1/swap/build", async (req, res) => {
+  const quoteResponse = req.body?.quoteResponse as Record<string, unknown> | undefined;
+  const userPublicKey = String(req.body?.userPublicKey ?? "").trim();
+  if (!quoteResponse || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(userPublicKey)) {
+    res.status(400).json({ error: "Missing quoteResponse or valid userPublicKey" });
+    return;
+  }
+  try {
+    const built = await buildJupiterSwapTx({ quoteResponse, userPublicKey });
+    res.json(built);
+  } catch (err) {
+    res.status(502).json({ error: "Failed to build Jupiter swap tx", detail: err instanceof Error ? err.message : String(err) });
   }
 });
 

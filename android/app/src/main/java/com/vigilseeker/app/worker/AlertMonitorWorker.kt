@@ -95,5 +95,15 @@ class AlertMonitorWorker(
                 req,
             )
         }
+
+        fun runOnceNow(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = androidx.work.OneTimeWorkRequestBuilder<AlertMonitorWorker>()
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(context).enqueue(req)
+        }
     }
 }

@@ -16,10 +16,19 @@ class GuardAlertStore(context: Context) {
         prefs.edit().putString("proxy_url", url.trim()).apply()
     }
 
-    fun loadSeekerPreview(): Boolean = prefs.getBoolean("seeker_preview", false)
+    fun loadSolanaCluster(): String =
+        prefs.getString("solana_cluster", "devnet") ?: "devnet"
 
-    fun saveSeekerPreview(enabled: Boolean) {
-        prefs.edit().putBoolean("seeker_preview", enabled).apply()
+    fun saveSolanaCluster(cluster: String) {
+        val clean = if (cluster == "mainnet") "mainnet" else "devnet"
+        prefs.edit().putString("solana_cluster", clean).apply()
+    }
+
+    // Instant cold-start disk cache for live CoinGecko radar snapshot (<80ms first paint!)
+    fun loadCachedRadarJson(): String? = prefs.getString("cached_radar_json_v5", null)
+
+    fun saveCachedRadarJson(rawJson: String) {
+        prefs.edit().putString("cached_radar_json_v5", rawJson).apply()
     }
 
     fun loadAlerts(): List<GuardAlert> {

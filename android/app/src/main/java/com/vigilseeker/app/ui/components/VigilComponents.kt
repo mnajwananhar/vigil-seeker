@@ -569,24 +569,31 @@ fun riskToneColor(level: RiskLevel): Color = when (level) {
 }
 
 fun riskShortWord(level: RiskLevel): String = when (level) {
-    RiskLevel.LOW -> "Safe"
+    RiskLevel.LOW -> "Clear"
     RiskLevel.MODERATE -> "Caution"
-    RiskLevel.HIGH -> "Risky"
-    RiskLevel.CRITICAL -> "High Risk"
+    RiskLevel.HIGH, RiskLevel.CRITICAL -> "Risky"
 }
 
 fun riskHumanHeadline(level: RiskLevel): String = when (level) {
-    RiskLevel.LOW -> "Looks safe to trade"
-    RiskLevel.MODERATE -> "Trade with caution"
-    RiskLevel.HIGH -> "Risky token detected"
-    RiskLevel.CRITICAL -> "High scam risk"
+    RiskLevel.LOW -> "No major red flags found"
+    RiskLevel.MODERATE -> "Caution advised"
+    RiskLevel.HIGH, RiskLevel.CRITICAL -> "High risk signals"
 }
 
-fun riskHumanSummary(level: RiskLevel, liquidityUsd: Double): String = when (level) {
-    RiskLevel.LOW -> "Strong liquidity (${formatCompactUsd(liquidityUsd)}) and clean on-chain checks."
-    RiskLevel.MODERATE -> "Pool is newer or thinner (${formatCompactUsd(liquidityUsd)}). Check holders before buying."
-    RiskLevel.HIGH -> "Thin liquidity (${formatCompactUsd(liquidityUsd)}) or heavy selling pressure right now."
-    RiskLevel.CRITICAL -> "Very low liquidity (${formatCompactUsd(liquidityUsd)}) and severe rug-pull warning signs."
+fun riskHumanSummary(
+    level: RiskLevel,
+    liquidityUsd: Double,
+    top10HolderPct: Double? = null,
+): String = when (level) {
+    RiskLevel.LOW -> {
+        if (top10HolderPct != null && top10HolderPct > 50.0) {
+            "Supply locked with ${formatCompactUsd(liquidityUsd)} liquidity, though top 10 wallets hold ${String.format(Locale.US, "%.1f%%", top10HolderPct)}."
+        } else {
+            "Supply locked, wallets cannot be frozen, and ${formatCompactUsd(liquidityUsd)} liquidity is active."
+        }
+    }
+    RiskLevel.MODERATE -> "Newer or thinner pool (${formatCompactUsd(liquidityUsd)}). Review top holders before buying."
+    RiskLevel.HIGH, RiskLevel.CRITICAL -> "Thin liquidity (${formatCompactUsd(liquidityUsd)}) or heavy selling pressure detected."
 }
 
 fun formatPriceUsd(price: Double): String {

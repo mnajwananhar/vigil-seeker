@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -24,6 +25,7 @@ class VigilApiClient {
         val market: MarketOverview,
         val pools: List<PoolRadarItem>,
         val sourceMode: DataSourceMode,
+        val rawJson: String? = null,
     )
 
     data class FeedBundle(
@@ -62,6 +64,13 @@ class VigilApiClient {
         }
     }
 
+    fun parseCachedRadar(rawJson: String): RadarBundle? = runCatching {
+        val json = JSONObject(rawJson)
+        val market = parseProxyMarket(json.getJSONObject("market"))
+        val pools = parseProxyPools(json.getJSONArray("pools"))
+        RadarBundle(market, pools, DataSourceMode.PROXY_CONNECTED, rawJson)
+    }.getOrNull()
+
     suspend fun loadRadar(proxyBaseUrl: String): RadarBundle = withContext(Dispatchers.IO) {
         for (proxy in candidateProxies(proxyBaseUrl)) {
             runCatching {
@@ -70,12 +79,75 @@ class VigilApiClient {
                 val json = JSONObject(raw)
                 val market = parseProxyMarket(json.getJSONObject("market"))
                 val pools = parseProxyPools(json.getJSONArray("pools"))
-                return@withContext RadarBundle(market, pools, DataSourceMode.PROXY_CONNECTED)
+                return@withContext RadarBundle(market, pools, DataSourceMode.PROXY_CONNECTED, raw)
             }
         }
         val market = fetchPublicMarket()
         val pools = fetchPublicTrendingPools()
-        RadarBundle(market, pools, DataSourceMode.DIRECT_PUBLIC_FALLBACK)
+        RadarBundle(market, pools, DataSourceMode.DIRECT_PUBLIC_FALLBACK, null)
+    }
+
+    suspend fun fetchJupiterQuote(
+        proxyBaseUrl: String,
+        outputMint: String,
+        solAmount: Double,
+        slippageBps: Int = 50,
+    ): JupiterQuoteResult = withContext(Dispatchers.IO) {
+        val lamports = (solAmount * 1_000_000_000.0).toLong().coerceAtLeast(100_000L)
+        val inputMint = "So11111111111111111111111111111111111111112"
+        val outEnc = URLEncoder.encode(outputMint.trim(), "UTF-8")
+        var lastErr: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpGet(
+                    "$proxy/api/v1/swap/quote?inputMint=$inputMint&outputMint=$outEnc&amount=$lamports&slippageBps=$slippageBps",
+                    timeoutMs = 10_000,
+                )
+                val j = JSONObject(raw)
+                val routesArr = j.optJSONArray("routeLabels") ?: JSONArray()
+                val routes = buildList {
+                    for (i in 0 until routesArr.length()) {
+                        val s = routesArr.optString(i)
+                        if (s.isNotBlank()) add(s)
+                    }
+                }
+                val rawQuote = j.optJSONObject("rawQuote")?.toString() ?: raw
+                return@withContext JupiterQuoteResult(
+                    inputMint = j.optString("inputMint", inputMint),
+                    outputMint = j.optString("outputMint", outputMint),
+                    inAmountLamports = lamports,
+                    outAmountRaw = j.optString("outAmount", "0"),
+                    priceImpactPct = j.optString("priceImpactPct", "0").toDoubleOrNull() ?: 0.0,
+                    slippageBps = j.optInt("slippageBps", slippageBps),
+                    routeLabels = routes,
+                    rawQuoteJson = rawQuote,
+                )
+            }.onFailure { lastErr = it }
+        }
+        throw lastErr ?: IllegalStateException("Jupiter quote unavailable")
+    }
+
+    suspend fun buildJupiterSwapTx(
+        proxyBaseUrl: String,
+        rawQuoteJson: String,
+        userPublicKey: String,
+    ): JupiterSwapTxResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("quoteResponse", JSONObject(rawQuoteJson))
+            .put("userPublicKey", userPublicKey.trim())
+            .toString()
+        var lastErr: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpPost("$proxy/api/v1/swap/build", payload, timeoutMs = 12_000)
+                val j = JSONObject(raw)
+                return@withContext JupiterSwapTxResult(
+                    swapTransactionBase64 = j.getString("swapTransaction"),
+                    lastValidBlockHeight = j.optLong("lastValidBlockHeight", 0L),
+                )
+            }.onFailure { lastErr = it }
+        }
+        throw lastErr ?: IllegalStateException("Jupiter swap builder unavailable")
     }
 
     suspend fun loadFeed(proxyBaseUrl: String, tab: FeedTab): FeedBundle = withContext(Dispatchers.IO) {
@@ -457,6 +529,7 @@ class VigilApiClient {
             )
         }
         return TokenSecurityInfo(
+            decimals = if (s.isNull("decimals")) null else s.optInt("decimals"),
             bannerImageUrl = cleanImageUrl(s.optString("bannerImageUrl")),
             gtScore = if (s.isNull("gtScore")) null else s.optDouble("gtScore"),
             gtScoreDetails = details,
@@ -846,6 +919,32 @@ class VigilApiClient {
         "HIGH" -> RiskLevel.HIGH
         "MODERATE" -> RiskLevel.MODERATE
         else -> RiskLevel.LOW
+    }
+
+    private fun httpPost(urlString: String, jsonBody: String, timeoutMs: Int): String {
+        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "VIGIL-Seeker-Android/5.2")
+        }
+        return try {
+            OutputStreamWriter(conn.outputStream).use { it.write(jsonBody) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let {
+                BufferedReader(InputStreamReader(it)).use { br -> br.readText() }
+            }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("HTTP $code: ${body.take(160)}")
+            }
+            body
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun httpGet(urlString: String, timeoutMs: Int): String {

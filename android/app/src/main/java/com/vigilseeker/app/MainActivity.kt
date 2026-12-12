@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.solanamobile.seekerconnect.compose.SeekerConnectDialogs
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.VigilTab
+import com.vigilseeker.app.ui.components.BuyTokenSheet
 import com.vigilseeker.app.ui.components.SettingsSheet
 import com.vigilseeker.app.ui.components.TokenDossierSheet
 import com.vigilseeker.app.ui.components.VigilBottomDock
@@ -133,27 +134,18 @@ class MainActivity : ComponentActivity() {
                                 onToggleAlert = viewModel::toggleGuardAlert,
                                 onDeleteAlert = viewModel::deleteGuardAlert,
                                 onTestNotification = viewModel::testGuardNotification,
+                                onRunCheckNow = viewModel::runAlertsCheckNow,
                             )
 
                             VigilTab.VAULT -> VaultScreen(
                                 state = state,
                                 onOpenSettings = viewModel::openSettingsSheet,
+                                onOpenScanPay = { viewModel.selectTab(VigilTab.SCAN) },
                                 onConnect = { viewModel.connectWallet(this@MainActivity) },
-                                onDisconnect = viewModel::disconnectWallet,
                                 onRefreshWallet = { viewModel.refreshWalletState() },
-                                onRequestAirdrop = viewModel::requestDevnetAirdrop,
                                 onSignPortfolioAttestation = {
                                     val top = state.pools.firstOrNull()
                                     viewModel.signRiskMessage(
-                                        host = this@MainActivity,
-                                        tokenSymbol = top?.symbol ?: "SOL",
-                                        riskScore = top?.riskScore ?: 0,
-                                        riskLevel = top?.riskLevel ?: RiskLevel.LOW,
-                                    )
-                                },
-                                onStampOnChainMemo = {
-                                    val top = state.pools.firstOrNull()
-                                    viewModel.stampOnChainMemo(
                                         host = this@MainActivity,
                                         tokenSymbol = top?.symbol ?: "SOL",
                                         riskScore = top?.riskScore ?: 0,
@@ -224,13 +216,21 @@ class MainActivity : ComponentActivity() {
                             isWalletConnected = state.walletAddress != null,
                             onDismiss = viewModel::dismissAuditSheet,
                             onSelectTimeframe = viewModel::switchAuditTimeframe,
+                            onOpenBuySheet = viewModel::openBuySheet,
                             onArmGuard = viewModel::addGuardAlert,
                             onSignAttestation = { sym, score, lvl ->
                                 viewModel.signRiskMessage(this@MainActivity, sym, score, lvl)
                             },
-                            onStampOnChain = { sym, score, lvl ->
-                                viewModel.stampOnChainMemo(this@MainActivity, sym, score, lvl)
-                            },
+                        )
+                    }
+
+                    // In-App Jupiter Swap / MWA Buy Modal Sheet
+                    if (state.showBuySheet) {
+                        BuyTokenSheet(
+                            state = state,
+                            onDismiss = viewModel::dismissBuySheet,
+                            onAmountChange = viewModel::updateBuySolAmount,
+                            onConfirmBuy = { viewModel.executeInAppBuy(this@MainActivity) },
                         )
                     }
 
@@ -239,10 +239,14 @@ class MainActivity : ComponentActivity() {
                         SettingsSheet(
                             state = state,
                             onDismiss = viewModel::dismissSettingsSheet,
-                            onToggleSeekerPreview = viewModel::toggleSeekerPreview,
+                            onSelectCluster = viewModel::setSolanaCluster,
                             onSaveProxyUrl = viewModel::updateProxyUrl,
                             onPinWidget = viewModel::requestPinHomeWidget,
                             onRequestDevnetAirdrop = viewModel::requestDevnetAirdrop,
+                            onDisconnectWallet = {
+                                viewModel.disconnectWallet()
+                                viewModel.dismissSettingsSheet()
+                            },
                         )
                     }
                 }

@@ -70,6 +70,7 @@ fun AlertsScreen(
     onToggleAlert: (String) -> Unit,
     onDeleteAlert: (String) -> Unit,
     onTestNotification: () -> Unit,
+    onRunCheckNow: () -> Unit,
 ) {
     var selectedTarget by remember { mutableStateOf(PRESET_TARGETS.first()) }
     var selectedCondition by remember { mutableStateOf(GuardCondition.PRICE_BELOW) }
@@ -97,9 +98,9 @@ fun AlertsScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Get pinged on your phone when prices or safety change",
+                        text = "Checks every 15 min even when the app is closed",
                         color = VigilPalette.InkSecondary,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
 
@@ -322,9 +323,11 @@ fun AlertsScreen(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "Checks automatically",
-                    color = VigilPalette.InkMuted,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Check now",
+                    color = VigilPalette.Volt,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { onRunCheckNow() },
                 )
             }
         }

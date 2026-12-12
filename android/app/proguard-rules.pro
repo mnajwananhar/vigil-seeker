@@ -5,6 +5,7 @@
 -keep class androidx.work.impl.WorkDatabase_Impl { *; }
 -keep class androidx.work.impl.** { *; }
 -keep class com.vigilseeker.app.worker.** { *; }
+-keep class com.vigilseeker.app.nfc.** { *; }
 
 # Keep CameraX & ML Kit Barcode Scanning reflective factories
 -keep class androidx.camera.** { *; }

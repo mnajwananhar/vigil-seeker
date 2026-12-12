@@ -79,9 +79,9 @@ fun TokenDossierSheet(
     isWalletConnected: Boolean,
     onDismiss: () -> Unit,
     onSelectTimeframe: (ChartTimeframe) -> Unit,
+    onOpenBuySheet: () -> Unit,
     onArmGuard: (String, String, GuardCondition, Double) -> Unit,
     onSignAttestation: (String, Int, RiskLevel) -> Unit,
-    onStampOnChain: (String, Int, RiskLevel) -> Unit,
 ) {
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(DossierTab.SAFETY) }
@@ -336,25 +336,22 @@ fun TokenDossierSheet(
                         }
                     }
 
-                    // Plain-English Safety Verdict Card (ZERO cryptic "92 Safe" / "89.6" numbers!)
+                    // Editorial Borderless Safety Summary (NO tinted AI-slop box!)
                     item {
-                        val bannerBg = when (riskLevel) {
-                            RiskLevel.LOW -> VigilPalette.SafeSurface
-                            RiskLevel.MODERATE -> VigilPalette.CautionSurface
-                            RiskLevel.HIGH, RiskLevel.CRITICAL -> VigilPalette.DangerSurface
-                        }
-                        Surface(
-                            color = bannerBg,
-                            shape = RoundedCornerShape(VigilRadius.md),
-                            border = BorderStroke(1.dp, safetyTone.copy(alpha = 0.35f)),
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = VigilSpacing.lg, vertical = 8.dp),
+                                .padding(horizontal = VigilSpacing.lg, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(40.dp)
+                                    .background(safetyTone, RoundedCornerShape(2.dp)),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = riskHumanHeadline(riskLevel),
                                     color = safetyTone,
@@ -363,8 +360,12 @@ fun TokenDossierSheet(
                                     fontSize = 16.sp,
                                 )
                                 Text(
-                                    text = riskHumanSummary(riskLevel, liqUsd),
-                                    color = VigilPalette.InkPrimary.copy(alpha = 0.88f),
+                                    text = riskHumanSummary(
+                                        riskLevel,
+                                        liqUsd,
+                                        audit?.security?.top10HolderPct,
+                                    ),
+                                    color = VigilPalette.InkSecondary,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
@@ -462,17 +463,10 @@ fun TokenDossierSheet(
                         color = VigilPalette.Volt,
                         shape = RoundedCornerShape(VigilRadius.full),
                         modifier = Modifier
-                            .weight(1.35f)
+                            .weight(1.45f)
                             .height(48.dp)
                             .clip(RoundedCornerShape(VigilRadius.full))
-                            .clickable {
-                                if (mint.isNotBlank()) {
-                                    val url = "https://jup.ag/swap/SOL-$mint"
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                    }
-                                }
-                            },
+                            .clickable { onOpenBuySheet() },
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.Center,
@@ -487,7 +481,7 @@ fun TokenDossierSheet(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Buy or Swap",
+                                text = "Buy with Wallet",
                                 color = VigilPalette.OnVolt,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
@@ -526,20 +520,14 @@ fun TokenDossierSheet(
                         modifier = Modifier
                             .height(48.dp)
                             .clip(RoundedCornerShape(VigilRadius.full))
-                            .clickable {
-                                if (isWalletConnected) {
-                                    onStampOnChain(symbol, riskScore, riskLevel)
-                                } else {
-                                    onSignAttestation(symbol, riskScore, riskLevel)
-                                }
-                            },
+                            .clickable { onSignAttestation(symbol, riskScore, riskLevel) },
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         ) {
                             Text(
-                                text = "Verify",
+                                text = "Sign",
                                 color = VigilPalette.Volt,
                                 style = MaterialTheme.typography.labelLarge,
                             )
@@ -593,8 +581,8 @@ private fun PlainEnglishSafetyTab(
             val mintSafe = sec.mintAuthority.equals("no", ignoreCase = true)
             HumanCheckRow(
                 title = if (mintSafe) "Supply is locked" else "Extra coins can be printed",
-                subtitle = if (mintSafe) "Creator cannot print new coins to dilute holders" else "Deployer still controls token minting",
-                status = if (mintSafe) "Safe" else "Warning",
+                subtitle = if (mintSafe) "Creator cannot mint additional supply" else "Deployer still controls token minting",
+                status = if (mintSafe) "Locked" else "Active",
                 statusColor = if (mintSafe) VigilPalette.Safe else VigilPalette.Danger,
             )
 
@@ -602,7 +590,7 @@ private fun PlainEnglishSafetyTab(
             HumanCheckRow(
                 title = if (freezeSafe) "Wallets cannot be frozen" else "Transfers can be blocked",
                 subtitle = if (freezeSafe) "You can freely sell or move your balance anytime" else "Deployer can freeze holder wallets",
-                status = if (freezeSafe) "Safe" else "Warning",
+                status = if (freezeSafe) "Clear" else "Active",
                 statusColor = if (freezeSafe) VigilPalette.Safe else VigilPalette.Danger,
             )
 
