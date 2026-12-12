@@ -63,6 +63,8 @@ import com.vigilseeker.app.widget.VigilHomeWidgetProvider
 import com.vigilseeker.app.worker.AlertMonitorWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -205,6 +207,7 @@ data class VigilUiState(
     val fxRates: FxRatesBundle = FxRatesBundle(),
     val showPaySheet: Boolean = false,
     val showReceiveSheet: Boolean = false,
+    val showWalletInspectorSheet: Boolean = false,
     val activePayDraft: SolanaPayDraft? = null,
     val isResolvingSkr: Boolean = false,
     val skrLookupFeedback: String? = null,
@@ -593,7 +596,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         dismissedClipboardValue = s.rawValue
         _uiState.update { it.copy(clipboardSuggestion = null) }
         if (s.isSkrDomain) {
-            _uiState.update { it.copy(activeTab = VigilTab.VAULT, xrayInputAddress = s.rawValue) }
+            _uiState.update { it.copy(showWalletInspectorSheet = true, xrayInputAddress = s.rawValue) }
             scanWalletXray(s.rawValue)
         } else {
             openTokenAudit(s.rawValue)
@@ -620,7 +623,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             "MARKETS", "PULSE" -> selectTab(VigilTab.PULSE)
         }
         if (!openWallet.isNullOrBlank()) {
-            _uiState.update { it.copy(activeTab = VigilTab.VAULT, xrayInputAddress = openWallet) }
+            _uiState.update { it.copy(showWalletInspectorSheet = true, xrayInputAddress = openWallet) }
             scanWalletXray(openWallet)
             return
         }
@@ -1141,7 +1144,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             is ParsedSolanaTarget.SkrDomain -> {
-                _uiState.update { it.copy(activeTab = VigilTab.VAULT, xrayInputAddress = parsed.domain) }
+                _uiState.update { it.copy(showWalletInspectorSheet = true, xrayInputAddress = parsed.domain) }
                 scanWalletXray(parsed.domain)
                 return
             }
@@ -1839,17 +1842,9 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is ParsedSolanaTarget.SkrDomain -> {
-                val solPrice = _uiState.value.market.solPriceUsd.takeIf { it > 0 } ?: 60.0
-                val draft = SolanaPayDraft(
-                    recipientAddress = "",
-                    recipientDomain = parsed.domain,
-                    fiatCurrency = "USD",
-                    fiatAmount = 10.0,
-                    tokenSymbol = "SOL",
-                    tokenAmount = 10.0 / solPrice,
-                    label = parsed.domain,
-                )
-                resolveSkrAndPreparePay(parsed.domain, draft)
+                HapticEngine.pulseApertureLock(getApplication())
+                _uiState.update { it.copy(showWalletInspectorSheet = true, xrayInputAddress = parsed.domain) }
+                scanWalletXray(parsed.domain)
             }
 
             is ParsedSolanaTarget.Address -> {
@@ -1920,6 +1915,21 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showReceiveSheet = false) }
     }
 
+    fun openWalletInspectorSheet() {
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update {
+            it.copy(
+                showWalletInspectorSheet = true,
+                showPaySheet = false,
+                showReceiveSheet = false,
+            )
+        }
+    }
+
+    fun dismissWalletInspectorSheet() {
+        _uiState.update { it.copy(showWalletInspectorSheet = false) }
+    }
+
     fun clearPaymentDraft() {
         _uiState.update { it.copy(activePayDraft = null, skrLookupFeedback = null) }
     }
@@ -1927,7 +1937,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     fun openScannedAddressInWalletCheck(address: String) {
         dismissAuditSheet()
         HapticEngine.pulseTick(getApplication())
-        _uiState.update { it.copy(activeTab = VigilTab.VAULT, xrayInputAddress = address) }
+        _uiState.update { it.copy(showWalletInspectorSheet = true, xrayInputAddress = address) }
         scanWalletXray(address)
     }
 
@@ -1941,6 +1951,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 showPaySheet = true,
                 showReceiveSheet = false,
+                showWalletInspectorSheet = false,
                 activePayDraft = SolanaPayDraft(
                     recipientAddress = address,
                     recipientDomain = null,
@@ -2086,7 +2097,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun inspectSampleWhaleWallet() {
-        _uiState.update { it.copy(xrayInputAddress = SAMPLE_WHALE_WALLET) }
+        _uiState.update { it.copy(showWalletInspectorSheet = true, xrayInputAddress = SAMPLE_WHALE_WALLET) }
         scanWalletXray(SAMPLE_WHALE_WALLET)
     }
 
@@ -2141,6 +2152,134 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun buildKnownTokenMetaMap(): Map<String, Triple<String, Double, String?>> {
+        val state = _uiState.value
+        val map = HashMap<String, Triple<String, Double, String?>>()
+        state.feedStates.values.forEach { tab ->
+            tab.items.forEach { p ->
+                if (p.tokenAddress.isNotBlank()) {
+                    map[p.tokenAddress] = Triple(p.symbol.uppercase(), p.priceUsd, p.imageUrl)
+                }
+            }
+            tab.stocks.forEach { s ->
+                val m = s.tokenAddress
+                if (!m.isNullOrBlank()) {
+                    map[m] = Triple(s.symbol.uppercase(), s.priceUsd, s.imageUrl)
+                }
+            }
+        }
+        state.ownWalletXray?.holdings?.forEach { h ->
+            if (h.mint.isNotBlank()) {
+                map[h.mint] = Triple(h.symbol.uppercase(), h.priceUsd, h.imageUrl)
+            }
+        }
+        state.walletXray?.holdings?.forEach { h ->
+            if (h.mint.isNotBlank()) {
+                map[h.mint] = Triple(h.symbol.uppercase(), h.priceUsd, h.imageUrl)
+            }
+        }
+        return map
+    }
+
+    private suspend fun fetchMergedArchivalHistoryPage(
+        address: String,
+        network: String,
+        limit: Int,
+        before: String?,
+    ): com.vigilseeker.app.data.WalletHistoryPage = coroutineScope {
+        val state = _uiState.value
+        val solPrice = livePrices.value[SOL_MINT]?.priceUsd ?: state.market.solPriceUsd
+        val knownTokens = buildKnownTokenMetaMap()
+
+        // Run archival device-IP Solana RPC + Mainnet CoinGecko Analyst enrichment in parallel!
+        val archivalDeferred = async {
+            runCatching {
+                rpcClient.fetchArchivalWalletHistory(
+                    address = address,
+                    network = network,
+                    limit = limit,
+                    before = before,
+                    solPriceUsd = solPrice,
+                    solImageUrl = state.market.solImageUrl,
+                    knownTokens = knownTokens,
+                )
+            }.getOrNull()
+        }
+        val proxyDeferred = if (network == "mainnet" && before == null) {
+            async {
+                runCatching {
+                    apiClient.fetchWalletHistory(
+                        proxyBaseUrl = state.proxyUrl,
+                        address = address,
+                        network = network,
+                        limit = limit,
+                        before = before,
+                    )
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
+
+        val archivalRes = archivalDeferred.await()
+        val proxyRes = proxyDeferred?.await() ?: if (archivalRes == null) {
+            runCatching {
+                apiClient.fetchWalletHistory(
+                    proxyBaseUrl = state.proxyUrl,
+                    address = address,
+                    network = network,
+                    limit = limit,
+                    before = before,
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        if (archivalRes == null && proxyRes == null) {
+            throw IllegalStateException("Could not load wallet transactions")
+        }
+        if (archivalRes == null) return@coroutineScope proxyRes!!
+        if (proxyRes == null) return@coroutineScope archivalRes
+
+        // Merge rich CoinGecko Analyst swap/transfer metadata onto archival RPC items + include ATA transfers
+        val cgBySig = proxyRes.items.associateBy { it.signature }
+        val mergedItems = ArrayList<WalletHistoryItem>(archivalRes.items.size + proxyRes.items.size)
+        val seen = HashSet<String>()
+        archivalRes.items.forEach { rpcItem ->
+            seen.add(rpcItem.signature)
+            val rich = cgBySig[rpcItem.signature]
+            if (rich != null && rich.kind != com.vigilseeker.app.data.WalletTxKind.CONTRACT) {
+                mergedItems += rich.copy(
+                    status = if (rpcItem.status == "Failed") "Failed" else rich.status,
+                    feeSol = if (rpcItem.feeSol > 0.0) rpcItem.feeSol else rich.feeSol,
+                    memo = rpcItem.memo ?: rich.memo,
+                )
+            } else {
+                mergedItems += rpcItem
+            }
+        }
+        // Append any CoinGecko-indexed incoming ATA transfers newer than the oldest archival item on page 1
+        val oldestArchivalMs = archivalRes.items.minOfOrNull { it.blockTimeMs } ?: 0L
+        proxyRes.items.forEach { cgItem ->
+            if (cgItem.kind != com.vigilseeker.app.data.WalletTxKind.CONTRACT &&
+                cgItem.blockTimeMs >= oldestArchivalMs &&
+                seen.add(cgItem.signature)
+            ) {
+                mergedItems += cgItem
+            }
+        }
+        mergedItems.sortByDescending { it.blockTimeMs }
+
+        com.vigilseeker.app.data.WalletHistoryPage(
+            address = archivalRes.address,
+            network = archivalRes.network,
+            items = mergedItems,
+            nextBefore = archivalRes.nextBefore ?: proxyRes.nextBefore,
+            hasMore = archivalRes.hasMore || proxyRes.hasMore,
+        )
+    }
+
     fun loadOwnWalletHistory(
         address: String = _uiState.value.walletAddress.orEmpty(),
         loadMore: Boolean = false,
@@ -2158,11 +2297,10 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 else it.copy(isLoadingOwnHistory = true, ownHistoryError = null)
             }
             runCatching {
-                apiClient.fetchWalletHistory(
-                    proxyBaseUrl = _uiState.value.proxyUrl,
+                fetchMergedArchivalHistoryPage(
                     address = clean,
                     network = _uiState.value.solanaCluster,
-                    limit = 12,
+                    limit = 20,
                     before = beforeCursor,
                 )
             }.onSuccess { page ->
@@ -2211,11 +2349,10 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 else it.copy(isLoadingExternalHistory = true, externalHistoryError = null, externalWalletHistory = emptyList())
             }
             runCatching {
-                apiClient.fetchWalletHistory(
-                    proxyBaseUrl = _uiState.value.proxyUrl,
+                fetchMergedArchivalHistoryPage(
                     address = clean,
                     network = "mainnet",
-                    limit = 12,
+                    limit = 20,
                     before = beforeCursor,
                 )
             }.onSuccess { page ->

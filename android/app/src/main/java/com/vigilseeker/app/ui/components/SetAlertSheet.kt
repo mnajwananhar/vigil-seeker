@@ -87,6 +87,8 @@ fun SetAlertSheet(
         baselineLiquidityUsd: Double,
         imageUrl: String?,
     ) -> Unit,
+    onInspectToken: (String) -> Unit,
+    onDeleteAlert: (com.vigilseeker.app.data.GuardAlert) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -656,6 +658,66 @@ fun SetAlertSheet(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
+            }
+
+            if (editTarget != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            HapticEngine.pulseTick(ctx)
+                            onDismiss()
+                            onInspectToken(editTarget.tokenAddress)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = VigilPalette.SurfaceMid,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "View token",
+                                color = VigilPalette.InkPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            HapticEngine.pulseTick(ctx)
+                            onDismiss()
+                            onDeleteAlert(editTarget)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = VigilPalette.DangerSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_trash),
+                                contentDescription = null,
+                                tint = VigilPalette.Danger,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Delete",
+                                color = VigilPalette.Danger,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(4.dp))
         }

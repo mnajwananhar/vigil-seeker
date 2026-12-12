@@ -32,9 +32,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,20 +53,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -100,12 +91,12 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 
-private enum class WalletSectionTab(val label: String) {
+internal enum class WalletSectionTab(val label: String) {
     TOKENS("Tokens"),
     HISTORY("History"),
 }
 
-private enum class HistoryFilter(val label: String) {
+internal enum class HistoryFilter(val label: String) {
     ALL("All"),
     SWAPS("Swaps"),
     SENT("Sent"),
@@ -113,8 +104,8 @@ private enum class HistoryFilter(val label: String) {
 }
 
 /**
- * Tab 4: Wallet — Seeker Pass Hero, Tokens Protection, Real On-Chain Wallet History,
- * Inspected Wallet Lookup (Holdings + History), and Full Transaction Detail Sheet.
+ * Tab 4: Wallet - Clean Personal Solana Wallet (Balance, CoinGecko PnL, Receive, Send,
+ * Connected Tokens Protection, and Full Archival On-Chain History).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -124,28 +115,18 @@ fun VaultScreen(
     onConnect: () -> Unit,
     onRefreshWallet: () -> Unit,
     onOpenReceive: () -> Unit,
-    onOpenPay: () -> Unit,
+    onOpenSend: () -> Unit,
     onRetryOwnScan: () -> Unit,
     onRefreshOwnHistory: () -> Unit,
     onLoadMoreOwnHistory: () -> Unit,
-    onRefreshExternalHistory: () -> Unit,
-    onLoadMoreExternalHistory: () -> Unit,
-    onInspectSampleWhale: () -> Unit,
-    onXrayAddressChange: (String) -> Unit,
-    onRunXray: (String) -> Unit,
     onInspectHoldingMint: (String) -> Unit,
     onCopyFeedback: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val lookupFocus = remember { FocusRequester() }
 
     var activeSectionTab by remember { mutableStateOf(WalletSectionTab.TOKENS) }
     var ownHistoryFilter by remember { mutableStateOf(HistoryFilter.ALL) }
-    var externalSubTab by remember(state.walletXray?.address) { mutableStateOf(WalletSectionTab.TOKENS) }
     var selectedTxDetail by remember { mutableStateOf<WalletHistoryItem?>(null) }
-    var showExternalLookup by remember { mutableStateOf(false) }
-    val lookupExpanded = showExternalLookup || state.walletXray != null || state.isScanningXray
 
     // Merge live on-chain history with local VIGIL signed receipts (deduplicated by signature)
     val mergedOwnHistory = remember(state.ownWalletHistory, state.activityReceipts, state.solanaCluster) {
@@ -170,8 +151,6 @@ fun VaultScreen(
             HapticEngine.pulseTick(ctx)
             if (state.walletAddress != null) {
                 onRefreshWallet()
-            } else if (state.walletXray != null) {
-                onRunXray(state.walletXray.address)
             }
         },
         modifier = Modifier
@@ -243,9 +222,9 @@ fun VaultScreen(
                         HapticEngine.pulseTick(ctx)
                         onOpenReceive()
                     },
-                    onOpenPay = {
+                    onOpenSend = {
                         HapticEngine.pulseTick(ctx)
-                        onOpenPay()
+                        onOpenSend()
                     },
                     onCopyAddress = { addr ->
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -351,292 +330,6 @@ fun VaultScreen(
             }
         }
 
-        // Quiet Collapsible "Check another wallet" Tool (collapsed by default so your own wallet stays clean)
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(tween(180, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f))),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Surface(
-                    onClick = {
-                        HapticEngine.pulseTick(ctx)
-                        showExternalLookup = !lookupExpanded
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = VigilPalette.SurfaceLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 15.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_xray),
-                                contentDescription = null,
-                                tint = VigilPalette.InkSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "Check another wallet",
-                                color = VigilPalette.InkPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_v_chevron_down),
-                            contentDescription = if (lookupExpanded) "Collapse" else "Expand",
-                            tint = VigilPalette.InkMuted,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .rotate(if (lookupExpanded) 180f else 0f),
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = lookupExpanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "Holdings, PnL, and history",
-                                color = VigilPalette.InkMuted,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                            Text(
-                                text = "Try sample whale",
-                                color = VigilPalette.Volt,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        HapticEngine.pulseTick(ctx)
-                                        onInspectSampleWhale()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-
-                        // Borderless Tonal Lookup Bar
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = VigilPalette.SurfaceLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { runCatching { lookupFocus.requestFocus() } },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_search),
-                                    contentDescription = null,
-                                    tint = VigilPalette.InkMuted,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(36.dp)
-                                        .padding(end = 8.dp),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    if (state.xrayInputAddress.isEmpty()) {
-                                        Text(
-                                            text = "Solana address or name.skr",
-                                            color = VigilPalette.InkMuted,
-                                            fontSize = 14.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = state.xrayInputAddress,
-                                        onValueChange = onXrayAddressChange,
-                                        singleLine = true,
-                                        textStyle = TextStyle(
-                                            color = VigilPalette.InkPrimary,
-                                            fontSize = 14.sp,
-                                            fontFamily = VigilFonts.Body,
-                                        ),
-                                        cursorBrush = SolidColor(VigilPalette.Volt),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(
-                                            onSearch = {
-                                                keyboard?.hide()
-                                                onRunXray(state.xrayInputAddress)
-                                            },
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .focusRequester(lookupFocus),
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
-                                            if (clip.isNotBlank()) {
-                                                HapticEngine.pulseTick(ctx)
-                                                onXrayAddressChange(clip)
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_v_paste),
-                                        contentDescription = "Paste wallet address",
-                                        tint = VigilPalette.InkSecondary,
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                }
-                                Spacer(Modifier.width(4.dp))
-                                Surface(
-                                    onClick = {
-                                        keyboard?.hide()
-                                        if (!state.isScanningXray) {
-                                            HapticEngine.pulseTick(ctx)
-                                            onRunXray(state.xrayInputAddress)
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(11.dp),
-                                    color = VigilPalette.Volt,
-                                ) {
-                                    Box(
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (state.isScanningXray) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(15.dp),
-                                                strokeWidth = 2.dp,
-                                                color = VigilPalette.OnVolt,
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "Check",
-                                                color = VigilPalette.OnVolt,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (state.xrayError != null) {
-                            Text(
-                                text = state.xrayError,
-                                color = VigilPalette.Danger,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            )
-                        }
-
-                        if (state.isScanningXray && state.walletXray == null) {
-                            WalletLoadingSkeletonCard()
-                        }
-
-                        state.walletXray?.let { externalXray ->
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                // Inline Holdings | History Switcher for Inspected Wallet
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = VigilPalette.SurfaceLow,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        listOf(
-                                            WalletSectionTab.TOKENS to "Holdings (${externalXray.tokenCount})",
-                                            WalletSectionTab.HISTORY to "History (${state.externalWalletHistory.size})",
-                                        ).forEach { (tab, label) ->
-                                            val selected = externalSubTab == tab
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(9.dp))
-                                                    .background(if (selected) VigilPalette.SurfaceHigh else VigilPalette.SurfaceLow)
-                                                    .clickable {
-                                                        HapticEngine.pulseTick(ctx)
-                                                        externalSubTab = tab
-                                                    }
-                                                    .padding(vertical = 9.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = label,
-                                                    color = if (selected) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (externalSubTab == WalletSectionTab.TOKENS) {
-                                    WalletProtectionResultCard(
-                                        xray = externalXray,
-                                        isOwnWallet = false,
-                                        onInspectHoldingMint = onInspectHoldingMint,
-                                        onOpenSettings = onOpenSettings,
-                                    )
-                                } else {
-                                    var extFilter by remember(externalXray.address) { mutableStateOf(HistoryFilter.ALL) }
-                                    WalletHistoryFeedSection(
-                                        items = state.externalWalletHistory,
-                                        activeFilter = extFilter,
-                                        onSelectFilter = {
-                                            HapticEngine.pulseTick(ctx)
-                                            extFilter = it
-                                        },
-                                        isLoading = state.isLoadingExternalHistory && state.externalWalletHistory.isEmpty(),
-                                        isLoadingMore = state.isLoadingMoreExternalHistory,
-                                        hasMore = state.externalHistoryHasMore,
-                                        error = state.externalHistoryError,
-                                        emptyBody = "No recent transactions found on Solana Mainnet for this wallet.",
-                                        onRefresh = onRefreshExternalHistory,
-                                        onLoadMore = onLoadMoreExternalHistory,
-                                        onSelectItem = { tx ->
-                                            HapticEngine.pulseTick(ctx)
-                                            selectedTxDetail = tx
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         item { CoinGeckoFooter() }
         }
     }
@@ -706,7 +399,7 @@ private fun EditorialUnderlinedTabBar(
 }
 
 @Composable
-private fun WalletHistoryFeedSection(
+internal fun WalletHistoryFeedSection(
     items: List<WalletHistoryItem>,
     activeFilter: HistoryFilter,
     onSelectFilter: (HistoryFilter) -> Unit,
@@ -1027,7 +720,7 @@ private fun WalletHistoryRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TransactionDetailSheet(
+internal fun TransactionDetailSheet(
     tx: WalletHistoryItem,
     onCopy: (label: String, value: String) -> Unit,
     onOpenExplorer: (String) -> Unit,
@@ -1316,7 +1009,7 @@ private fun receiptToHistoryItem(rec: ActivityReceipt): WalletHistoryItem {
 }
 
 @Composable
-private fun WalletLoadingSkeletonCard() {
+internal fun WalletLoadingSkeletonCard() {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = VigilPalette.SurfaceLow,
@@ -1408,7 +1101,7 @@ private fun DisconnectedWalletHero(
 private fun ConnectedSeekerPassHero(
     state: VigilUiState,
     onOpenQr: () -> Unit,
-    onOpenPay: () -> Unit,
+    onOpenSend: () -> Unit,
     onCopyAddress: (String) -> Unit,
 ) {
     val wallet = state.walletAddress ?: return
@@ -1562,7 +1255,7 @@ private fun ConnectedSeekerPassHero(
             }
         }
 
-        // 2 Clear Everyday Wallet Action Pills Directly Beneath Card (Receive | Pay)
+        // 2 Clear Everyday Wallet Action Pills Directly Beneath Card (Receive | Send)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1595,7 +1288,7 @@ private fun ConnectedSeekerPassHero(
                 }
             }
             Surface(
-                onClick = onOpenPay,
+                onClick = onOpenSend,
                 shape = RoundedCornerShape(14.dp),
                 color = VigilPalette.VoltContainer,
                 modifier = Modifier
@@ -1614,7 +1307,7 @@ private fun ConnectedSeekerPassHero(
                     )
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        text = "Pay",
+                        text = "Send",
                         color = VigilPalette.Volt,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1828,7 +1521,7 @@ private fun WalletPnlBreakdownSection(
 }
 
 @Composable
-private fun WalletProtectionResultCard(
+internal fun WalletProtectionResultCard(
     xray: WalletXrayResult,
     isOwnWallet: Boolean,
     onInspectHoldingMint: (String) -> Unit,
@@ -1899,15 +1592,6 @@ private fun WalletProtectionResultCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (!isOwnWallet) {
-                Text(
-                    text = PriceFormatter.shortAddress(xray.address, 6, 6),
-                    color = VigilPalette.InkMuted,
-                    fontFamily = VigilFonts.Mono,
-                    fontSize = 12.sp,
-                )
-            }
-
             VigilPortfolioHealthGauge(
                 healthScore = xray.portfolioHealthScore,
                 highRiskCount = xray.highRiskCount,

@@ -13,7 +13,7 @@ android {
         applicationId = "com.vigilseeker.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 11
+        versionCode = 14
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

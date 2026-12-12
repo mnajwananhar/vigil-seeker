@@ -82,17 +82,16 @@ import com.vigilseeker.app.util.HapticEngine
 import java.util.concurrent.Executors
 
 /**
- * Tab 2: Smart Camera Lens (GoPay / QRIS / Phantom Scan model).
- * - Zero duplicated Pay/Receive sub-tabs.
- * - Point camera at any Solana QR: token CA opens Safety Audit; Solana Pay / .skr opens PaySheet.
- * - Quick shortcuts below paste bar open the single unified ReceiveSheet ("My QR") or PaySheet ("Pay manually").
+ * Tab 2: Smart Camera Lens & Universal Inspector.
+ * - Point camera at any Solana QR: token CA opens Safety Audit; wallet opens Wallet Check; Solana Pay opens Send.
+ * - Clean shortcuts below paste bar: "My QR" (Receive) and "Check wallet" (Wallet X-Ray, PnL & History).
  */
 @Composable
 fun ScanPayScreen(
     isScannerActive: Boolean,
     onScannedText: (String) -> Unit,
     onOpenReceive: () -> Unit,
-    onOpenPay: () -> Unit,
+    onOpenWalletInspector: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val activity = ctx as? Activity
@@ -174,7 +173,7 @@ fun ScanPayScreen(
                     text = if (permanentlyDenied) {
                         "Enable camera access in Android settings to scan QR codes, or paste an address below."
                     } else {
-                        "Point at a token QR to check safety, or a Solana Pay code to pay right away."
+                        "Point at a token QR to check safety, a wallet to inspect holdings, or a Solana Pay code to send SOL."
                     },
                     color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodyMedium,
@@ -248,7 +247,7 @@ fun ScanPayScreen(
                     color = VigilPalette.Canvas.copy(alpha = 0.72f),
                 ) {
                     Text(
-                        text = "Scan a token QR, wallet, or Pay code",
+                        text = "Scan a token QR, wallet, or Solana Pay code",
                         color = Color.White.copy(alpha = 0.92f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
@@ -305,7 +304,7 @@ fun ScanPayScreen(
             }
         }
 
-        // Bottom Floating Controls: Manual Input Bar + 2 Clean Shortcuts (My QR | Pay manually)
+        // Bottom Floating Controls: Universal Input Bar + 2 Clean Shortcuts (My QR | Check wallet)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -330,7 +329,7 @@ fun ScanPayScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (manualInput.isEmpty()) {
                             Text(
-                                text = "Paste token CA, .skr, or Pay link",
+                                text = "Paste token CA, wallet, or .skr",
                                 color = VigilPalette.InkMuted,
                                 fontSize = 14.sp,
                                 maxLines = 1,
@@ -439,7 +438,7 @@ fun ScanPayScreen(
                 Surface(
                     onClick = {
                         HapticEngine.pulseTick(ctx)
-                        onOpenPay()
+                        onOpenWalletInspector()
                     },
                     shape = RoundedCornerShape(14.dp),
                     color = VigilPalette.SurfaceLow.copy(alpha = 0.92f),
@@ -452,14 +451,14 @@ fun ScanPayScreen(
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_send),
+                            painter = painterResource(R.drawable.ic_xray),
                             contentDescription = null,
                             tint = VigilPalette.Volt,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(7.dp))
                         Text(
-                            text = "Pay manually",
+                            text = "Check wallet",
                             color = VigilPalette.InkPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,

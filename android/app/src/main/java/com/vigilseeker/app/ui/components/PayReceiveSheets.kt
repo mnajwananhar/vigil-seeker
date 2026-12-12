@@ -104,8 +104,8 @@ private val CURRENCY_SYMBOLS = mapOf(
 )
 
 /**
- * Single Unified Pay & Send Surface (triggered from Wallet -> Pay, Scan -> Pay manually,
- * or automatically after scanning any Solana Pay QR / .skr domain).
+ * Single Unified Send Surface (triggered from Wallet -> Send, Wallet Inspector -> Send SOL,
+ * or automatically after scanning a Solana Pay QR).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -194,14 +194,14 @@ fun VigilPaySheet(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Clean Full-Screen Header: "Pay" left; optional Clear + Scan QR + Close right
+            // Clean Full-Screen Header: "Send" left; optional Clear + Scan QR + Close right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Pay",
+                    text = "Send",
                     color = VigilPalette.InkPrimary,
                     fontFamily = VigilFonts.Display,
                     fontWeight = FontWeight.Bold,
@@ -347,7 +347,7 @@ fun VigilPaySheet(
                         text = if (convertedSol > 0.0) {
                             "≈ ${String.format(Locale.US, "%.4f", convertedSol)} SOL"
                         } else {
-                            "Enter an amount to pay in SOL"
+                            "Enter an amount to send in SOL"
                         },
                         color = VigilPalette.InkSecondary,
                         fontSize = 14.sp,
@@ -536,7 +536,7 @@ fun VigilPaySheet(
                         contentColor = VigilPalette.OnVolt,
                     ),
                 ) {
-                    Text("Connect wallet to pay", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("Connect wallet to send", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             } else if (cleanRecip.isEmpty()) {
                 Button(
@@ -586,7 +586,7 @@ fun VigilPaySheet(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Pay ${PriceFormatter.formatTokenQty(convertedSol)} SOL",
+                            text = "Send ${PriceFormatter.formatTokenQty(convertedSol)} SOL",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                         )

@@ -69,6 +69,7 @@ import com.vigilseeker.app.ui.components.VigilConfirmDialog
 import com.vigilseeker.app.ui.components.VigilPaySheet
 import com.vigilseeker.app.ui.components.VigilReceiveSheet
 import com.vigilseeker.app.ui.components.VigilSplashOverlay
+import com.vigilseeker.app.ui.components.WalletInspectorSheet
 import com.vigilseeker.app.ui.components.WidgetPreviewSheet
 import com.vigilseeker.app.ui.screens.AlertsScreen
 import com.vigilseeker.app.ui.screens.PulseScreen
@@ -129,6 +130,7 @@ class MainActivity : ComponentActivity() {
                         state.showReceiveSheet ||
                         state.showBuySheet ||
                         showDossier ||
+                        state.showWalletInspectorSheet ||
                         state.activeTab != VigilTab.PULSE,
                 ) {
                     when {
@@ -143,6 +145,7 @@ class MainActivity : ComponentActivity() {
                         state.showReceiveSheet -> viewModel.dismissReceiveSheet()
                         state.showBuySheet -> viewModel.dismissBuySheet()
                         showDossier -> viewModel.dismissAuditSheet()
+                        state.showWalletInspectorSheet -> viewModel.dismissWalletInspectorSheet()
                         state.activeTab != VigilTab.PULSE -> viewModel.selectTab(VigilTab.PULSE)
                     }
                 }
@@ -219,13 +222,14 @@ class MainActivity : ComponentActivity() {
                                             !state.showBuySheet &&
                                             !state.showPaySheet &&
                                             !state.showReceiveSheet &&
+                                            !state.showWalletInspectorSheet &&
                                             !state.showSettingsSheet &&
                                             !state.showSetAlertSheet &&
                                             !state.showWidgetPreviewSheet &&
                                             !showSplash,
                                         onScannedText = viewModel::handleScannedInput,
                                         onOpenReceive = viewModel::openReceiveSheet,
-                                        onOpenPay = viewModel::openPaySheet,
+                                        onOpenWalletInspector = viewModel::openWalletInspectorSheet,
                                     )
 
                                     VigilTab.ALERTS -> AlertsScreen(
@@ -252,15 +256,10 @@ class MainActivity : ComponentActivity() {
                                             viewModel.scanOwnWalletProtection()
                                         },
                                         onOpenReceive = viewModel::openReceiveSheet,
-                                        onOpenPay = viewModel::openPaySheet,
+                                        onOpenSend = viewModel::openPaySheet,
                                         onRetryOwnScan = { viewModel.scanOwnWalletProtection() },
                                         onRefreshOwnHistory = { viewModel.loadOwnWalletHistory(loadMore = false) },
                                         onLoadMoreOwnHistory = { viewModel.loadOwnWalletHistory(loadMore = true) },
-                                        onRefreshExternalHistory = { viewModel.loadExternalWalletHistory(loadMore = false) },
-                                        onLoadMoreExternalHistory = { viewModel.loadExternalWalletHistory(loadMore = true) },
-                                        onInspectSampleWhale = viewModel::inspectSampleWhaleWallet,
-                                        onXrayAddressChange = viewModel::updateXrayInput,
-                                        onRunXray = viewModel::scanWalletXray,
                                         onInspectHoldingMint = viewModel::openTokenAudit,
                                         onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
                                     )
@@ -271,7 +270,11 @@ class MainActivity : ComponentActivity() {
 
                     // Floating Obsidian Navigation Dock + smooth OLED bottom fade scrim
                     AnimatedVisibility(
-                        visible = !showDossier && !state.showBuySheet && !state.showPaySheet && !state.showReceiveSheet,
+                        visible = !showDossier &&
+                            !state.showBuySheet &&
+                            !state.showPaySheet &&
+                            !state.showReceiveSheet &&
+                            !state.showWalletInspectorSheet,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),
                         modifier = Modifier.align(Alignment.BottomCenter),
@@ -296,6 +299,27 @@ class MainActivity : ComponentActivity() {
                                 activeAlertsCount = state.alerts.count { it.active },
                             )
                         }
+                    }
+
+                    // Full-Screen External Wallet Inspector (launched from Scan -> Check wallet)
+                    AnimatedVisibility(
+                        visible = state.showWalletInspectorSheet,
+                        enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 6 },
+                        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 6 },
+                    ) {
+                        WalletInspectorSheet(
+                            state = state,
+                            onDismiss = viewModel::dismissWalletInspectorSheet,
+                            onOpenSettings = viewModel::openSettingsSheet,
+                            onInspectSampleWhale = viewModel::inspectSampleWhaleWallet,
+                            onAddressChange = viewModel::updateXrayInput,
+                            onRunCheck = viewModel::scanWalletXray,
+                            onRefreshHistory = { viewModel.loadExternalWalletHistory(loadMore = false) },
+                            onLoadMoreHistory = { viewModel.loadExternalWalletHistory(loadMore = true) },
+                            onInspectHoldingMint = viewModel::openTokenAudit,
+                            onSendToWallet = viewModel::openScannedAddressInPay,
+                            onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
+                        )
                     }
 
                     // Full-Bleed Deep Token Dossier
@@ -429,6 +453,8 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             onSearchTokens = viewModel::searchTokensForAlert,
                             onSave = viewModel::saveGuardAlert,
+                            onInspectToken = viewModel::openTokenAudit,
+                            onDeleteAlert = viewModel::requestDeleteGuardAlert,
                             onDismiss = viewModel::dismissSetAlertSheet,
                         )
                     }
@@ -489,7 +515,7 @@ class MainActivity : ComponentActivity() {
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
                             .padding(horizontal = 16.dp)
-                            .padding(bottom = if (!showDossier && !state.showBuySheet) 88.dp else 72.dp),
+                            .padding(bottom = if (!showDossier && !state.showBuySheet && !state.showWalletInspectorSheet) 88.dp else 72.dp),
                     ) {
                         state.snackbar?.let { msg ->
                             VigilActionSnackbar(

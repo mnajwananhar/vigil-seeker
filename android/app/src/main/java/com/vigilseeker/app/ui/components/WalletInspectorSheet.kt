@@ -1,0 +1,535 @@
+package com.vigilseeker.app.ui.components
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vigilseeker.app.R
+import com.vigilseeker.app.VigilUiState
+import com.vigilseeker.app.data.WalletHistoryItem
+import com.vigilseeker.app.ui.screens.HistoryFilter
+import com.vigilseeker.app.ui.screens.TransactionDetailSheet
+import com.vigilseeker.app.ui.screens.WalletHistoryFeedSection
+import com.vigilseeker.app.ui.screens.WalletLoadingSkeletonCard
+import com.vigilseeker.app.ui.screens.WalletProtectionResultCard
+import com.vigilseeker.app.ui.screens.WalletSectionTab
+import com.vigilseeker.app.ui.theme.VigilFonts
+import com.vigilseeker.app.ui.theme.VigilPalette
+import com.vigilseeker.app.util.HapticEngine
+import com.vigilseeker.app.util.PriceFormatter
+
+/**
+ * Full-Screen External Wallet Inspector (launched from Scan -> Check wallet,
+ * scanning a wallet QR, pasting a .skr domain, or tapping Check wallet from an audit).
+ * Keeps Tab 4 (Wallet) 100% focused on the user's own connected wallet.
+ */
+@Composable
+fun WalletInspectorSheet(
+    state: VigilUiState,
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onInspectSampleWhale: () -> Unit,
+    onAddressChange: (String) -> Unit,
+    onRunCheck: (String) -> Unit,
+    onRefreshHistory: () -> Unit,
+    onLoadMoreHistory: () -> Unit,
+    onInspectHoldingMint: (String) -> Unit,
+    onSendToWallet: (String) -> Unit,
+    onCopyFeedback: (String) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    var activeSectionTab by remember(state.walletXray?.address) { mutableStateOf(WalletSectionTab.TOKENS) }
+    var historyFilter by remember(state.walletXray?.address) { mutableStateOf(HistoryFilter.ALL) }
+    var selectedTxDetail by remember { mutableStateOf<WalletHistoryItem?>(null) }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = VigilPalette.Canvas,
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Clean Full-Screen Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Check wallet",
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                    )
+                    Surface(
+                        onClick = {
+                            HapticEngine.pulseTick(ctx)
+                            onDismiss()
+                        },
+                        shape = CircleShape,
+                        color = VigilPalette.SurfaceMid,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = "Close",
+                                tint = VigilPalette.InkSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Address / .skr Input Section
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Holdings, PnL, and history",
+                            color = VigilPalette.InkMuted,
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            text = "Try sample whale",
+                            color = VigilPalette.Volt,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    HapticEngine.pulseTick(ctx)
+                                    keyboard?.hide()
+                                    onInspectSampleWhale()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = VigilPalette.SurfaceLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (state.xrayInputAddress.isEmpty()) {
+                                    Text(
+                                        text = "Solana address or name.skr",
+                                        color = VigilPalette.InkMuted,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = state.xrayInputAddress,
+                                    onValueChange = onAddressChange,
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = VigilPalette.InkPrimary,
+                                        fontSize = 13.sp,
+                                        fontFamily = VigilFonts.Mono,
+                                    ),
+                                    cursorBrush = SolidColor(VigilPalette.Volt),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = {
+                                            keyboard?.hide()
+                                            onRunCheck(state.xrayInputAddress)
+                                        },
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                        if (clip.isNotBlank()) {
+                                            HapticEngine.pulseTick(ctx)
+                                            onAddressChange(clip)
+                                            onRunCheck(clip)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_v_paste),
+                                    contentDescription = "Paste wallet address",
+                                    tint = VigilPalette.InkSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Surface(
+                                onClick = {
+                                    keyboard?.hide()
+                                    onRunCheck(state.xrayInputAddress)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = VigilPalette.Volt,
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (state.isScanningXray) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp,
+                                            color = VigilPalette.OnVolt,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Check",
+                                            color = VigilPalette.OnVolt,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    state.xrayError?.let { err ->
+                        Text(
+                            text = err,
+                            color = VigilPalette.Danger,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            // Loading / Empty / Result Content
+            item {
+                val xray = state.walletXray
+                when {
+                    state.isScanningXray && xray == null -> {
+                        WalletLoadingSkeletonCard()
+                    }
+
+                    xray == null -> {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = VigilPalette.SurfaceLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(VigilPalette.VoltContainer),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_xray),
+                                        contentDescription = null,
+                                        tint = VigilPalette.Volt,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "Audit any Solana wallet",
+                                    color = VigilPalette.InkPrimary,
+                                    fontFamily = VigilFonts.Display,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Text(
+                                    text = "Inspect token risk exposure, CoinGecko trading PnL, spam dust, and full on-chain history before you trade or send SOL.",
+                                    color = VigilPalette.InkSecondary,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Surface(
+                                    onClick = {
+                                        HapticEngine.pulseTick(ctx)
+                                        keyboard?.hide()
+                                        onInspectSampleWhale()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = VigilPalette.SurfaceMid,
+                                ) {
+                                    Text(
+                                        text = "Inspect sample whale",
+                                        color = VigilPalette.Volt,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            // Compact Address Bar + Quick Send Action
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = VigilPalette.SurfaceLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText("Solana address", xray.address))
+                                                HapticEngine.pulseConfirm(ctx)
+                                                onCopyFeedback("Wallet address copied")
+                                            }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = PriceFormatter.shortAddress(xray.address, 6, 6),
+                                                color = VigilPalette.InkPrimary,
+                                                fontFamily = VigilFonts.Mono,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                text = "Solana Mainnet",
+                                                color = VigilPalette.InkMuted,
+                                                fontSize = 11.sp,
+                                            )
+                                        }
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_copy),
+                                            contentDescription = "Copy address",
+                                            tint = VigilPalette.InkMuted,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+
+                                    Spacer(Modifier.width(10.dp))
+
+                                    Surface(
+                                        onClick = {
+                                            HapticEngine.pulseTick(ctx)
+                                            onSendToWallet(xray.address)
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = VigilPalette.VoltContainer,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_send),
+                                                contentDescription = null,
+                                                tint = VigilPalette.Volt,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = "Send SOL",
+                                                color = VigilPalette.Volt,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Segmented Switcher: Holdings | History
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = VigilPalette.SurfaceLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    listOf(
+                                        WalletSectionTab.TOKENS to "Holdings (${xray.tokenCount})",
+                                        WalletSectionTab.HISTORY to if (state.externalWalletHistory.isNotEmpty()) {
+                                            "History (${state.externalWalletHistory.size})"
+                                        } else {
+                                            "History"
+                                        },
+                                    ).forEach { (tab, label) ->
+                                        val selected = activeSectionTab == tab
+                                        Surface(
+                                            onClick = {
+                                                HapticEngine.pulseTick(ctx)
+                                                activeSectionTab = tab
+                                                if (tab == WalletSectionTab.HISTORY &&
+                                                    state.externalWalletHistory.isEmpty() &&
+                                                    !state.isLoadingExternalHistory
+                                                ) {
+                                                    onRefreshHistory()
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(11.dp),
+                                            color = if (selected) VigilPalette.SurfaceHigh else VigilPalette.SurfaceLow,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(38.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = label,
+                                                    color = if (selected) VigilPalette.InkPrimary else VigilPalette.InkMuted,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (activeSectionTab == WalletSectionTab.TOKENS) {
+                                WalletProtectionResultCard(
+                                    xray = xray,
+                                    isOwnWallet = false,
+                                    onInspectHoldingMint = onInspectHoldingMint,
+                                    onOpenSettings = onOpenSettings,
+                                )
+                            } else {
+                                WalletHistoryFeedSection(
+                                    items = state.externalWalletHistory,
+                                    activeFilter = historyFilter,
+                                    onSelectFilter = {
+                                        HapticEngine.pulseTick(ctx)
+                                        historyFilter = it
+                                    },
+                                    isLoading = state.isLoadingExternalHistory && state.externalWalletHistory.isEmpty(),
+                                    isLoadingMore = state.isLoadingMoreExternalHistory,
+                                    hasMore = state.externalHistoryHasMore,
+                                    error = state.externalHistoryError,
+                                    emptyBody = "No recent Mainnet transactions were returned for this wallet.",
+                                    onRefresh = onRefreshHistory,
+                                    onLoadMore = onLoadMoreHistory,
+                                    onSelectItem = { tx ->
+                                        HapticEngine.pulseTick(ctx)
+                                        selectedTxDetail = tx
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { CoinGeckoFooter() }
+        }
+    }
+
+    selectedTxDetail?.let { tx ->
+        TransactionDetailSheet(
+            tx = tx,
+            onCopy = { label, value ->
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText(label, value))
+                HapticEngine.pulseTick(ctx)
+                onCopyFeedback("$label copied")
+            },
+            onOpenExplorer = { url ->
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            },
+            onDismiss = { selectedTxDetail = null },
+        )
+    }
+}
