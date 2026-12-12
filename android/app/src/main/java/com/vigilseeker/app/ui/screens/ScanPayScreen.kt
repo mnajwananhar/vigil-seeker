@@ -831,8 +831,12 @@ private fun CameraQrPreview(
     val activeState by rememberUpdatedState(isScannerActive)
     val callbackState by rememberUpdatedState(onQrDetected)
 
+    var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+
     DisposableEffect(Unit) {
         onDispose {
+            runCatching { boundProvider?.unbindAll() }
+            boundProvider = null
             cameraExecutor.shutdown()
             scanner.close()
         }
@@ -849,6 +853,7 @@ private fun CameraQrPreview(
                 {
                     runCatching {
                         val cameraProvider = providerFuture.get()
+                        boundProvider = cameraProvider
                         val preview = Preview.Builder().build().also {
                             it.surfaceProvider = previewView.surfaceProvider
                         }

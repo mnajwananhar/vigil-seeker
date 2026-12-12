@@ -238,7 +238,40 @@ fun TokenDossierSheet(
             }
 
             val hasNoCoinData = error != null && audit == null && pool == null
-            if (hasNoCoinData) {
+            val isInitialLookup = isLoading && audit == null && pool == null
+            if (isInitialLookup) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = VigilSpacing.lg, vertical = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = VigilPalette.Volt,
+                            strokeWidth = 2.4.dp,
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Text(
+                            text = "Checking Solana & CoinGecko...",
+                            color = VigilPalette.InkPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        if (mint.isNotBlank()) {
+                            Text(
+                                text = shortAddress(mint),
+                                color = VigilPalette.InkMuted,
+                                fontFamily = VigilFonts.Mono,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                }
+            } else if (hasNoCoinData) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -538,8 +571,8 @@ fun TokenDossierSheet(
                 }
             }
 
-            // Sticky Consumer Bottom Bar (hidden cleanly when address isn't a tradable coin!)
-            if (!hasNoCoinData) {
+            // Sticky Consumer Bottom Bar (hidden while looking up or when address isn't a tradable coin!)
+            if (!hasNoCoinData && !isInitialLookup) {
             Surface(
                 color = VigilPalette.SurfaceLow,
                 border = BorderStroke(0.5.dp, VigilPalette.Hairline),

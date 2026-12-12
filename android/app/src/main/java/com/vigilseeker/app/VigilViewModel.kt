@@ -139,6 +139,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     private val store = GuardAlertStore(application)
     private var bannerJob: Job? = null
     private var quoteJob: Job? = null
+    private var searchJob: Job? = null
     private var authCollectorJob: Job? = null
 
     private fun buildSeekerConnect(cluster: String): SeekerConnect<ComponentActivity> {
@@ -148,13 +149,13 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             SeekerConnectConfig(
                 identity = DappIdentity(
                     "VIGIL",
-                    "https://vigil-coingecko-proxy.mnajwananhardej.workers.dev",
-                    "favicon.ico",
+                    "https://vigilseeker.app",
+                    "/favicon.ico",
                 ),
                 chain = chainId,
             ),
             MwaSeekerLink(app),
-            SharedPreferencesAuthorizationCache(app, "vigil_auth_$cluster"),
+            SharedPreferencesAuthorizationCache(app, "vigil_auth_v2_$cluster"),
             dialogs,
         )
     }
@@ -324,9 +325,25 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSearchQuery(query: String) {
+        searchJob?.cancel()
         _uiState.update { it.copy(searchQuery = query) }
-        if (query.isBlank()) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
             _uiState.update { it.copy(searchResults = null, isSearching = false) }
+            return
+        }
+        if (trimmed.length >= 2 && !Regex("^[1-9A-HJ-NP-Za-km-z]{32,44}$").matches(trimmed)) {
+            searchJob = viewModelScope.launch {
+                delay(360L)
+                _uiState.update { it.copy(isSearching = true, radarError = null) }
+                runCatching { apiClient.searchPools(_uiState.value.proxyUrl, trimmed) }
+                    .onSuccess { pools ->
+                        _uiState.update { it.copy(searchResults = pools, isSearching = false) }
+                    }
+                    .onFailure {
+                        _uiState.update { it.copy(isSearching = false) }
+                    }
+            }
         }
     }
 
@@ -964,7 +981,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isWalletBusy = true) }
             val timestamp = DateTimeFormatter.ISO_INSTANT.format(Instant.now())
             val solPrice = String.format(Locale.US, "%.2f", _uiState.value.market.solPriceUsd)
-            val payload = "VIGIL Safety Check\nCoin: $tokenSymbol\nStatus: $riskLevel\nSOL (CoinGecko): \$$solPrice\nWallet: $address\nTime: $timestamp"
+            val statusLabel = when (riskLevel) {
+                RiskLevel.LOW -> "Clear"
+                RiskLevel.MODERATE -> "Caution"
+                RiskLevel.HIGH, RiskLevel.CRITICAL -> "Risky"
+            }
+            val payload = "VIGIL Safety Check\nCoin: $tokenSymbol\nStatus: $statusLabel\nSOL (CoinGecko): \$$solPrice\nWallet: $address\nTime: $timestamp"
             try {
                 val sigBytes = seekerConnect
                     .signMessages(host, listOf(address), listOf(payload.encodeToByteArray()))
