@@ -53,7 +53,6 @@ import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.ui.theme.VigilSpacing
-import java.util.Locale
 
 private data class QuickAlertTarget(val symbol: String, val mint: String, val defaultThreshold: String)
 
@@ -76,14 +75,12 @@ fun AlertsScreen(
     var selectedCondition by remember { mutableStateOf(GuardCondition.PRICE_BELOW) }
     var thresholdText by remember { mutableStateOf("55") }
 
-    val maxSlots = if (state.sgt.isGuardianUnlocked) 12 else 4
     val activeCount = state.alerts.count { it.active }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = VigilSpacing.bottomDockClearance),
     ) {
-        // Editorial Header + Test Push Action
         item {
             Row(
                 modifier = Modifier
@@ -94,13 +91,13 @@ fun AlertsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Alerts",
+                        text = "Price Alerts",
                         color = VigilPalette.InkPrimary,
                         style = MaterialTheme.typography.headlineLarge,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "$activeCount active of $maxSlots background monitors",
+                        text = "Get pinged on your phone when prices or safety change",
                         color = VigilPalette.InkSecondary,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -111,25 +108,16 @@ fun AlertsScreen(
                     shape = RoundedCornerShape(VigilRadius.full),
                     border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                     modifier = Modifier
-                        .height(38.dp)
+                        .size(38.dp)
                         .clip(RoundedCornerShape(VigilRadius.full))
                         .clickable { onTestNotification() },
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             painter = painterResource(R.drawable.ic_bell_ping),
-                            contentDescription = "Preview push alert",
+                            contentDescription = "Send sample notification",
                             tint = VigilPalette.Volt,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = "Preview",
-                            color = VigilPalette.InkPrimary,
-                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.size(17.dp),
                         )
                     }
                 }
@@ -137,7 +125,7 @@ fun AlertsScreen(
             HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
         }
 
-        // Clean Alert Trigger Composer
+        // Plain-English Alert Composer
         item {
             Column(
                 modifier = Modifier
@@ -148,12 +136,11 @@ fun AlertsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
-                    text = "New Background Trigger",
+                    text = "Notify me when",
                     color = VigilPalette.InkPrimary,
                     style = MaterialTheme.typography.titleMedium,
                 )
 
-                // Token Selector
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(PRESET_TARGETS) { target ->
                         val sel = target.symbol == selectedTarget.symbol
@@ -192,15 +179,14 @@ fun AlertsScreen(
                     }
                 }
 
-                // Condition Selector (Clean bare underline strip)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     listOf(
-                        GuardCondition.PRICE_BELOW to "Price Drops",
-                        GuardCondition.PRICE_ABOVE to "Price Rises",
-                        GuardCondition.RISK_ABOVE to "Risk Spikes",
+                        GuardCondition.PRICE_BELOW to "Drops below",
+                        GuardCondition.PRICE_ABOVE to "Rises above",
+                        GuardCondition.RISK_ABOVE to "Turns risky",
                     ).forEach { (cond, label) ->
                         val active = selectedCondition == cond
                         Column(
@@ -232,49 +218,57 @@ fun AlertsScreen(
                     }
                 }
 
-                // Numeric Threshold + Arm CTA
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        color = VigilPalette.Canvas,
-                        shape = RoundedCornerShape(VigilRadius.md),
-                        border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                    if (selectedCondition != GuardCondition.RISK_ABOVE) {
+                        Surface(
+                            color = VigilPalette.Canvas,
+                            shape = RoundedCornerShape(VigilRadius.md),
+                            border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
+                                .weight(1f)
+                                .height(48.dp),
                         ) {
-                            Text(
-                                text = if (selectedCondition == GuardCondition.RISK_ABOVE) "Score" else "USD",
-                                color = VigilPalette.InkMuted,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            BasicTextField(
-                                value = thresholdText,
-                                onValueChange = { raw ->
-                                    if (raw.all { it.isDigit() || it == '.' } && raw.length <= 12) {
-                                        thresholdText = raw
-                                    }
-                                },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.titleMedium.copy(
-                                    color = VigilPalette.InkPrimary,
-                                    fontFamily = VigilFonts.Display,
-                                ),
-                                cursorBrush = SolidColor(VigilPalette.Volt),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp),
+                            ) {
+                                Text(
+                                    text = "$",
+                                    color = VigilPalette.InkMuted,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                BasicTextField(
+                                    value = thresholdText,
+                                    onValueChange = { raw ->
+                                        if (raw.all { it.isDigit() || it == '.' } && raw.length <= 12) {
+                                            thresholdText = raw
+                                        }
+                                    },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                                        color = VigilPalette.InkPrimary,
+                                        fontFamily = VigilFonts.Display,
+                                    ),
+                                    cursorBrush = SolidColor(VigilPalette.Volt),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
+                    } else {
+                        Text(
+                            text = "Warn if ${selectedTarget.symbol} liquidity drops or heavy selling hits",
+                            color = VigilPalette.InkSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
 
                     Surface(
@@ -284,7 +278,11 @@ fun AlertsScreen(
                             .height(48.dp)
                             .clip(RoundedCornerShape(VigilRadius.md))
                             .clickable {
-                                val num = thresholdText.toDoubleOrNull()
+                                val num = if (selectedCondition == GuardCondition.RISK_ABOVE) {
+                                    55.0
+                                } else {
+                                    thresholdText.toDoubleOrNull()
+                                }
                                 if (num != null && num > 0.0) {
                                     onAddAlert(
                                         selectedTarget.symbol,
@@ -297,10 +295,10 @@ fun AlertsScreen(
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 20.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp),
                         ) {
                             Text(
-                                text = "Arm",
+                                text = "Add Alert",
                                 color = VigilPalette.OnVolt,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
@@ -311,7 +309,6 @@ fun AlertsScreen(
             }
         }
 
-        // Active Watchlist Header
         item {
             Row(
                 modifier = Modifier
@@ -320,12 +317,12 @@ fun AlertsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Active Monitors",
+                    text = "Your Alerts ($activeCount)",
                     color = VigilPalette.InkPrimary,
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "Background sync every 15m",
+                    text = "Checks automatically",
                     color = VigilPalette.InkMuted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -335,7 +332,7 @@ fun AlertsScreen(
         if (state.alerts.isEmpty()) {
             item {
                 Text(
-                    text = "No background monitors armed yet.",
+                    text = "No alerts yet. Add one above to track prices in the background.",
                     color = VigilPalette.InkMuted,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = VigilSpacing.lg, vertical = 20.dp),
@@ -364,13 +361,13 @@ private fun AlertMonitorRow(
     onDelete: () -> Unit,
 ) {
     val conditionText = when (alert.condition) {
-        GuardCondition.PRICE_BELOW -> "Below ${formatPriceUsd(alert.threshold)}"
-        GuardCondition.PRICE_ABOVE -> "Above ${formatPriceUsd(alert.threshold)}"
-        GuardCondition.RISK_ABOVE -> "Risk above ${alert.threshold.toInt()}"
+        GuardCondition.PRICE_BELOW -> "Drops below ${formatPriceUsd(alert.threshold)}"
+        GuardCondition.PRICE_ABOVE -> "Rises above ${formatPriceUsd(alert.threshold)}"
+        GuardCondition.RISK_ABOVE -> "Warn if liquidity or safety drops"
     }
     val statusLabel = when {
         alert.triggered -> "Triggered"
-        alert.active -> "Watching"
+        alert.active -> "Active"
         else -> "Paused"
     }
     val statusColor = when {
@@ -413,14 +410,9 @@ private fun AlertMonitorRow(
                     color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (alert.lastValue > 0.0) {
-                    val lastFmt = if (alert.condition == GuardCondition.RISK_ABOVE) {
-                        "Last score ${String.format(Locale.US, "%.0f", alert.lastValue)}"
-                    } else {
-                        "Last ${formatPriceUsd(alert.lastValue)}"
-                    }
+                if (alert.lastValue > 0.0 && alert.condition != GuardCondition.RISK_ABOVE) {
                     Text(
-                        text = lastFmt,
+                        text = "Currently ${formatPriceUsd(alert.lastValue)}",
                         color = VigilPalette.InkMuted,
                         style = MaterialTheme.typography.bodySmall,
                     )

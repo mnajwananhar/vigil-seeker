@@ -570,9 +570,23 @@ fun riskToneColor(level: RiskLevel): Color = when (level) {
 
 fun riskShortWord(level: RiskLevel): String = when (level) {
     RiskLevel.LOW -> "Safe"
-    RiskLevel.MODERATE -> "Watch"
-    RiskLevel.HIGH -> "High Risk"
-    RiskLevel.CRITICAL -> "Critical"
+    RiskLevel.MODERATE -> "Caution"
+    RiskLevel.HIGH -> "Risky"
+    RiskLevel.CRITICAL -> "High Risk"
+}
+
+fun riskHumanHeadline(level: RiskLevel): String = when (level) {
+    RiskLevel.LOW -> "Looks safe to trade"
+    RiskLevel.MODERATE -> "Trade with caution"
+    RiskLevel.HIGH -> "Risky token detected"
+    RiskLevel.CRITICAL -> "High scam risk"
+}
+
+fun riskHumanSummary(level: RiskLevel, liquidityUsd: Double): String = when (level) {
+    RiskLevel.LOW -> "Strong liquidity (${formatCompactUsd(liquidityUsd)}) and clean on-chain checks."
+    RiskLevel.MODERATE -> "Pool is newer or thinner (${formatCompactUsd(liquidityUsd)}). Check holders before buying."
+    RiskLevel.HIGH -> "Thin liquidity (${formatCompactUsd(liquidityUsd)}) or heavy selling pressure right now."
+    RiskLevel.CRITICAL -> "Very low liquidity (${formatCompactUsd(liquidityUsd)}) and severe rug-pull warning signs."
 }
 
 fun formatPriceUsd(price: Double): String {

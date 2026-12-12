@@ -79,7 +79,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 .putBoolean("skr_up", skrChg >= 0)
                 .putString(
                     "top_risk",
-                    riskiest?.let { "Watch ${it.symbol} (Safety ${it.healthScore})" } ?: "Monitoring Solana DEX",
+                    riskiest?.let { "Watch ${it.symbol}: high risk right now" } ?: "Tracking Solana prices live",
                 )
                 .putString("posture", posture)
                 .apply()
@@ -112,7 +112,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             val skrChgVal = market.skrChange24h ?: 0.0
             val skrChange = "${formatSignedPct(skrChgVal)} 24h"
             val skrUp = skrChgVal >= 0
-            val topRisk = riskiest?.let { "Watch ${it.symbol} (Safety ${it.healthScore})" } ?: "Monitoring Solana DEX"
+            val topRisk = riskiest?.let { "Watch ${it.symbol}: high risk right now" } ?: "Tracking Solana prices live"
 
             ids.forEach { widgetId ->
                 mgr.updateAppWidget(

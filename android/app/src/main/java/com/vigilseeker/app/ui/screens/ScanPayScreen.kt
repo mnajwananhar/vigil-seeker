@@ -85,13 +85,13 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 private enum class ScanPayMode(val label: String) {
-    SCAN("Optical Scan"),
-    PAY("Tap & Pay"),
+    SCAN("Scan QR"),
+    PAY("Pay & Receive"),
 }
 
 private enum class PayDirection(val label: String) {
-    REQUEST("Receive QR"),
-    SEND("Send SOL"),
+    REQUEST("Receive"),
+    SEND("Send"),
 }
 
 @Composable
@@ -107,7 +107,6 @@ fun ScanPayScreen(
     var payDir by remember { mutableStateOf(PayDirection.REQUEST) }
     var manualInput by remember { mutableStateOf("") }
 
-    // Fiat & token FX converter state
     var selectedCurrency by remember { mutableStateOf("USD") }
     var selectedTokenSymbol by remember { mutableStateOf("SOL") }
     var fiatInput by remember { mutableStateOf("15") }
@@ -126,7 +125,6 @@ fun ScanPayScreen(
         hasCameraPermission = granted
     }
 
-    // Automatically switch to Send view when a Solana Pay QR or .skr draft arrives
     LaunchedEffect(state.activePayDraft) {
         state.activePayDraft?.let { draft ->
             mode = ScanPayMode.PAY
@@ -151,7 +149,6 @@ fun ScanPayScreen(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = VigilSpacing.bottomDockClearance),
     ) {
-        // Header + Underline Mode Switcher
         item {
             Column(
                 modifier = Modifier
@@ -165,7 +162,7 @@ fun ScanPayScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Audit any token QR or settle with live CoinGecko FX",
+                    text = "Scan a coin QR to check safety, or pay in local currency",
                     color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -200,18 +197,17 @@ fun ScanPayScreen(
         }
 
         if (mode == ScanPayMode.SCAN) {
-            // Live CameraX Optical Viewfinder framed by Signature Aperture Brackets
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = VigilSpacing.lg, vertical = VigilSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(1.18f)
+                            .aspectRatio(1.12f)
                             .clip(RoundedCornerShape(VigilRadius.lg))
                             .background(VigilPalette.SurfaceLow),
                         contentAlignment = Alignment.Center,
@@ -234,12 +230,12 @@ fun ScanPayScreen(
                                     modifier = Modifier.size(36.dp),
                                 )
                                 Text(
-                                    text = "Camera Scanner Ready",
+                                    text = "Camera Scanner",
                                     color = VigilPalette.InkPrimary,
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    text = "Point at any Solana token QR or Solana Pay invoice for instant audit or checkout",
+                                    text = "Allow camera access to scan coin QRs or Solana payment codes",
                                     color = VigilPalette.InkSecondary,
                                     style = MaterialTheme.typography.bodySmall,
                                     textAlign = TextAlign.Center,
@@ -252,7 +248,7 @@ fun ScanPayScreen(
                                         .clickable { permissionLauncher.launch(Manifest.permission.CAMERA) },
                                 ) {
                                     Text(
-                                        text = "Enable Camera",
+                                        text = "Allow Camera",
                                         color = VigilPalette.OnVolt,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
@@ -261,15 +257,13 @@ fun ScanPayScreen(
                                 }
                             }
                         }
-
-                        // Signature Signal Volt Aperture Brackets overlaid cleanly on viewport
                         ApertureOverlayBrackets(modifier = Modifier.fillMaxSize())
                     }
 
-                    // Paste Mint / .skr / Solana Pay URI Bar
+                    // Paste any token address, .skr name, or payment link
                     Surface(
                         color = VigilPalette.SurfaceLow,
-                        shape = RoundedCornerShape(VigilRadius.md),
+                        shape = RoundedCornerShape(VigilRadius.full),
                         border = BorderStroke(1.dp, VigilPalette.Hairline),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -279,12 +273,12 @@ fun ScanPayScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 14.dp),
+                                .padding(start = 16.dp, end = 8.dp),
                         ) {
                             Box(modifier = Modifier.weight(1f)) {
                                 if (manualInput.isEmpty()) {
                                     Text(
-                                        text = "Paste mint, .skr name, or solana: URI",
+                                        text = "Paste coin address or .skr name",
                                         color = VigilPalette.InkMuted,
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 1,
@@ -302,65 +296,69 @@ fun ScanPayScreen(
                                     cursorBrush = SolidColor(VigilPalette.Volt),
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                                     keyboardActions = KeyboardActions(
-                                        onGo = {
-                                            if (manualInput.isNotBlank()) onScannedText(manualInput)
-                                        },
+                                        onGo = { if (manualInput.isNotBlank()) onScannedText(manualInput) },
                                     ),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Inspect",
+                            Surface(
                                 color = VigilPalette.Volt,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
+                                shape = RoundedCornerShape(VigilRadius.full),
                                 modifier = Modifier
-                                    .clickable {
-                                        if (manualInput.isNotBlank()) onScannedText(manualInput)
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                            )
+                                    .clip(RoundedCornerShape(VigilRadius.full))
+                                    .clickable { if (manualInput.isNotBlank()) onScannedText(manualInput) },
+                            ) {
+                                Text(
+                                    text = "Check",
+                                    color = VigilPalette.OnVolt,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
                         }
                     }
 
-                    // Instant Hardware Preset Actions (useful on Emulator & Seeker demo)
-                    Text(
-                        text = "Quick Optical Targets",
-                        color = VigilPalette.InkMuted,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                        QuickScanActionRow(
-                            title = "Audit Jupiter (JUP)",
-                            subtitle = "Mint & Freeze authority check + Top 10 Whales",
-                            onClick = { onScannedText("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN") },
+                    // Compact horizontal quick-check chips (clean consumer UX!)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Try a quick check",
+                            color = VigilPalette.InkMuted,
+                            style = MaterialTheme.typography.labelMedium,
                         )
-                        QuickScanActionRow(
-                            title = "Audit Bonk (BONK)",
-                            subtitle = "7D Holder Growth + Live DEX whale swaps",
-                            onClick = { onScannedText("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263") },
-                        )
-                        QuickScanActionRow(
-                            title = "Sample Payment Request",
-                            subtitle = "Preview live FX settlement from QR invoice",
-                            onClick = {
-                                onScannedText("solana:86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY?amount=0.15&label=Seeker+Coffee&message=Latte")
-                            },
-                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                QuickChip("Check JUP") {
+                                    onScannedText("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN")
+                                }
+                            }
+                            item {
+                                QuickChip("Check BONK") {
+                                    onScannedText("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263")
+                                }
+                            }
+                            item {
+                                QuickChip("Check SKR") {
+                                    onScannedText("SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3")
+                                }
+                            }
+                            item {
+                                QuickChip("Sample Pay Request") {
+                                    onScannedText("solana:86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY?amount=0.15&label=Seeker+Coffee&message=Latte")
+                                }
+                            }
+                        }
                     }
                 }
             }
         } else {
-            // Tap-to-Pay / Receive QR + Live Multi-Fiat CoinGecko FX Engine
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = VigilSpacing.lg, vertical = VigilSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    // Direction Switcher (Receive QR | Send SOL)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -389,7 +387,6 @@ fun ScanPayScreen(
                         }
                     }
 
-                    // Fiat Currency Strip (USD, IDR, EUR, JPY, SGD, GBP)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(state.fxRates.currencies) { cur ->
                             val selected = selectedCurrency.equals(cur, ignoreCase = true)
@@ -415,7 +412,7 @@ fun ScanPayScreen(
                         }
                     }
 
-                    // Editorial Fiat Amount Input + Live CoinGecko Conversion Output
+                    // Live CoinGecko Fiat -> Crypto Converter
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -424,7 +421,7 @@ fun ScanPayScreen(
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 18.dp)) {
                             Text(
-                                text = "Amount in $selectedCurrency",
+                                text = "Amount ($selectedCurrency)",
                                 color = VigilPalette.InkMuted,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -449,7 +446,6 @@ fun ScanPayScreen(
                             HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                             Spacer(Modifier.height(10.dp))
 
-                            // Live CoinGecko Multi-Token Rate Selector
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -457,7 +453,7 @@ fun ScanPayScreen(
                             ) {
                                 Column {
                                     Text(
-                                        text = "Settles as",
+                                        text = "Equals",
                                         color = VigilPalette.InkMuted,
                                         style = MaterialTheme.typography.bodySmall,
                                     )
@@ -472,7 +468,7 @@ fun ScanPayScreen(
                                 if (tokenPriceInFiat > 0.0) {
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            text = "Live Rate",
+                                            text = "CoinGecko rate",
                                             color = VigilPalette.InkMuted,
                                             style = MaterialTheme.typography.bodySmall,
                                         )
@@ -524,7 +520,6 @@ fun ScanPayScreen(
                     }
 
                     if (payDir == PayDirection.REQUEST) {
-                        // Scannable Native Solana Pay QR Code + NFC Broadcast Ready
                         val receiveAddr = state.walletAddress ?: "86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY"
                         val solAmtForQr = if (selectedTokenSymbol == "SOL") convertedTokenAmt else {
                             val solFiat = fxTokens.firstOrNull { it.symbol == "SOL" }
@@ -536,8 +531,8 @@ fun ScanPayScreen(
                             QrCodeGenerator.buildSolanaPayUri(
                                 recipient = receiveAddr,
                                 amountSol = solAmtForQr,
-                                label = state.walletSkrDomain ?: "VIGIL Seeker Pay",
-                                message = "CoinGecko live FX quote",
+                                label = state.walletSkrDomain ?: "VIGIL Pay",
+                                message = "Live CoinGecko rate",
                             )
                         }
                         val qrBitmap = remember(payUri) { QrCodeGenerator.generateBitmap(payUri, 540) }
@@ -553,7 +548,7 @@ fun ScanPayScreen(
                             if (qrBitmap != null) {
                                 Box(
                                     modifier = Modifier
-                                        .size(180.dp)
+                                        .size(176.dp)
                                         .clip(RoundedCornerShape(VigilRadius.md))
                                         .background(Color.White)
                                         .padding(8.dp),
@@ -583,14 +578,14 @@ fun ScanPayScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = "Solana Pay QR & NFC Tap Ready",
+                                    text = "Ready for QR scan or NFC tap",
                                     color = VigilPalette.InkSecondary,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                         }
+                        Spacer(Modifier.height(16.dp))
                     } else {
-                        // Send SOL on Devnet via Seeker Connect + .skr Resolution
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Surface(
                                 color = VigilPalette.SurfaceLow,
@@ -609,7 +604,7 @@ fun ScanPayScreen(
                                     Box(modifier = Modifier.weight(1f)) {
                                         if (recipientInput.isEmpty()) {
                                             Text(
-                                                text = "Recipient .skr name or Solana address",
+                                                text = "Send to .skr name or wallet address",
                                                 color = VigilPalette.InkMuted,
                                                 style = MaterialTheme.typography.bodyMedium,
                                             )
@@ -634,7 +629,7 @@ fun ScanPayScreen(
                                         )
                                     } else if (recipientInput.lowercase().endsWith(".skr")) {
                                         Text(
-                                            text = "Resolve",
+                                            text = "Find",
                                             color = VigilPalette.Volt,
                                             style = MaterialTheme.typography.labelMedium,
                                             modifier = Modifier.clickable { onScannedText(recipientInput) },
@@ -689,7 +684,7 @@ fun ScanPayScreen(
                                         text = if (state.walletAddress != null) {
                                             "Send ${String.format(Locale.US, "%.4f", solToSend)} SOL"
                                         } else {
-                                            "Connect Wallet in Vault to Pay"
+                                            "Connect Wallet to Send"
                                         },
                                         color = if (state.walletAddress != null) VigilPalette.OnVolt else VigilPalette.InkPrimary,
                                         style = MaterialTheme.typography.labelLarge,
@@ -700,7 +695,7 @@ fun ScanPayScreen(
 
                             if (state.activePayDraft != null) {
                                 Text(
-                                    text = "Clear invoice",
+                                    text = "Clear request",
                                     color = VigilPalette.InkMuted,
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier
@@ -726,44 +721,21 @@ fun ScanPayScreen(
 }
 
 @Composable
-private fun QuickScanActionRow(
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    Column(
+private fun QuickChip(label: String, onClick: () -> Unit) {
+    Surface(
+        color = VigilPalette.SurfaceLow,
+        shape = RoundedCornerShape(VigilRadius.full),
+        border = BorderStroke(1.dp, VigilPalette.Hairline),
         modifier = Modifier
-            .fillMaxWidth()
+            .clip(RoundedCornerShape(VigilRadius.full))
             .clickable { onClick() },
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 13.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = VigilPalette.InkPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = VigilPalette.InkMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Icon(
-                painter = painterResource(R.drawable.ic_chevron_right),
-                contentDescription = null,
-                tint = VigilPalette.InkMuted,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+        Text(
+            text = label,
+            color = VigilPalette.InkPrimary,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+        )
     }
 }
 

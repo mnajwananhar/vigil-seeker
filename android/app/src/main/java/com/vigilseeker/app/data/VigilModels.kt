@@ -272,8 +272,8 @@ enum class DataSourceMode {
 }
 
 enum class VigilTab(val label: String) {
-    PULSE("Pulse"),
-    SCAN("Scan"),
+    PULSE("Markets"),
+    SCAN("Pay"),
     ALERTS("Alerts"),
-    VAULT("Vault"),
+    VAULT("Wallet"),
 }

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
+import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.SignedAttestation
 import com.vigilseeker.app.data.WalletHoldingXray
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
@@ -55,6 +56,7 @@ import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.formatCompactUsd
 import com.vigilseeker.app.ui.components.formatPriceUsd
 import com.vigilseeker.app.ui.components.formatTokenQuantity
+import com.vigilseeker.app.ui.components.riskShortWord
 import com.vigilseeker.app.ui.components.riskToneColor
 import com.vigilseeker.app.ui.components.shortAddress
 import com.vigilseeker.app.ui.theme.VigilFonts
@@ -84,7 +86,6 @@ fun VaultScreen(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = VigilSpacing.bottomDockClearance),
     ) {
-        // Clean Header + Settings Gear
         item {
             Row(
                 modifier = Modifier
@@ -95,12 +96,12 @@ fun VaultScreen(
             ) {
                 Column {
                     Text(
-                        text = "Vault",
+                        text = "Wallet",
                         color = VigilPalette.InkPrimary,
                         style = MaterialTheme.typography.headlineLarge,
                     )
                     Text(
-                        text = "Seeker Pass and Portfolio X-Ray",
+                        text = "Seeker Pass and wallet safety check",
                         color = VigilPalette.InkSecondary,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -137,7 +138,7 @@ fun VaultScreen(
             )
         }
 
-        // Wallet Action Strip (Clean consumer-facing controls — Devnet faucet tucked in Preferences)
+        // Clean Consumer Actions (Plain English — no developer jargon!)
         item {
             Row(
                 modifier = Modifier
@@ -146,7 +147,7 @@ fun VaultScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 VaultActionTile(
-                    label = "Pin Widget",
+                    label = "Widget",
                     iconRes = R.drawable.ic_action_widget,
                     accent = false,
                     modifier = Modifier.weight(1f),
@@ -154,14 +155,14 @@ fun VaultScreen(
                 )
                 if (state.walletAddress != null) {
                     VaultActionTile(
-                        label = "Sign Proof",
+                        label = "Sign",
                         iconRes = R.drawable.ic_check_circle,
                         accent = false,
                         modifier = Modifier.weight(1f),
                         onClick = onSignPortfolioAttestation,
                     )
                     VaultActionTile(
-                        label = "Stamp Audit",
+                        label = "Save Proof",
                         iconRes = R.drawable.ic_send,
                         accent = true,
                         modifier = Modifier.weight(1f),
@@ -171,7 +172,7 @@ fun VaultScreen(
             }
         }
 
-        // Portfolio X-Ray Scanner Section
+        // Plain-English Wallet Checker (Replaces "Portfolio X-Ray" / "Health Score 86"!)
         item {
             Column(
                 modifier = Modifier
@@ -185,21 +186,20 @@ fun VaultScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Portfolio X-Ray",
+                        text = "Check Any Wallet",
                         color = VigilPalette.InkPrimary,
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Text(
-                        text = "Mainnet via CoinGecko",
+                        text = "Live Solana holdings",
                         color = VigilPalette.InkMuted,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
 
-                // Wallet / .skr Address Input with clean right-edge fade before Scan CTA
                 Surface(
                     color = VigilPalette.SurfaceLow,
-                    shape = RoundedCornerShape(VigilRadius.md),
+                    shape = RoundedCornerShape(VigilRadius.full),
                     border = BorderStroke(1.dp, VigilPalette.Hairline),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -209,7 +209,7 @@ fun VaultScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 14.dp, end = 8.dp),
+                            .padding(start = 16.dp, end = 6.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -219,7 +219,7 @@ fun VaultScreen(
                         ) {
                             if (state.xrayInputAddress.isEmpty()) {
                                 Text(
-                                    text = "Solana address or .skr domain",
+                                    text = "Paste Solana address or .skr name",
                                     color = VigilPalette.InkMuted,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
@@ -239,11 +239,10 @@ fun VaultScreen(
                                     .fillMaxWidth()
                                     .padding(end = 18.dp),
                             )
-                            // Soft horizontal fade into SurfaceLow so long base58 never hard-slices mid-glyph
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .width(24.dp)
+                                    .width(28.dp)
                                     .fillMaxHeight()
                                     .background(
                                         Brush.horizontalGradient(
@@ -257,7 +256,9 @@ fun VaultScreen(
                             CircularProgressIndicator(
                                 color = VigilPalette.Volt,
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .size(18.dp),
                             )
                         } else {
                             Surface(
@@ -268,11 +269,11 @@ fun VaultScreen(
                                     .clickable { onRunXray() },
                             ) {
                                 Text(
-                                    text = "Scan",
+                                    text = "Check",
                                     color = VigilPalette.OnVolt,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                                 )
                             }
                         }
@@ -287,12 +288,14 @@ fun VaultScreen(
                     )
                 }
 
-                // Portfolio X-Ray Summary Metrics
+                // Plain-English Wallet Summary (ZERO cryptic "Health Score 86"!)
                 state.walletXray?.let { xray ->
-                    val healthTone = when {
-                        xray.portfolioHealthScore >= 80 -> VigilPalette.Safe
-                        xray.portfolioHealthScore >= 55 -> VigilPalette.Caution
-                        else -> VigilPalette.Danger
+                    val hasRisky = xray.highRiskCount > 0
+                    val statusTone = if (hasRisky) VigilPalette.Caution else VigilPalette.Safe
+                    val statusHeadline = when {
+                        xray.highRiskCount == 1 -> "1 Risky Coin"
+                        xray.highRiskCount > 1 -> "${xray.highRiskCount} Risky Coins"
+                        else -> "All Coins Safe"
                     }
                     Row(
                         modifier = Modifier
@@ -304,7 +307,7 @@ fun VaultScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Total Mainnet Value",
+                                text = "Total Balance",
                                 color = VigilPalette.InkMuted,
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -315,27 +318,29 @@ fun VaultScreen(
                                 style = MaterialTheme.typography.displayMedium,
                             )
                             Text(
-                                text = "${xray.tokenCount} priced assets",
+                                text = "${xray.tokenCount} coins found",
                                 color = VigilPalette.InkSecondary,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
-                                text = "Health Score",
+                                text = "Safety Check",
                                 color = VigilPalette.InkMuted,
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "${xray.portfolioHealthScore}",
-                                color = healthTone,
-                                style = MaterialTheme.typography.displayMedium,
+                                text = statusHeadline,
+                                color = statusTone,
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
                             )
                             Text(
-                                text = if (xray.highRiskCount > 0) "${xray.highRiskCount} flagged" else "Clean",
-                                color = if (xray.highRiskCount > 0) VigilPalette.Caution else VigilPalette.Safe,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "Tap a coin to inspect",
+                                color = VigilPalette.InkMuted,
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
                     }
@@ -343,22 +348,20 @@ fun VaultScreen(
             }
         }
 
-        // X-Ray Holdings Rows (tappable -> opens Deep Token Dossier)
         val holdings = state.walletXray?.holdings.orEmpty()
         if (holdings.isNotEmpty()) {
             items(holdings, key = { "hold_${it.mint}" }) { holding ->
-                HoldingXrayRow(
+                HoldingRow(
                     holding = holding,
                     onClick = { onInspectHoldingMint(holding.mint) },
                 )
             }
         }
 
-        // Signed Attestations & On-Chain Receipts
         if (state.attestations.isNotEmpty()) {
             item {
                 Text(
-                    text = "Recent On-Chain Activity",
+                    text = "Recent Receipts",
                     color = VigilPalette.InkPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(
@@ -394,32 +397,29 @@ private fun SeekerPassHeroCard(
     onDisconnect: () -> Unit,
     onRefreshWallet: () -> Unit,
 ) {
-    val connected = state.walletAddress != null
     val solDevnet = state.solBalanceDevnet ?: 0.0
     val usdEst = solDevnet * state.market.solPriceUsd
     val sgtStatus = when {
-        state.sgt.hasOnChainSgt -> "SGT Verified"
+        state.sgt.hasOnChainSgt -> "Seeker Verified"
         state.sgt.isSeekerHardware -> "Seeker Device"
-        state.sgt.previewModeEnabled -> "Seeker Tier"
-        connected -> "Standard Tier"
-        else -> "Disconnected"
+        state.sgt.previewModeEnabled -> "Seeker Member"
+        state.walletAddress != null -> "Connected"
+        else -> "Not Connected"
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = VigilSpacing.lg, vertical = VigilSpacing.xs)
-            .height(210.dp)
+            .height(206.dp)
             .clip(RoundedCornerShape(VigilRadius.lg)),
     ) {
-        // Machined CNC Titanium Plate Asset
         Image(
             painter = painterResource(R.drawable.card_seeker_pass_bg),
-            contentDescription = "Seeker Pass Hardware Plate",
+            contentDescription = "Seeker Pass",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        // Subtle readability scrim on left side
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -503,7 +503,7 @@ private fun SeekerPassHeroCard(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(
-                            text = "Sync",
+                            text = "Refresh",
                             color = VigilPalette.InkPrimary,
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.clickable { onRefreshWallet() },
@@ -525,7 +525,7 @@ private fun SeekerPassHeroCard(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Verify SGT, resolve .skr identity, sign risk proofs and send SOL",
+                        text = "Use your Seeker wallet to send SOL, verify safety checks, and link .skr names",
                         color = VigilPalette.InkSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -544,7 +544,7 @@ private fun SeekerPassHeroCard(
                         modifier = Modifier.padding(horizontal = 22.dp),
                     ) {
                         Text(
-                            text = if (state.isWalletBusy) "Connecting..." else "Connect via Seeker Connect",
+                            text = if (state.isWalletBusy) "Connecting..." else "Connect Wallet",
                             color = VigilPalette.OnVolt,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
@@ -572,20 +572,20 @@ private fun VaultActionTile(
             if (accent) VigilPalette.Volt.copy(alpha = 0.5f) else VigilPalette.Hairline,
         ),
         modifier = modifier
-            .height(48.dp)
+            .height(46.dp)
             .clip(RoundedCornerShape(VigilRadius.md))
             .clickable { onClick() },
     ) {
         Row(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
         ) {
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = null,
                 tint = if (accent) VigilPalette.Volt else VigilPalette.InkPrimary,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(15.dp),
             )
             Spacer(Modifier.width(6.dp))
             Text(
@@ -601,11 +601,12 @@ private fun VaultActionTile(
 }
 
 @Composable
-private fun HoldingXrayRow(
+private fun HoldingRow(
     holding: WalletHoldingXray,
     onClick: () -> Unit,
 ) {
     val safeTone = riskToneColor(holding.riskLevel)
+    val labelWord = if (holding.riskLevel == RiskLevel.LOW) "Safe" else riskShortWord(holding.riskLevel)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -617,7 +618,7 @@ private fun HoldingXrayRow(
                 .padding(horizontal = VigilSpacing.lg, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            VigilTokenAvatar(holding.symbol, holding.imageUrl, size = 36.dp)
+            VigilTokenAvatar(holding.symbol, holding.imageUrl, size = 38.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -640,10 +641,10 @@ private fun HoldingXrayRow(
                     style = MaterialTheme.typography.labelLarge,
                 )
                 Text(
-                    text = "Safety ${holding.healthScore}",
+                    text = labelWord,
                     color = safeTone,
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }
@@ -697,7 +698,7 @@ private fun AttestationRow(
                 )
                 if (record.explorerUrl != null) {
                     Text(
-                        text = "Explorer",
+                        text = "View tx",
                         color = VigilPalette.Volt,
                         style = MaterialTheme.typography.labelSmall,
                     )
