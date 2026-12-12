@@ -1,12 +1,16 @@
 import {
   fetchMarketOverview,
+  fetchMultiFiatFx,
   fetchMultiTokenMetrics,
+  fetchNewSolanaPools,
   fetchSolanaRadar,
   fetchTokenAudit,
+  fetchTokenizedStocks,
   searchSolanaPools,
 } from "./coingecko.js";
 import { assessPoolRisk } from "./riskEngine.js";
 import { setRuntimeEnv } from "./runtimeEnv.js";
+import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
 import {
   SGT_GROUP_ADDRESS,
   scanWalletPortfolioXray,
@@ -28,6 +32,7 @@ const CORS_HEADERS: Record<string, string> = {
 };
 
 const BASE58_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const ATTRIBUTION = "Market data by CoinGecko and GeckoTerminal";
 
 function jsonResponse(body: unknown, status = 200, cacheMaxAgeSec = 0): Response {
   const headers: Record<string, string> = {
@@ -68,10 +73,10 @@ export default {
           ok: true,
           service: "vigil-coingecko-proxy",
           runtime: "cloudflare-workers",
-          version: "2.1.0",
+          version: "3.0.0",
           tier: hasKey ? (rawTier === "pro" ? "pro" : "demo") : "public",
           sgtGroupAddress: SGT_GROUP_ADDRESS,
-          attribution: "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal",
+          attribution: ATTRIBUTION,
           timestamp: new Date().toISOString(),
         });
       }
@@ -112,6 +117,55 @@ export default {
         return jsonResponse(radar, 200, 30);
       }
 
+      if (path === "/api/v1/feed") {
+        const tab = (url.searchParams.get("tab") ?? "trending").toLowerCase();
+        if (tab === "new") {
+          const pools = await fetchNewSolanaPools();
+          return jsonResponse(
+            { tab: "new", pools, stocks: [], fetchedAt: new Date().toISOString(), attribution: ATTRIBUTION },
+            200,
+            30
+          );
+        }
+        if (tab === "stocks") {
+          const stocks = await fetchTokenizedStocks();
+          return jsonResponse(
+            { tab: "stocks", pools: [], stocks, fetchedAt: new Date().toISOString(), attribution: "Data by CoinGecko" },
+            200,
+            45
+          );
+        }
+        const radar = await fetchSolanaRadar();
+        return jsonResponse(
+          { tab: "trending", pools: radar.pools, stocks: [], fetchedAt: radar.fetchedAt, attribution: ATTRIBUTION },
+          200,
+          30
+        );
+      }
+
+      if (path === "/api/v1/fx") {
+        const fx = await fetchMultiFiatFx();
+        return jsonResponse(fx, 200, 30);
+      }
+
+      if (path === "/api/v1/skr/resolve") {
+        const name = (url.searchParams.get("name") ?? "").trim();
+        if (name.length < 1) {
+          return jsonResponse({ error: "Provide a .skr domain name" }, 400);
+        }
+        const resolved = await resolveSkrForward(name);
+        return jsonResponse(resolved, 200, 0);
+      }
+
+      if (path === "/api/v1/skr/reverse") {
+        const address = (url.searchParams.get("address") ?? "").trim();
+        if (!BASE58_ADDR.test(address)) {
+          return jsonResponse({ error: "Invalid Solana wallet address" }, 400);
+        }
+        const reversed = await resolveSkrReverse(address);
+        return jsonResponse(reversed, 200, 30);
+      }
+
       if (path === "/api/v1/search") {
         const q = (url.searchParams.get("q") ?? "").trim();
         if (q.length < 2) {
@@ -122,7 +176,7 @@ export default {
           {
             query: q,
             pools,
-            attribution: "On-chain DEX data provided by GeckoTerminal",
+            attribution: "On-chain DEX data by GeckoTerminal",
           },
           200,
           20
@@ -172,7 +226,7 @@ export default {
         return jsonResponse(
           {
             tokens,
-            attribution: "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal",
+            attribution: ATTRIBUTION,
           },
           200,
           30
@@ -186,7 +240,8 @@ export default {
           return jsonResponse({ error: "Invalid Solana base58 mint address" }, 400);
         }
         const rawTf = (url.searchParams.get("tf") ?? "24h").toLowerCase();
-        const tf: "1h" | "24h" | "7d" = rawTf === "1h" ? "1h" : rawTf === "7d" ? "7d" : "24h";
+        const tf: "1h" | "24h" | "7d" | "30d" =
+          rawTf === "1h" ? "1h" : rawTf === "7d" ? "7d" : rawTf === "30d" ? "30d" : "24h";
         const audit = await fetchTokenAudit(address, tf);
         return jsonResponse(audit, 200, 20);
       }

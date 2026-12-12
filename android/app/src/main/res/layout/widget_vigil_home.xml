@@ -15,9 +15,9 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:layout_marginEnd="7dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_marginEnd="8dp"
             android:contentDescription="VIGIL"
             android:src="@drawable/ic_vigil_logo" />
 
@@ -27,8 +27,9 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.08"
             android:text="VIGIL"
-            android:textColor="#0A0B0D"
+            android:textColor="#F4F6F9"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -36,19 +37,14 @@
             android:id="@+id/widget_posture"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/widget_badge_bg"
             android:fontFamily="sans-serif-medium"
-            android:paddingLeft="9dp"
-            android:paddingTop="3dp"
-            android:paddingRight="9dp"
-            android:paddingBottom="3dp"
             android:text="4 flagged"
-            android:textColor="#E11D48"
-            android:textSize="10sp"
+            android:textColor="#C8FF2E"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Band 1: Balanced 2-Column SOL + SKR Prices (Matched Visual Weight!) -->
+    <!-- Band 1: Balanced 2-Column SOL + SKR Live Spot -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -79,7 +75,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
                     android:text="SOL"
-                    android:textColor="#5B616E"
+                    android:textColor="#9AA5B5"
                     android:textSize="11sp" />
             </LinearLayout>
 
@@ -89,8 +85,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:fontFamily="sans-serif-medium"
-                android:text="$58.20"
-                android:textColor="#0A0B0D"
+                android:text="$57.71"
+                android:textColor="#F4F6F9"
                 android:textSize="20sp"
                 android:textStyle="bold" />
 
@@ -99,8 +95,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
-                android:text="-5.5% today"
-                android:textColor="#E11D48"
+                android:text="+1.2% today"
+                android:textColor="#34D399"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -129,7 +125,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
                     android:text="SKR"
-                    android:textColor="#5B616E"
+                    android:textColor="#9AA5B5"
                     android:textSize="11sp" />
             </LinearLayout>
 
@@ -139,8 +135,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:fontFamily="sans-serif-medium"
-                android:text="$0.00817"
-                android:textColor="#0A0B0D"
+                android:text="$0.0082"
+                android:textColor="#F4F6F9"
                 android:textSize="20sp"
                 android:textStyle="bold" />
 
@@ -149,14 +145,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
-                android:text="-5.2% today"
-                android:textColor="#E11D48"
+                android:text="+0.8% today"
+                android:textColor="#34D399"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Band 2: Clean Soft Rose Top-Risk Strip (Zero Dead Void!) -->
+    <!-- Band 2: Clean Top Risk Strip -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -177,8 +173,8 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
-            android:text="Top risk · DEADFRESH · Safety 28"
-            android:textColor="#BE123C"
+            android:text="Highest risk pool updated live"
+            android:textColor="#FB7185"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -201,8 +197,8 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="CoinGecko · GeckoTerminal"
-            android:textColor="#8A919E"
+            android:text="Data by CoinGecko"
+            android:textColor="#636E7F"
             android:textSize="10sp" />
 
         <TextView
@@ -214,7 +210,7 @@
             android:paddingTop="2dp"
             android:paddingBottom="2dp"
             android:text="Sync"
-            android:textColor="#0052FF"
+            android:textColor="#C8FF2E"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>

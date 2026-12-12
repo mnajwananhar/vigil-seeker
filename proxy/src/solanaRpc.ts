@@ -8,7 +8,7 @@ export const SGT_GROUP_ADDRESS = "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te";
 const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112";
-const ATTRIBUTION = "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal";
+const ATTRIBUTION = "Market data by CoinGecko and GeckoTerminal";
 
 function getMainnetRpcs(): string[] {
   const custom = getEnv("SOLANA_MAINNET_RPC_URL")?.trim();

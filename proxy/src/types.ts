@@ -69,6 +69,78 @@ export interface OhlcvPoint {
   close: number;
 }
 
+export interface GtScoreBreakdown {
+  pool: number;
+  transaction: number;
+  creation: number;
+  info: number;
+  holders: number;
+}
+
+export interface TokenSecurityInfo {
+  bannerImageUrl: string | null;
+  gtScore: number | null;
+  gtScoreDetails: GtScoreBreakdown | null;
+  mintAuthority: string;
+  freezeAuthority: string;
+  isHoneypot: string;
+  holdersCount: number | null;
+  top10HolderPct: number | null;
+  devHoldingPct: number | null;
+  twitterHandle: string | null;
+  telegramHandle: string | null;
+  websiteUrl: string | null;
+}
+
+export interface TopWhaleHolder {
+  rank: number;
+  address: string;
+  label: string | null;
+  percentage: number;
+  valueUsd: number;
+}
+
+export interface HolderGrowthPoint {
+  ts: string;
+  count: number;
+}
+
+export interface LiveTokenTrade {
+  id: string;
+  kind: "buy" | "sell";
+  usdAmount: number;
+  dex: string;
+  traderAddress: string;
+  timestamp: string;
+  txHash: string;
+}
+
+export interface TokenizedStockItem {
+  id: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  priceUsd: number;
+  priceChange24h: number;
+  marketCapUsd: number;
+  volume24hUsd: number;
+}
+
+export interface FxRatesResponse {
+  currencies: string[];
+  tokens: Array<{
+    coinId: string;
+    symbol: string;
+    name: string;
+    mint: string;
+    imageUrl: string | null;
+    prices: Record<string, number>;
+    change24hUsd: number;
+  }>;
+  updatedAt: string;
+  attribution: string;
+}
+
 export interface TokenAuditResponse {
   tokenAddress: string;
   symbol: string;
@@ -81,14 +153,20 @@ export interface TokenAuditResponse {
   totalLiquidityUsd: number;
   volume24hUsd: number;
   fdvUsd: number;
+  buys1h: number;
+  sells1h: number;
   riskScore: number;
   healthScore: number;
   riskLevel: RiskLevel;
   signals: RiskSignal[];
   topPools: PoolRadarItem[];
-  timeframe: "1h" | "24h" | "7d";
+  timeframe: "1h" | "24h" | "7d" | "30d";
   ohlcvClose: number[];
   ohlcvPoints: OhlcvPoint[];
+  security: TokenSecurityInfo | null;
+  topHolders: TopWhaleHolder[];
+  holdersChart: HolderGrowthPoint[];
+  recentTrades: LiveTokenTrade[];
   fetchedAt: string;
   attribution: string;
 }

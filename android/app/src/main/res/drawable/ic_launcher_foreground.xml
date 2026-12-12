@@ -3,10 +3,15 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Four optical viewfinder corner brackets -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,28L74.5,35.8V53C74.5,65.5 65.8,74.2 54,78.5C42.2,74.2 33.5,65.5 33.5,53V35.8L54,28Z" />
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#C8FF2E"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="square"
+        android:pathData="M27,36 L27,27 L36,27 M72,27 L81,27 L81,36 M81,72 L81,81 L72,81 M36,81 L27,81 L27,72" />
+    <!-- Aperture-V faceted prism mark -->
     <path
-        android:fillColor="#0052FF"
-        android:pathData="M43.8,45L49.2,45L54,58.6L58.8,45L64.2,45L56.7,65.4L51.3,65.4L43.8,45Z" />
+        android:fillColor="#C8FF2E"
+        android:pathData="M34,37 L52.5,51 L48.5,56.5 L34,37 Z M74,37 L55.5,51 L59.5,56.5 L74,37 Z M34,39 L52.8,63 L52.8,76 L34,39 Z M74,39 L55.2,63 L55.2,76 L74,39 Z" />
 </vector>

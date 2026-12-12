@@ -12,12 +12,11 @@ import java.net.URLEncoder
 import java.time.Instant
 
 /**
- * Fetches live CoinGecko & GeckoTerminal Solana market intelligence.
+ * Fetches live CoinGecko Analyst Pro & GeckoTerminal Solana market intelligence.
  *
  * Security Architecture: ZERO API keys are ever stored in this APK.
- * Calls route first through the configurable VIGIL backend proxy (holding any
- * CoinGecko Analyst/Demo key server-side) and fall back cleanly to keyless public
- * CoinGecko / GeckoTerminal endpoints when sideloaded standalone.
+ * All requests route through the hosted Cloudflare Workers proxy where COINGECKO_API_KEY
+ * is stored strictly as an encrypted server-side secret, with keyless public fallback.
  */
 class VigilApiClient {
 
@@ -27,23 +26,29 @@ class VigilApiClient {
         val sourceMode: DataSourceMode,
     )
 
+    data class FeedBundle(
+        val tab: FeedTab,
+        val pools: List<PoolRadarItem>,
+        val stocks: List<TokenizedStockItem>,
+    )
+
     companion object {
         const val DEFAULT_PROXY_URL = "https://vigil-coingecko-proxy.mnajwananhardej.workers.dev"
         private const val LOCALHOST_PROXY = "http://127.0.0.1:3001"
         private const val EMULATOR_HOST_PROXY = "http://10.0.2.2:3001"
         private const val COINGECKO_PUBLIC = "https://api.coingecko.com/api/v3"
         private const val GECKOTERMINAL_PUBLIC = "https://api.geckoterminal.com/api/v2"
-        private const val ATTRIBUTION =
-            "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal"
+        private const val ATTRIBUTION = "Data by CoinGecko and GeckoTerminal"
         private val PRIORITY_SPL_MINTS = setOf(
-            "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
-            "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
-            "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", // JUP
-            "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", // BONK
-            "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", // RAY
-            "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", // WIF
-            "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
-            "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+            "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+            "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+            "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+            "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+            "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+            "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
+            "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+            "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
         )
     }
 
@@ -60,7 +65,7 @@ class VigilApiClient {
     suspend fun loadRadar(proxyBaseUrl: String): RadarBundle = withContext(Dispatchers.IO) {
         for (proxy in candidateProxies(proxyBaseUrl)) {
             runCatching {
-                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 2_500 else 8_000
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 2_500 else 9_000
                 val raw = httpGet("$proxy/api/v1/radar", timeoutMs = timeout)
                 val json = JSONObject(raw)
                 val market = parseProxyMarket(json.getJSONObject("market"))
@@ -72,6 +77,98 @@ class VigilApiClient {
         val pools = fetchPublicTrendingPools()
         RadarBundle(market, pools, DataSourceMode.DIRECT_PUBLIC_FALLBACK)
     }
+
+    suspend fun loadFeed(proxyBaseUrl: String, tab: FeedTab): FeedBundle = withContext(Dispatchers.IO) {
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 3_000 else 10_000
+                val raw = httpGet("$proxy/api/v1/feed?tab=${tab.apiValue}", timeoutMs = timeout)
+                val j = JSONObject(raw)
+                val pools = parseProxyPools(j.optJSONArray("pools") ?: JSONArray())
+                val stocks = parseStocks(j.optJSONArray("stocks"))
+                return@withContext FeedBundle(tab, pools, stocks)
+            }
+        }
+        if (tab == FeedTab.NEW_POOLS) {
+            val raw = httpGet("$GECKOTERMINAL_PUBLIC/networks/solana/new_pools?include=base_token,dex&page=1", 10_000)
+            return@withContext FeedBundle(tab, parseGeckoTerminalPoolList(JSONObject(raw)), emptyList())
+        }
+        FeedBundle(tab, fetchPublicTrendingPools(), emptyList())
+    }
+
+    suspend fun loadFxRates(proxyBaseUrl: String): FxRatesBundle = withContext(Dispatchers.IO) {
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpGet("$proxy/api/v1/fx", timeoutMs = 8_000)
+                val j = JSONObject(raw)
+                val curArr = j.optJSONArray("currencies") ?: JSONArray()
+                val currencies = buildList {
+                    for (i in 0 until curArr.length()) add(curArr.getString(i))
+                }.ifEmpty { listOf("USD", "IDR", "EUR", "JPY", "SGD", "GBP") }
+                val tokArr = j.optJSONArray("tokens") ?: JSONArray()
+                val tokens = buildList {
+                    for (i in 0 until tokArr.length()) {
+                        val t = tokArr.getJSONObject(i)
+                        val pObj = t.optJSONObject("prices") ?: JSONObject()
+                        val priceMap = linkedMapOf<String, Double>()
+                        val keys = pObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            priceMap[k.uppercase()] = pObj.optDouble(k, 0.0)
+                        }
+                        add(
+                            FxTokenRate(
+                                coinId = t.optString("coinId"),
+                                symbol = t.optString("symbol"),
+                                name = t.optString("name"),
+                                mint = t.optString("mint"),
+                                imageUrl = cleanImageUrl(t.optString("imageUrl")),
+                                prices = priceMap,
+                                change24hUsd = t.optDouble("change24hUsd", 0.0),
+                            ),
+                        )
+                    }
+                }
+                return@withContext FxRatesBundle(
+                    currencies = currencies,
+                    tokens = tokens,
+                    updatedAt = j.optString("updatedAt", ""),
+                    attribution = j.optString("attribution", "Data by CoinGecko"),
+                )
+            }
+        }
+        FxRatesBundle()
+    }
+
+    suspend fun resolveSkrForward(proxyBaseUrl: String, name: String): SkrResolution =
+        withContext(Dispatchers.IO) {
+            val encoded = URLEncoder.encode(name.trim(), "UTF-8")
+            for (proxy in candidateProxies(proxyBaseUrl)) {
+                runCatching {
+                    val raw = httpGet("$proxy/api/v1/skr/resolve?name=$encoded", timeoutMs = 8_000)
+                    val j = JSONObject(raw)
+                    return@withContext SkrResolution(
+                        domain = j.optString("domain", name),
+                        address = if (j.isNull("address")) null else j.optString("address").takeIf { it.isNotBlank() },
+                        expiresAt = if (j.isNull("expiresAt")) null else j.optString("expiresAt"),
+                    )
+                }
+            }
+            SkrResolution(domain = name, address = null)
+        }
+
+    suspend fun resolveSkrReverse(proxyBaseUrl: String, address: String): String? =
+        withContext(Dispatchers.IO) {
+            val encoded = URLEncoder.encode(address.trim(), "UTF-8")
+            for (proxy in candidateProxies(proxyBaseUrl)) {
+                runCatching {
+                    val raw = httpGet("$proxy/api/v1/skr/reverse?address=$encoded", timeoutMs = 8_000)
+                    val j = JSONObject(raw)
+                    return@withContext if (j.isNull("domain")) null else j.optString("domain").takeIf { it.isNotBlank() }
+                }
+            }
+            null
+        }
 
     suspend fun searchPools(proxyBaseUrl: String, query: String): List<PoolRadarItem> =
         withContext(Dispatchers.IO) {
@@ -99,7 +196,6 @@ class VigilApiClient {
         val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
         val proxies = candidateProxies(proxyBaseUrl)
 
-        // 1. If a local developer proxy is configured, try its full /xray route first
         for (proxy in proxies.filter { it.startsWith("http://127.") || it.startsWith("http://10.0.2.2") }) {
             runCatching {
                 val raw = httpGet("$proxy/api/v1/wallet/$encoded/xray?network=$network", timeoutMs = 8_000)
@@ -108,9 +204,6 @@ class VigilApiClient {
             }
         }
 
-        // 2. Hybrid Device-RPC + Hosted CoinGecko Analyst Pro Proxy (/api/v1/market + /api/v1/tokens/multi)
-        // Reads SPL holdings directly from Solana RPC on device IP (no shared datacenter 429s) and
-        // prices/risk-audits every mint via our zero-key-in-APK CoinGecko Analyst Pro proxy.
         val rpc = SolanaRpcClient()
         val rpcUrl = if (network == "devnet") SolanaRpcClient.DEVNET_RPC else SolanaRpcClient.MAINNET_RPC
         val solBal = runCatching { rpc.getSolBalance(cleanAddr, rpcUrl) }.getOrDefault(0.0)
@@ -189,7 +282,7 @@ class VigilApiClient {
             )
         }
 
-        val topHoldings = holdings.sortedByDescending { it.valueUsd }.take(10)
+        val topHoldings = holdings.sortedByDescending { it.valueUsd }.take(12)
         val totalValueUsd = topHoldings.sumOf { it.valueUsd }
         val weightedHealth = if (totalValueUsd > 0.0) {
             kotlin.math.round(topHoldings.sumOf { it.healthScore * (it.valueUsd / totalValueUsd) }).toInt()
@@ -219,44 +312,6 @@ class VigilApiClient {
         )
     }
 
-    private fun parseWalletXrayResponse(
-        j: JSONObject,
-        cleanAddr: String,
-        network: String,
-    ): WalletXrayResult {
-        val arr = j.optJSONArray("holdings") ?: JSONArray()
-        val holdings = mutableListOf<WalletHoldingXray>()
-        for (i in 0 until arr.length()) {
-            val h = arr.getJSONObject(i)
-            holdings += WalletHoldingXray(
-                mint = h.optString("mint"),
-                symbol = h.optString("symbol", "TOKEN"),
-                name = h.optString("name", "Solana Token"),
-                imageUrl = cleanImageUrl(h.optString("imageUrl")),
-                balance = h.optDouble("balance", 0.0),
-                priceUsd = h.optDouble("priceUsd", 0.0),
-                valueUsd = h.optDouble("valueUsd", 0.0),
-                liquidityUsd = h.optDouble("liquidityUsd", 0.0),
-                riskScore = h.optInt("riskScore", 0),
-                healthScore = h.optInt("healthScore", 100),
-                riskLevel = parseRiskLevel(h.optString("riskLevel", "LOW")),
-                isNativeSol = h.optBoolean("isNativeSol", false),
-            )
-        }
-        return WalletXrayResult(
-            address = j.optString("address", cleanAddr),
-            network = j.optString("network", network),
-            solBalance = j.optDouble("solBalance", 0.0),
-            solValueUsd = j.optDouble("solValueUsd", 0.0),
-            totalValueUsd = j.optDouble("totalValueUsd", 0.0),
-            portfolioHealthScore = j.optInt("portfolioHealthScore", 100),
-            highRiskCount = j.optInt("highRiskCount", 0),
-            tokenCount = j.optInt("tokenCount", holdings.size),
-            holdings = holdings,
-            attribution = j.optString("attribution", ATTRIBUTION),
-        )
-    }
-
     suspend fun auditToken(
         proxyBaseUrl: String,
         tokenAddress: String,
@@ -266,7 +321,7 @@ class VigilApiClient {
         val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
         for (proxy in candidateProxies(proxyBaseUrl)) {
             runCatching {
-                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 5_000 else 10_000
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 6_000 else 12_000
                 val raw = httpGet(
                     "$proxy/api/v1/token/$encoded?tf=${timeframe.apiValue}",
                     timeoutMs = timeout,
@@ -286,6 +341,8 @@ class VigilApiClient {
                     totalLiquidityUsd = j.optDouble("totalLiquidityUsd", 0.0),
                     volume24hUsd = j.optDouble("volume24hUsd", 0.0),
                     fdvUsd = j.optDouble("fdvUsd", 0.0),
+                    buys1h = j.optInt("buys1h", 0),
+                    sells1h = j.optInt("sells1h", 0),
                     riskScore = j.optInt("riskScore", 0),
                     healthScore = j.optInt("healthScore", 100),
                     riskLevel = parseRiskLevel(j.optString("riskLevel", "LOW")),
@@ -294,6 +351,10 @@ class VigilApiClient {
                     timeframe = timeframe,
                     ohlcvClose = closeList,
                     ohlcvPoints = pts,
+                    security = parseSecurityInfo(j.optJSONObject("security")),
+                    topHolders = parseTopHolders(j.optJSONArray("topHolders")),
+                    holdersChart = parseHoldersChart(j.optJSONArray("holdersChart")),
+                    recentTrades = parseRecentTrades(j.optJSONArray("recentTrades")),
                     attribution = j.optString("attribution", ATTRIBUTION),
                 )
             }
@@ -323,6 +384,7 @@ class VigilApiClient {
                 val tfSpec = when (timeframe) {
                     ChartTimeframe.H1 -> "minute?aggregate=5&limit=14"
                     ChartTimeframe.D7 -> "hour?aggregate=4&limit=42"
+                    ChartTimeframe.D30 -> "day?aggregate=1&limit=30"
                     ChartTimeframe.H24 -> "hour?aggregate=1&limit=24"
                 }
                 val oRaw = httpGet(
@@ -368,6 +430,8 @@ class VigilApiClient {
             totalLiquidityUsd = totalLiq,
             volume24hUsd = vol24,
             fdvUsd = fdv,
+            buys1h = pools.sumOf { it.buys1h },
+            sells1h = pools.sumOf { it.sells1h },
             riskScore = assessment.riskScore,
             healthScore = assessment.healthScore,
             riskLevel = assessment.riskLevel,
@@ -377,6 +441,138 @@ class VigilApiClient {
             ohlcvClose = close,
             ohlcvPoints = ohlcvPoints,
             attribution = ATTRIBUTION,
+        )
+    }
+
+    private fun parseSecurityInfo(s: JSONObject?): TokenSecurityInfo? {
+        if (s == null) return null
+        val d = s.optJSONObject("gtScoreDetails")
+        val details = d?.let {
+            GtScoreBreakdown(
+                pool = it.optDouble("pool", 0.0),
+                transaction = it.optDouble("transaction", 0.0),
+                creation = it.optDouble("creation", 0.0),
+                info = it.optDouble("info", 0.0),
+                holders = it.optDouble("holders", 0.0),
+            )
+        }
+        return TokenSecurityInfo(
+            bannerImageUrl = cleanImageUrl(s.optString("bannerImageUrl")),
+            gtScore = if (s.isNull("gtScore")) null else s.optDouble("gtScore"),
+            gtScoreDetails = details,
+            mintAuthority = s.optString("mintAuthority", "unknown"),
+            freezeAuthority = s.optString("freezeAuthority", "unknown"),
+            isHoneypot = s.optString("isHoneypot", "unknown"),
+            holdersCount = if (s.isNull("holdersCount")) null else s.optLong("holdersCount"),
+            top10HolderPct = if (s.isNull("top10HolderPct")) null else s.optDouble("top10HolderPct"),
+            devHoldingPct = if (s.isNull("devHoldingPct")) null else s.optDouble("devHoldingPct"),
+            twitterHandle = if (s.isNull("twitterHandle")) null else s.optString("twitterHandle").takeIf { it.isNotBlank() },
+            telegramHandle = if (s.isNull("telegramHandle")) null else s.optString("telegramHandle").takeIf { it.isNotBlank() },
+            websiteUrl = if (s.isNull("websiteUrl")) null else s.optString("websiteUrl").takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun parseTopHolders(arr: JSONArray?): List<TopWhaleHolder> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<TopWhaleHolder>(arr.length())
+        for (i in 0 until arr.length()) {
+            val h = arr.optJSONObject(i) ?: continue
+            out += TopWhaleHolder(
+                rank = h.optInt("rank", i + 1),
+                address = h.optString("address"),
+                label = if (h.isNull("label")) null else h.optString("label").takeIf { it.isNotBlank() },
+                percentage = h.optDouble("percentage", 0.0),
+                valueUsd = h.optDouble("valueUsd", 0.0),
+            )
+        }
+        return out
+    }
+
+    private fun parseHoldersChart(arr: JSONArray?): List<HolderGrowthPoint> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<HolderGrowthPoint>(arr.length())
+        for (i in 0 until arr.length()) {
+            val pt = arr.optJSONObject(i) ?: continue
+            out += HolderGrowthPoint(
+                timestampIso = pt.optString("ts"),
+                count = pt.optLong("count", 0L),
+            )
+        }
+        return out
+    }
+
+    private fun parseRecentTrades(arr: JSONArray?): List<LiveTokenTrade> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<LiveTokenTrade>(arr.length())
+        for (i in 0 until arr.length()) {
+            val t = arr.optJSONObject(i) ?: continue
+            out += LiveTokenTrade(
+                id = t.optString("id"),
+                kind = t.optString("kind", "buy"),
+                usdAmount = t.optDouble("usdAmount", 0.0),
+                dex = t.optString("dex", "solana"),
+                traderAddress = t.optString("traderAddress"),
+                timestampIso = t.optString("timestamp"),
+                txHash = t.optString("txHash"),
+            )
+        }
+        return out
+    }
+
+    private fun parseStocks(arr: JSONArray?): List<TokenizedStockItem> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<TokenizedStockItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optJSONObject(i) ?: continue
+            out += TokenizedStockItem(
+                id = s.optString("id"),
+                symbol = s.optString("symbol"),
+                name = s.optString("name"),
+                imageUrl = cleanImageUrl(s.optString("imageUrl")),
+                priceUsd = s.optDouble("priceUsd", 0.0),
+                priceChange24h = s.optDouble("priceChange24h", 0.0),
+                marketCapUsd = s.optDouble("marketCapUsd", 0.0),
+                volume24hUsd = s.optDouble("volume24hUsd", 0.0),
+            )
+        }
+        return out
+    }
+
+    private fun parseWalletXrayResponse(
+        j: JSONObject,
+        cleanAddr: String,
+        network: String,
+    ): WalletXrayResult {
+        val arr = j.optJSONArray("holdings") ?: JSONArray()
+        val holdings = mutableListOf<WalletHoldingXray>()
+        for (i in 0 until arr.length()) {
+            val h = arr.getJSONObject(i)
+            holdings += WalletHoldingXray(
+                mint = h.optString("mint"),
+                symbol = h.optString("symbol", "TOKEN"),
+                name = h.optString("name", "Solana Token"),
+                imageUrl = cleanImageUrl(h.optString("imageUrl")),
+                balance = h.optDouble("balance", 0.0),
+                priceUsd = h.optDouble("priceUsd", 0.0),
+                valueUsd = h.optDouble("valueUsd", 0.0),
+                liquidityUsd = h.optDouble("liquidityUsd", 0.0),
+                riskScore = h.optInt("riskScore", 0),
+                healthScore = h.optInt("healthScore", 100),
+                riskLevel = parseRiskLevel(h.optString("riskLevel", "LOW")),
+                isNativeSol = h.optBoolean("isNativeSol", false),
+            )
+        }
+        return WalletXrayResult(
+            address = j.optString("address", cleanAddr),
+            network = j.optString("network", network),
+            solBalance = j.optDouble("solBalance", 0.0),
+            solValueUsd = j.optDouble("solValueUsd", 0.0),
+            totalValueUsd = j.optDouble("totalValueUsd", 0.0),
+            portfolioHealthScore = j.optInt("portfolioHealthScore", 100),
+            highRiskCount = j.optInt("highRiskCount", 0),
+            tokenCount = j.optInt("tokenCount", holdings.size),
+            holdings = holdings,
+            attribution = j.optString("attribution", ATTRIBUTION),
         )
     }
 
@@ -658,7 +854,7 @@ class VigilApiClient {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "VIGIL-Seeker-Android/2.0")
+            setRequestProperty("User-Agent", "VIGIL-Seeker-Android/5.0")
         }
         return try {
             val code = conn.responseCode

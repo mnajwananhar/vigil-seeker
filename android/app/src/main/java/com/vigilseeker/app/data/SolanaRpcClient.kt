@@ -22,10 +22,98 @@ class SolanaRpcClient {
     companion object {
         const val DEVNET_RPC = "https://api.devnet.solana.com"
         const val MAINNET_RPC = "https://api.mainnet-beta.solana.com"
+        const val SYSTEM_PROGRAM_ID = "11111111111111111111111111111111"
         const val MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
         const val SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         const val TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
         const val SGT_GROUP_ADDRESS = "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te"
+
+        /**
+         * Builds an unsigned Solana legacy transaction invoking SystemProgram.transfer
+         * plus an optional SPL Memo v2 receipt note. Ready for SeekerConnect.signAndSendTransactions.
+         */
+        fun buildSolTransferWithMemoTransaction(
+            feePayerBase58: String,
+            recipientBase58: String,
+            lamports: Long,
+            recentBlockhashBase58: String,
+            memoText: String? = null,
+        ): ByteArray {
+            val feePayer = Base58.decode(feePayerBase58)
+            val recipient = Base58.decode(recipientBase58)
+            val systemProgram = Base58.decode(SYSTEM_PROGRAM_ID)
+            val memoProgram = Base58.decode(MEMO_PROGRAM_ID)
+            val blockhash = Base58.decode(recentBlockhashBase58)
+            require(feePayer.size == 32 && recipient.size == 32 && blockhash.size == 32) {
+                "Invalid Solana public key or blockhash length"
+            }
+            require(lamports > 0L) { "Transfer amount must be positive" }
+
+            val sameRecipient = feePayer.contentEquals(recipient)
+            val includeMemo = !memoText.isNullOrBlank()
+            val out = ByteArrayOutputStream()
+
+            // 1. Signature section: 1 empty 64-byte signature slot for fee payer
+            writeCompactU16(out, 1)
+            out.write(ByteArray(64))
+
+            // 2. Message header
+            val readonlyUnsignedCount = if (includeMemo) 2 else 1
+            out.write(1) // numRequiredSignatures
+            out.write(0) // numReadonlySignedAccounts
+            out.write(readonlyUnsignedCount) // numReadonlyUnsignedAccounts
+
+            // 3. Static account keys: [feePayer, (recipient if distinct), SystemProgram, (MemoProgram)]
+            val keys = mutableListOf(feePayer)
+            val recipientIdx = if (sameRecipient) {
+                0
+            } else {
+                keys.add(recipient)
+                1
+            }
+            val systemIdx = keys.size
+            keys.add(systemProgram)
+            val memoIdx = if (includeMemo) {
+                val idx = keys.size
+                keys.add(memoProgram)
+                idx
+            } else -1
+
+            writeCompactU16(out, keys.size)
+            keys.forEach { out.write(it) }
+
+            // 4. Recent blockhash
+            out.write(blockhash)
+
+            // 5. Compiled instructions
+            val instructionCount = if (includeMemo) 2 else 1
+            writeCompactU16(out, instructionCount)
+
+            // Instruction 1: SystemProgram.Transfer (u32 LE = 2, u64 LE = lamports)
+            val transferData = ByteArray(12)
+            transferData[0] = 2
+            for (i in 0 until 8) {
+                transferData[4 + i] = ((lamports ushr (i * 8)) and 0xFFL).toByte()
+            }
+            out.write(systemIdx)
+            writeCompactU16(out, 2)
+            out.write(0)
+            out.write(recipientIdx)
+            writeCompactU16(out, transferData.size)
+            out.write(transferData)
+
+            // Instruction 2: Optional SPL Memo v2 receipt
+            if (includeMemo && memoText != null) {
+                val memoBytes = memoText.encodeToByteArray()
+                out.write(memoIdx)
+                writeCompactU16(out, 1)
+                out.write(0)
+                writeCompactU16(out, memoBytes.size)
+                out.write(memoBytes)
+            }
+
+            return out.toByteArray()
+        }
 
         /**
          * Builds an unsigned Solana legacy transaction invoking SPL Memo v2

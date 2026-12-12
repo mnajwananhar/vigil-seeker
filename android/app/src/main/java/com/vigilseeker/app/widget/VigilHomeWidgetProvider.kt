@@ -15,7 +15,8 @@ import com.vigilseeker.app.data.MarketOverview
 import com.vigilseeker.app.data.PoolRadarItem
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.VigilApiClient
-import com.vigilseeker.app.ui.components.Formatters
+import com.vigilseeker.app.ui.components.formatPriceUsd
+import com.vigilseeker.app.ui.components.formatSignedPct
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,21 +65,21 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             val riskiest = pools.maxByOrNull { it.riskScore }
             val highCount = pools.count { it.riskLevel == RiskLevel.HIGH || it.riskLevel == RiskLevel.CRITICAL }
             val posture = when {
-                highCount >= 5 -> "$highCount high-risk"
+                highCount >= 5 -> "$highCount high risk"
                 highCount >= 1 -> "$highCount flagged"
                 else -> "All calm"
             }
             val skrChg = market.skrChange24h ?: 0.0
             prefs.edit()
-                .putString("sol_price", Formatters.price(market.solPriceUsd))
-                .putString("sol_change", "${Formatters.pct(market.solChange24h)} today")
+                .putString("sol_price", formatPriceUsd(market.solPriceUsd))
+                .putString("sol_change", "${formatSignedPct(market.solChange24h)} 24h")
                 .putBoolean("sol_up", market.solChange24h >= 0)
-                .putString("skr_price", market.skrPriceUsd?.let { Formatters.price(it) } ?: "—")
-                .putString("skr_change", "${Formatters.pct(skrChg)} today")
+                .putString("skr_price", market.skrPriceUsd?.let { formatPriceUsd(it) } ?: "--")
+                .putString("skr_change", "${formatSignedPct(skrChg)} 24h")
                 .putBoolean("skr_up", skrChg >= 0)
                 .putString(
                     "top_risk",
-                    riskiest?.let { "Top risk · ${it.symbol} · Safety ${it.healthScore}" } ?: "Monitoring Solana DEX",
+                    riskiest?.let { "Watch ${it.symbol} (Safety ${it.healthScore})" } ?: "Monitoring Solana DEX",
                 )
                 .putString("posture", posture)
                 .apply()
@@ -100,18 +101,18 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             val riskiest = pools.maxByOrNull { it.riskScore }
             val highCount = pools.count { it.riskLevel == RiskLevel.HIGH || it.riskLevel == RiskLevel.CRITICAL }
             val posture = when {
-                highCount >= 5 -> "$highCount high-risk"
+                highCount >= 5 -> "$highCount high risk"
                 highCount >= 1 -> "$highCount flagged"
                 else -> "All calm"
             }
-            val solStr = Formatters.price(market.solPriceUsd)
-            val solChange = "${Formatters.pct(market.solChange24h)} today"
+            val solStr = formatPriceUsd(market.solPriceUsd)
+            val solChange = "${formatSignedPct(market.solChange24h)} 24h"
             val solUp = market.solChange24h >= 0
-            val skrStr = market.skrPriceUsd?.let { Formatters.price(it) } ?: "—"
+            val skrStr = market.skrPriceUsd?.let { formatPriceUsd(it) } ?: "--"
             val skrChgVal = market.skrChange24h ?: 0.0
-            val skrChange = "${Formatters.pct(skrChgVal)} today"
+            val skrChange = "${formatSignedPct(skrChgVal)} 24h"
             val skrUp = skrChgVal >= 0
-            val topRisk = riskiest?.let { "Top risk · ${it.symbol} · Safety ${it.healthScore}" } ?: "Monitoring Solana DEX"
+            val topRisk = riskiest?.let { "Watch ${it.symbol} (Safety ${it.healthScore})" } ?: "Monitoring Solana DEX"
 
             ids.forEach { widgetId ->
                 mgr.updateAppWidget(
@@ -125,14 +126,14 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             val prefs = context.getSharedPreferences("vigil_widget_cache", Context.MODE_PRIVATE)
             val views = buildViews(
                 context = context,
-                solStr = prefs.getString("sol_price", "$58.20") ?: "$58.20",
-                solChange = prefs.getString("sol_change", "-5.5% today") ?: "-5.5% today",
-                solUp = prefs.getBoolean("sol_up", false),
-                skrStr = prefs.getString("skr_price", "$0.00817") ?: "$0.00817",
-                skrChange = prefs.getString("skr_change", "-5.2% today") ?: "-5.2% today",
-                skrUp = prefs.getBoolean("skr_up", false),
-                topRisk = prefs.getString("top_risk", "Tap to open Markets") ?: "Tap to open Markets",
-                posture = prefs.getString("posture", "4 flagged") ?: "4 flagged",
+                solStr = prefs.getString("sol_price", "$57.71") ?: "$57.71",
+                solChange = prefs.getString("sol_change", "+0.4% 24h") ?: "+0.4% 24h",
+                solUp = prefs.getBoolean("sol_up", true),
+                skrStr = prefs.getString("skr_price", "$0.0082") ?: "$0.0082",
+                skrChange = prefs.getString("skr_change", "+0.2% 24h") ?: "+0.2% 24h",
+                skrUp = prefs.getBoolean("skr_up", true),
+                topRisk = prefs.getString("top_risk", "Tap to open Pulse") ?: "Tap to open Pulse",
+                posture = prefs.getString("posture", "Live sync") ?: "Live sync",
             )
             ids.forEach { mgr.updateAppWidget(it, views) }
         }
@@ -173,13 +174,13 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 setTextViewText(R.id.widget_sol_change, solChange)
                 setTextColor(
                     R.id.widget_sol_change,
-                    if (solUp) Color.parseColor("#00A854") else Color.parseColor("#E11D48"),
+                    if (solUp) Color.parseColor("#34D399") else Color.parseColor("#FB7185"),
                 )
                 setTextViewText(R.id.widget_skr_price, skrStr)
                 setTextViewText(R.id.widget_skr_change, skrChange)
                 setTextColor(
                     R.id.widget_skr_change,
-                    if (skrUp) Color.parseColor("#00A854") else Color.parseColor("#E11D48"),
+                    if (skrUp) Color.parseColor("#34D399") else Color.parseColor("#FB7185"),
                 )
                 setTextViewText(R.id.widget_top_risk, topRisk)
                 setTextViewText(R.id.widget_posture, posture)

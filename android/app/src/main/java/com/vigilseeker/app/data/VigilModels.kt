@@ -11,6 +11,13 @@ enum class ChartTimeframe(val apiValue: String, val label: String) {
     H1("1h", "1H"),
     H24("24h", "24H"),
     D7("7d", "7D"),
+    D30("30d", "30D"),
+}
+
+enum class FeedTab(val apiValue: String, val label: String) {
+    TRENDING("trending", "Trending"),
+    NEW_POOLS("new", "New Launches"),
+    STOCKS("stocks", "Stocks"),
 }
 
 data class OhlcvPoint(
@@ -52,6 +59,97 @@ data class PoolRadarItem(
     val imageUrl: String? = null,
 )
 
+data class TokenizedStockItem(
+    val id: String,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String? = null,
+    val priceUsd: Double,
+    val priceChange24h: Double,
+    val marketCapUsd: Double,
+    val volume24hUsd: Double,
+)
+
+data class FxTokenRate(
+    val coinId: String,
+    val symbol: String,
+    val name: String,
+    val mint: String,
+    val imageUrl: String? = null,
+    val prices: Map<String, Double>,
+    val change24hUsd: Double,
+)
+
+data class FxRatesBundle(
+    val currencies: List<String> = listOf("USD", "IDR", "EUR", "JPY", "SGD", "GBP"),
+    val tokens: List<FxTokenRate> = emptyList(),
+    val updatedAt: String = "",
+    val attribution: String = "Data by CoinGecko",
+)
+
+data class SkrResolution(
+    val domain: String,
+    val address: String?,
+    val expiresAt: String? = null,
+)
+
+data class SolanaPayDraft(
+    val recipientAddress: String,
+    val recipientDomain: String? = null,
+    val fiatCurrency: String = "USD",
+    val fiatAmount: Double = 10.0,
+    val tokenSymbol: String = "SOL",
+    val tokenAmount: Double = 0.0,
+    val label: String = "VIGIL Seeker Pay",
+    val memo: String = "",
+)
+
+data class GtScoreBreakdown(
+    val pool: Double,
+    val transaction: Double,
+    val creation: Double,
+    val info: Double,
+    val holders: Double,
+)
+
+data class TokenSecurityInfo(
+    val bannerImageUrl: String? = null,
+    val gtScore: Double? = null,
+    val gtScoreDetails: GtScoreBreakdown? = null,
+    val mintAuthority: String = "unknown",
+    val freezeAuthority: String = "unknown",
+    val isHoneypot: String = "unknown",
+    val holdersCount: Long? = null,
+    val top10HolderPct: Double? = null,
+    val devHoldingPct: Double? = null,
+    val twitterHandle: String? = null,
+    val telegramHandle: String? = null,
+    val websiteUrl: String? = null,
+)
+
+data class TopWhaleHolder(
+    val rank: Int,
+    val address: String,
+    val label: String? = null,
+    val percentage: Double,
+    val valueUsd: Double,
+)
+
+data class HolderGrowthPoint(
+    val timestampIso: String,
+    val count: Long,
+)
+
+data class LiveTokenTrade(
+    val id: String,
+    val kind: String, // "buy" or "sell"
+    val usdAmount: Double,
+    val dex: String,
+    val traderAddress: String,
+    val timestampIso: String,
+    val txHash: String,
+)
+
 data class MarketOverview(
     val solPriceUsd: Double = 0.0,
     val solChange24h: Double = 0.0,
@@ -69,7 +167,7 @@ data class MarketOverview(
     val jupImageUrl: String? = null,
     val bonkImageUrl: String? = null,
     val updatedAt: String = "",
-    val attribution: String = "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal",
+    val attribution: String = "Data by CoinGecko and GeckoTerminal",
 )
 
 data class TokenAuditResult(
@@ -84,6 +182,8 @@ data class TokenAuditResult(
     val totalLiquidityUsd: Double,
     val volume24hUsd: Double,
     val fdvUsd: Double,
+    val buys1h: Int = 0,
+    val sells1h: Int = 0,
     val riskScore: Int,
     val healthScore: Int,
     val riskLevel: RiskLevel,
@@ -92,6 +192,10 @@ data class TokenAuditResult(
     val timeframe: ChartTimeframe = ChartTimeframe.H24,
     val ohlcvClose: List<Double>,
     val ohlcvPoints: List<OhlcvPoint> = emptyList(),
+    val security: TokenSecurityInfo? = null,
+    val topHolders: List<TopWhaleHolder> = emptyList(),
+    val holdersChart: List<HolderGrowthPoint> = emptyList(),
+    val recentTrades: List<LiveTokenTrade> = emptyList(),
     val attribution: String,
 )
 
@@ -168,8 +272,8 @@ enum class DataSourceMode {
 }
 
 enum class VigilTab(val label: String) {
-    RADAR("Markets"),
-    PORTFOLIO("Wallet"),
-    GUARDS("Alerts"),
-    SEEKER("Seeker"),
+    PULSE("Pulse"),
+    SCAN("Scan"),
+    ALERTS("Alerts"),
+    VAULT("Vault"),
 }

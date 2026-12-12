@@ -1,6 +1,7 @@
 name = "vigil-coingecko-proxy"
 main = "src/worker.ts"
 compatibility_date = "2025-11-01"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 preview_urls = false
 

@@ -3,12 +3,16 @@ import cors from "cors";
 import express from "express";
 import {
   fetchMarketOverview,
+  fetchMultiFiatFx,
   fetchMultiTokenMetrics,
+  fetchNewSolanaPools,
   fetchSolanaRadar,
   fetchTokenAudit,
+  fetchTokenizedStocks,
   searchSolanaPools,
 } from "./coingecko.js";
 import { assessPoolRisk } from "./riskEngine.js";
+import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
 import {
   SGT_GROUP_ADDRESS,
   scanWalletPortfolioXray,
@@ -20,17 +24,18 @@ app.use(cors());
 app.use(express.json());
 
 const PORT = Number(process.env.PORT ?? 3001);
+const ATTRIBUTION = "Market data by CoinGecko and GeckoTerminal";
 
 app.get("/api/v1/health", (_req, res) => {
   res.json({
     ok: true,
     service: "vigil-coingecko-proxy",
-    version: "2.0.0",
+    version: "3.0.0",
     tier: process.env.COINGECKO_API_KEY
       ? (process.env.COINGECKO_TIER ?? "demo").toLowerCase()
       : "public",
     sgtGroupAddress: SGT_GROUP_ADDRESS,
-    attribution: "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal",
+    attribution: ATTRIBUTION,
     timestamp: new Date().toISOString(),
   });
 });
@@ -88,6 +93,75 @@ app.get("/api/v1/radar", async (_req, res) => {
   }
 });
 
+app.get("/api/v1/feed", async (req, res) => {
+  const tab = String(req.query.tab ?? "trending").toLowerCase();
+  try {
+    if (tab === "new") {
+      const pools = await fetchNewSolanaPools();
+      res.json({ tab: "new", pools, stocks: [], fetchedAt: new Date().toISOString(), attribution: ATTRIBUTION });
+      return;
+    }
+    if (tab === "stocks") {
+      const stocks = await fetchTokenizedStocks();
+      res.json({ tab: "stocks", pools: [], stocks, fetchedAt: new Date().toISOString(), attribution: "Data by CoinGecko" });
+      return;
+    }
+    const radar = await fetchSolanaRadar();
+    res.json({ tab: "trending", pools: radar.pools, stocks: [], fetchedAt: radar.fetchedAt, attribution: ATTRIBUTION });
+  } catch (err) {
+    res.status(502).json({
+      error: "Failed to fetch feed",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+app.get("/api/v1/fx", async (_req, res) => {
+  try {
+    const fx = await fetchMultiFiatFx();
+    res.json(fx);
+  } catch (err) {
+    res.status(502).json({
+      error: "Failed to fetch CoinGecko FX rates",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+app.get("/api/v1/skr/resolve", async (req, res) => {
+  const name = String(req.query.name ?? "").trim();
+  if (!name) {
+    res.status(400).json({ error: "Provide a .skr domain name" });
+    return;
+  }
+  try {
+    const resolved = await resolveSkrForward(name);
+    res.json(resolved);
+  } catch (err) {
+    res.status(502).json({
+      error: "Failed to resolve .skr domain",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+app.get("/api/v1/skr/reverse", async (req, res) => {
+  const address = String(req.query.address ?? "").trim();
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
+    res.status(400).json({ error: "Invalid Solana wallet address" });
+    return;
+  }
+  try {
+    const reversed = await resolveSkrReverse(address);
+    res.json(reversed);
+  } catch (err) {
+    res.status(502).json({
+      error: "Failed to reverse lookup .skr domain",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
 app.get("/api/v1/tokens/multi", async (req, res) => {
   const rawMints = String(req.query.mints ?? "").trim();
   const mints = rawMints
@@ -132,7 +206,7 @@ app.get("/api/v1/tokens/multi", async (req, res) => {
     });
     res.json({
       tokens,
-      attribution: "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal",
+      attribution: ATTRIBUTION,
     });
   } catch (err) {
     res.status(502).json({
@@ -149,7 +223,8 @@ app.get("/api/v1/token/:address", async (req, res) => {
     return;
   }
   const rawTf = String(req.query.tf ?? "24h").toLowerCase();
-  const tf: "1h" | "24h" | "7d" = rawTf === "1h" ? "1h" : rawTf === "7d" ? "7d" : "24h";
+  const tf: "1h" | "24h" | "7d" | "30d" =
+    rawTf === "1h" ? "1h" : rawTf === "7d" ? "7d" : rawTf === "30d" ? "30d" : "24h";
   try {
     const audit = await fetchTokenAudit(address, tf);
     res.json(audit);
@@ -172,7 +247,7 @@ app.get("/api/v1/search", async (req, res) => {
     res.json({
       query: q,
       pools,
-      attribution: "On-chain DEX data provided by GeckoTerminal",
+      attribution: "On-chain DEX data by GeckoTerminal",
     });
   } catch (err) {
     res.status(502).json({
@@ -212,5 +287,5 @@ app.get("/api/v1/wallet/:address/xray", async (req, res) => {
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`[VIGIL Proxy v2] Listening on http://0.0.0.0:${PORT}`);
+  console.log(`[VIGIL Proxy v3] Listening on http://0.0.0.0:${PORT}`);
 });

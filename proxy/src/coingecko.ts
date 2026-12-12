@@ -1,14 +1,20 @@
 import { assessPoolRisk, classifyRiskLevel } from "./riskEngine.js";
 import { getEnv } from "./runtimeEnv.js";
 import type {
+  FxRatesResponse,
+  HolderGrowthPoint,
+  LiveTokenTrade,
   MarketOverview,
   OhlcvPoint,
   PoolRadarItem,
   RadarResponse,
   TokenAuditResponse,
+  TokenSecurityInfo,
+  TokenizedStockItem,
+  TopWhaleHolder,
 } from "./types.js";
 
-const ATTRIBUTION = "Market data powered by CoinGecko · On-chain DEX data provided by GeckoTerminal";
+const ATTRIBUTION = "Market data by CoinGecko and GeckoTerminal";
 
 interface CacheEntry<T> {
   value: T;
@@ -29,7 +35,7 @@ async function fetchJson<T>(url: string, headers: Record<string, string> = {}): 
   const res = await fetch(url, {
     headers: {
       Accept: "application/json",
-      "User-Agent": "VIGIL-Seeker-Proxy/2.0",
+      "User-Agent": "VIGIL-Seeker-Proxy/3.0",
       ...headers,
     },
     signal: AbortSignal.timeout(12_000),
@@ -109,6 +115,12 @@ function resolveLogoUrl(rawUrl: unknown, tokenAddress: string): string | null {
 function toNum(v: unknown, fallback = 0): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function toNullableNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
 }
 
 function synthSparkline(currentPrice: number, change24h: number, change1h: number, change5m: number): number[] {
@@ -287,6 +299,122 @@ export async function fetchSolanaRadar(): Promise<RadarResponse> {
   };
 }
 
+export async function fetchNewSolanaPools(): Promise<PoolRadarItem[]> {
+  const { data } = await withCache<PoolRadarItem[]>("solana_new_pools", async () => {
+    const req = buildOnchainRequest("/networks/solana/new_pools?include=base_token,dex&page=1");
+    const json = await fetchJson<{ data?: RawGtResource[]; included?: RawGtResource[] }>(
+      req.url,
+      req.headers
+    );
+    const includedTokens = new Map<string, RawGtResource>();
+    const includedDexes = new Map<string, RawGtResource>();
+    for (const item of json.included ?? []) {
+      if (item.type === "token") includedTokens.set(item.id, item);
+      if (item.type === "dex") includedDexes.set(item.id, item);
+    }
+    return (json.data ?? [])
+      .slice(0, 18)
+      .map((p) => parsePoolResource(p, includedTokens, includedDexes));
+  });
+  return data;
+}
+
+export async function fetchTokenizedStocks(): Promise<TokenizedStockItem[]> {
+  const { data } = await withCache<TokenizedStockItem[]>("tokenized_stocks", async () => {
+    const req = buildCoinGeckoRequest(
+      "/coins/markets?vs_currency=usd&category=tokenized-stock&order=volume_desc&per_page=18&page=1&price_change_percentage=24h"
+    );
+    const list = await fetchJson<Array<Record<string, any>>>(req.url, req.headers);
+    return (list ?? []).map((item) => ({
+      id: String(item.id ?? ""),
+      symbol: String(item.symbol ?? "").toUpperCase(),
+      name: String(item.name ?? ""),
+      imageUrl: typeof item.image === "string" ? item.image : null,
+      priceUsd: toNum(item.current_price),
+      priceChange24h: toNum(item.price_change_percentage_24h),
+      marketCapUsd: toNum(item.market_cap),
+      volume24hUsd: toNum(item.total_volume),
+    }));
+  });
+  return data;
+}
+
+const FX_TOKEN_CATALOG = [
+  {
+    coinId: "solana",
+    symbol: "SOL",
+    name: "Solana",
+    mint: "So11111111111111111111111111111111111111112",
+    imageUrl: "https://coin-images.coingecko.com/coins/images/4128/large/solana.png",
+  },
+  {
+    coinId: "usd-coin",
+    symbol: "USDC",
+    name: "USD Coin",
+    mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    imageUrl: "https://coin-images.coingecko.com/coins/images/6319/large/usdc.png",
+  },
+  {
+    coinId: "jupiter-exchange-solana",
+    symbol: "JUP",
+    name: "Jupiter",
+    mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+    imageUrl: "https://coin-images.coingecko.com/coins/images/34188/large/jup.png",
+  },
+  {
+    coinId: "seeker",
+    symbol: "SKR",
+    name: "Seeker",
+    mint: "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3",
+    imageUrl: "https://dd.dexscreener.com/ds-data/tokens/solana/SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3.png",
+  },
+  {
+    coinId: "bonk",
+    symbol: "BONK",
+    name: "Bonk",
+    mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+    imageUrl: "https://coin-images.coingecko.com/coins/images/28600/large/bonk.jpg",
+  },
+];
+
+const FX_CURRENCIES = ["usd", "idr", "eur", "jpy", "sgd", "gbp"];
+
+export async function fetchMultiFiatFx(): Promise<FxRatesResponse> {
+  const { data } = await withCache<FxRatesResponse>("multi_fiat_fx", async () => {
+    const ids = FX_TOKEN_CATALOG.map((t) => t.coinId).join(",");
+    const vs = FX_CURRENCIES.join(",");
+    const req = buildCoinGeckoRequest(
+      `/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=${encodeURIComponent(vs)}&include_24hr_change=true`
+    );
+    const json = await fetchJson<Record<string, Record<string, number>>>(req.url, req.headers);
+
+    const tokens = FX_TOKEN_CATALOG.map((t) => {
+      const row = json[t.coinId] ?? {};
+      const prices: Record<string, number> = {};
+      for (const cur of FX_CURRENCIES) {
+        prices[cur] = toNum(row[cur]);
+      }
+      return {
+        coinId: t.coinId,
+        symbol: t.symbol,
+        name: t.name,
+        mint: t.mint,
+        imageUrl: t.imageUrl,
+        prices,
+        change24hUsd: toNum(row.usd_24h_change),
+      };
+    });
+
+    return {
+      currencies: FX_CURRENCIES.map((c) => c.toUpperCase()),
+      tokens,
+      updatedAt: new Date().toISOString(),
+      attribution: ATTRIBUTION,
+    };
+  });
+  return data;
+}
+
 async function fetchCoinGeckoSimplePrice(coinId: string): Promise<number | null> {
   try {
     const { data } = await withCache<number | null>(`cg_spot_${coinId}`, async () => {
@@ -301,19 +429,155 @@ async function fetchCoinGeckoSimplePrice(coinId: string): Promise<number | null>
   }
 }
 
+async function fetchTokenSecurityInfo(tokenAddress: string): Promise<TokenSecurityInfo | null> {
+  try {
+    const req = buildOnchainRequest(`/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/info`);
+    const json = await fetchJson<{ data?: RawGtResource }>(req.url, req.headers);
+    const a = json.data?.attributes;
+    if (!a) return null;
+
+    const details = a.gt_score_details;
+    const gtScoreDetails =
+      details && typeof details === "object"
+        ? {
+            pool: toNum(details.pool),
+            transaction: toNum(details.transaction),
+            creation: toNum(details.creation),
+            info: toNum(details.info),
+            holders: toNum(details.holders),
+          }
+        : null;
+
+    const websites: unknown[] = Array.isArray(a.websites) ? a.websites : [];
+    const firstWebsite =
+      websites.find((w) => typeof w === "string" && w.startsWith("http")) as string | undefined;
+
+    return {
+      bannerImageUrl:
+        typeof a.banner_image_url === "string" && a.banner_image_url.startsWith("http")
+          ? a.banner_image_url
+          : null,
+      gtScore: toNullableNum(a.gt_score),
+      gtScoreDetails,
+      mintAuthority: typeof a.mint_authority === "string" ? a.mint_authority : "unknown",
+      freezeAuthority: typeof a.freeze_authority === "string" ? a.freeze_authority : "unknown",
+      isHoneypot: typeof a.is_honeypot === "string" ? a.is_honeypot : "unknown",
+      holdersCount: toNullableNum(a.holders?.count),
+      top10HolderPct: toNullableNum(a.holders?.distribution_percentage?.top_10),
+      devHoldingPct: toNullableNum(a.developer_holding_percentage),
+      twitterHandle: typeof a.twitter_handle === "string" && a.twitter_handle ? a.twitter_handle : null,
+      telegramHandle: typeof a.telegram_handle === "string" && a.telegram_handle ? a.telegram_handle : null,
+      websiteUrl: firstWebsite ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchTokenTopHolders(tokenAddress: string): Promise<TopWhaleHolder[]> {
+  try {
+    const req = buildOnchainRequest(
+      `/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/top_holders`
+    );
+    const json = await fetchJson<{
+      data?: { attributes?: { holders?: Array<Record<string, any>> } };
+    }>(req.url, req.headers);
+    const raw = json.data?.attributes?.holders ?? [];
+    return raw.slice(0, 10).map((h, idx) => ({
+      rank: toNum(h.rank, idx + 1),
+      address: String(h.address ?? ""),
+      label: typeof h.label === "string" && h.label.trim() ? h.label.trim() : null,
+      percentage: toNum(h.percentage),
+      valueUsd: toNum(h.value),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchTokenHoldersChart(tokenAddress: string): Promise<HolderGrowthPoint[]> {
+  try {
+    const req = buildOnchainRequest(
+      `/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/holders_chart?days=7`
+    );
+    const json = await fetchJson<{
+      data?: { attributes?: { token_holders_list?: Array<[string, number]> } };
+    }>(req.url, req.headers);
+    const list = json.data?.attributes?.token_holders_list ?? [];
+    if (list.length === 0) return [];
+    // Downsample evenly to <= 28 points for smooth mobile chart rendering
+    const step = Math.max(1, Math.floor(list.length / 28));
+    const sampled: HolderGrowthPoint[] = [];
+    for (let i = 0; i < list.length; i += step) {
+      const row = list[i];
+      if (row && typeof row[0] === "string" && Number.isFinite(Number(row[1]))) {
+        sampled.push({ ts: row[0], count: Number(row[1]) });
+      }
+    }
+    const last = list[list.length - 1];
+    if (last && sampled[sampled.length - 1]?.ts !== last[0]) {
+      sampled.push({ ts: last[0], count: Number(last[1]) });
+    }
+    return sampled;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchTokenRecentTrades(tokenAddress: string): Promise<LiveTokenTrade[]> {
+  try {
+    const req = buildOnchainRequest(
+      `/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/trades?trade_volume_in_usd_greater_than=100`
+    );
+    let json = await fetchJson<{ data?: RawGtResource[] }>(req.url, req.headers);
+    let rows = json.data ?? [];
+    if (rows.length === 0) {
+      const fallbackReq = buildOnchainRequest(
+        `/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/trades`
+      );
+      json = await fetchJson<{ data?: RawGtResource[] }>(fallbackReq.url, fallbackReq.headers);
+      rows = json.data ?? [];
+    }
+    return rows.slice(0, 16).map((item) => {
+      const a = item.attributes ?? {};
+      const toAddr = String(a.to_token_address ?? "");
+      const fromAddr = String(a.from_token_address ?? "");
+      let kind: "buy" | "sell" = String(a.kind).toLowerCase() === "buy" ? "buy" : "sell";
+      if (toAddr === tokenAddress) kind = "buy";
+      else if (fromAddr === tokenAddress) kind = "sell";
+      return {
+        id: item.id,
+        kind,
+        usdAmount: toNum(a.volume_in_usd),
+        dex: String(a.pool_dex ?? "solana"),
+        traderAddress: String(a.tx_from_address ?? ""),
+        timestamp: String(a.block_timestamp ?? ""),
+        txHash: String(a.tx_hash ?? ""),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchTokenAudit(
   tokenAddress: string,
-  timeframe: "1h" | "24h" | "7d" = "24h"
+  timeframe: "1h" | "24h" | "7d" | "30d" = "24h"
 ): Promise<TokenAuditResponse> {
   const clean = tokenAddress.trim();
   const { data } = await withCache<TokenAuditResponse>(`token_audit_${clean}_${timeframe}`, async () => {
     const req = buildOnchainRequest(
       `/networks/solana/tokens/${encodeURIComponent(clean)}?include=top_pools`
     );
-    const json = await fetchJson<{ data?: RawGtResource; included?: RawGtResource[] }>(
-      req.url,
-      req.headers
-    );
+    // Fire base token + all Analyst Pro deep intelligence calls in parallel
+    const [json, security, topHolders, holdersChart, recentTrades] = await Promise.all([
+      fetchJson<{ data?: RawGtResource; included?: RawGtResource[] }>(req.url, req.headers),
+      fetchTokenSecurityInfo(clean),
+      fetchTokenTopHolders(clean),
+      fetchTokenHoldersChart(clean),
+      fetchTokenRecentTrades(clean),
+    ]);
+
     const tokenRes = json.data;
     if (!tokenRes) {
       throw new Error(`Token ${clean} not found on Solana DEX pools`);
@@ -333,7 +597,9 @@ export async function fetchTokenAudit(
             ? "minute?aggregate=5&limit=14"
             : timeframe === "7d"
               ? "hour?aggregate=4&limit=42"
-              : "hour?aggregate=1&limit=24";
+              : timeframe === "30d"
+                ? "day?aggregate=1&limit=30"
+                : "hour?aggregate=1&limit=24";
         const ohlcvReq = buildOnchainRequest(
           `/networks/solana/pools/${encodeURIComponent(primaryPool.poolAddress)}/ohlcv/${tfSpec}`
         );
@@ -359,9 +625,10 @@ export async function fetchTokenAudit(
       topPools.reduce((acc, p) => acc + p.volume24hUsd, 0);
     const priceUsd = toNum(tokenRes.attributes?.price_usd) || primaryPool?.priceUsd || 0;
     const fdvUsd = toNum(tokenRes.attributes?.fdv_usd) || primaryPool?.fdvUsd || 0;
+    const buys1h = topPools.reduce((acc, p) => acc + p.buys1h, 0);
+    const sells1h = topPools.reduce((acc, p) => acc + p.sells1h, 0);
     const cgId: string | null = tokenRes.attributes?.coingecko_coin_id ?? null;
 
-    // Cross-source CoinGecko Global Spot vs Solana DEX Pool Execution Spread
     const coingeckoGlobalPriceUsd = cgId ? await fetchCoinGeckoSimplePrice(cgId) : null;
     const dexSpreadPct =
       coingeckoGlobalPriceUsd && coingeckoGlobalPriceUsd > 0 && priceUsd > 0
@@ -390,10 +657,30 @@ export async function fetchTokenAudit(
       riskScore = Math.min(100, riskScore + p);
       signals.unshift({
         code: "DEX_PRICE_DISLOCATION",
-        label: "CoinGecko vs DEX Price Spread",
+        label: "Global vs DEX Spread",
         severity: Math.abs(dexSpreadPct) >= 8 ? "HIGH" : "MODERATE",
         detail: `Solana DEX trades ${dexSpreadPct >= 0 ? "+" : ""}${dexSpreadPct.toFixed(2)}% vs CoinGecko global spot ($${coingeckoGlobalPriceUsd?.toFixed(4)}).`,
         penalty: p,
+      });
+    }
+    if (security?.mintAuthority === "yes") {
+      riskScore = Math.min(100, riskScore + 22);
+      signals.unshift({
+        code: "MINT_AUTHORITY_ACTIVE",
+        label: "Active Mint Authority",
+        severity: "CRITICAL",
+        detail: "Token deployer still holds mint authority and can dilute supply at any time.",
+        penalty: 22,
+      });
+    }
+    if (security?.freezeAuthority === "yes") {
+      riskScore = Math.min(100, riskScore + 18);
+      signals.unshift({
+        code: "FREEZE_AUTHORITY_ACTIVE",
+        label: "Active Freeze Authority",
+        severity: "HIGH",
+        detail: "Token deployer can freeze holder accounts and block transfers or swaps.",
+        penalty: 18,
       });
     }
 
@@ -419,6 +706,8 @@ export async function fetchTokenAudit(
       totalLiquidityUsd,
       volume24hUsd,
       fdvUsd,
+      buys1h,
+      sells1h,
       riskScore,
       healthScore: 100 - riskScore,
       riskLevel: classifyRiskLevel(riskScore),
@@ -427,6 +716,10 @@ export async function fetchTokenAudit(
       timeframe,
       ohlcvClose,
       ohlcvPoints,
+      security,
+      topHolders,
+      holdersChart,
+      recentTrades,
       fetchedAt: new Date().toISOString(),
       attribution: ATTRIBUTION,
     };

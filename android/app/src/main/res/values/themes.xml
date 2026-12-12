@@ -1,8 +1,9 @@
 <resources>
-    <style name="Theme.VigilSeeker" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FFFFFF</item>
-        <item name="android:statusBarColor">#FFFFFF</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:windowLightStatusBar">true</item>
+    <style name="Theme.VigilSeeker" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#07080A</item>
+        <item name="android:statusBarColor">#07080A</item>
+        <item name="android:navigationBarColor">#07080A</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground">#07080A</item>
     </style>
 </resources>

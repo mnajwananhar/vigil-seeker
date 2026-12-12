@@ -17,7 +17,7 @@ import com.vigilseeker.app.R
 object NotificationHelper {
 
     private const val CHANNEL_ID = "vigil_guard_alerts_v2"
-    private const val VIGIL_COBALT = 0xFF0052FF.toInt()
+    private const val VIGIL_VOLT = 0xFFC8FF2E.toInt()
 
     fun ensureChannel(context: Context) {
         val channel = NotificationChannel(
@@ -52,7 +52,7 @@ object NotificationHelper {
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_vigil)
-            .setColor(VIGIL_COBALT)
+            .setColor(VIGIL_VOLT)
             .setColorized(false)
             .setContentTitle(title)
             .setContentText(body)
