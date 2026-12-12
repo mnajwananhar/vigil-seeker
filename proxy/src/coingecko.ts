@@ -1,13 +1,26 @@
+import { simulateRoundTrip } from "./jupiter.js";
 import { assessPoolRisk, classifyRiskLevel } from "./riskEngine.js";
 import { getEnv } from "./runtimeEnv.js";
+import {
+  buildTransparentSecurityChecks,
+  fetchDexScreenerToken,
+  fetchJupiterPricesV3,
+  fetchJupiterShield,
+  fetchRugCheckSummary,
+} from "./securityClients.js";
 import type {
+  BatchPricesResponse,
   FxRatesResponse,
+  HolderDistribution,
   HolderGrowthPoint,
+  LivePriceEntry,
   LiveTokenTrade,
   MarketOverview,
   OhlcvPoint,
+  PaginatedMarketsResponse,
   PoolRadarItem,
   RadarResponse,
+  SourcesHealth,
   TokenAuditResponse,
   TokenSecurityInfo,
   TokenizedStockItem,
@@ -47,7 +60,11 @@ async function fetchJson<T>(url: string, headers: Record<string, string> = {}): 
   return (await res.json()) as T;
 }
 
-async function withCache<T>(key: string, fetcher: () => Promise<T>): Promise<{ data: T; cached: boolean }> {
+async function withCache<T>(
+  key: string,
+  fetcher: () => Promise<T>,
+  customTtlMs?: number
+): Promise<{ data: T; cached: boolean }> {
   const now = Date.now();
   const existing = cache.get(key) as CacheEntry<T> | undefined;
   if (existing && existing.expiresAt > now) {
@@ -55,8 +72,8 @@ async function withCache<T>(key: string, fetcher: () => Promise<T>): Promise<{ d
   }
   try {
     const value = await fetcher();
-    const { cacheTtlMs } = getConfig();
-    cache.set(key, { value, expiresAt: now + cacheTtlMs });
+    const ttl = customTtlMs ?? getConfig().cacheTtlMs;
+    cache.set(key, { value, expiresAt: now + ttl });
     return { data: value, cached: false };
   } catch (err) {
     if (existing) {
@@ -170,12 +187,16 @@ function parsePoolResource(
   const priceUsd = toNum(attr.base_token_price_usd);
   const priceChange5m = toNum(attr.price_change_percentage?.m5);
   const priceChange1h = toNum(attr.price_change_percentage?.h1);
+  const priceChange6h = toNum(attr.price_change_percentage?.h6);
   const priceChange24h = toNum(attr.price_change_percentage?.h24);
   const liquidityUsd = toNum(attr.reserve_in_usd);
   const volume24hUsd = toNum(attr.volume_usd?.h24);
-  const fdvUsd = toNum(attr.fdv_usd ?? attr.market_cap_usd);
+  const rawMc = toNum(attr.market_cap_usd);
+  const fdvUsd = rawMc > 0 ? rawMc : toNum(attr.fdv_usd);
   const buys1h = toNum(attr.transactions?.h1?.buys);
   const sells1h = toNum(attr.transactions?.h1?.sells);
+  const buys24h = toNum(attr.transactions?.h24?.buys);
+  const sells24h = toNum(attr.transactions?.h24?.sells);
 
   let poolAgeHours: number | null = null;
   if (typeof attr.pool_created_at === "string") {
@@ -210,12 +231,15 @@ function parsePoolResource(
     priceUsd,
     priceChange5m,
     priceChange1h,
+    priceChange6h,
     priceChange24h,
     liquidityUsd,
     volume24hUsd,
     fdvUsd,
     buys1h,
     sells1h,
+    buys24h,
+    sells24h,
     poolAgeHours,
     sparkline: synthSparkline(priceUsd, priceChange24h, priceChange1h, priceChange5m),
     riskScore: assessment.riskScore,
@@ -319,24 +343,192 @@ export async function fetchNewSolanaPools(): Promise<PoolRadarItem[]> {
   return data;
 }
 
-export async function fetchTokenizedStocks(): Promise<TokenizedStockItem[]> {
-  const { data } = await withCache<TokenizedStockItem[]>("tokenized_stocks", async () => {
-    const req = buildCoinGeckoRequest(
-      "/coins/markets?vs_currency=usd&category=tokenized-stock&order=volume_desc&per_page=18&page=1&price_change_percentage=24h"
-    );
-    const list = await fetchJson<Array<Record<string, any>>>(req.url, req.headers);
-    return (list ?? []).map((item) => ({
-      id: String(item.id ?? ""),
-      symbol: String(item.symbol ?? "").toUpperCase(),
-      name: String(item.name ?? ""),
-      imageUrl: typeof item.image === "string" ? item.image : null,
-      priceUsd: toNum(item.current_price),
-      priceChange24h: toNum(item.price_change_percentage_24h),
-      marketCapUsd: toNum(item.market_cap),
-      volume24hUsd: toNum(item.total_volume),
-    }));
-  });
+export async function fetchTokenizedStocks(page = 1): Promise<TokenizedStockItem[]> {
+  const safePage = Math.min(5, Math.max(1, Math.round(page)));
+  const { data } = await withCache<TokenizedStockItem[]>(
+    `tokenized_stocks_p${safePage}`,
+    async () => {
+      const req = buildCoinGeckoRequest(
+        `/coins/markets?vs_currency=usd&category=tokenized-stock&order=volume_desc&per_page=25&page=${safePage}&price_change_percentage=24h`
+      );
+      const list = await fetchJson<Array<Record<string, any>>>(req.url, req.headers);
+      return (list ?? []).map((item) => ({
+        id: String(item.id ?? ""),
+        symbol: String(item.symbol ?? "").toUpperCase(),
+        name: String(item.name ?? ""),
+        imageUrl: typeof item.image === "string" ? item.image : null,
+        priceUsd: toNum(item.current_price),
+        priceChange24h: toNum(item.price_change_percentage_24h),
+        marketCapUsd: toNum(item.market_cap),
+        volume24hUsd: toNum(item.total_volume),
+      }));
+    },
+    30_000
+  );
   return data;
+}
+
+export async function fetchPaginatedMarkets(
+  tab: "trending" | "volume" | "new" | "stocks",
+  page = 1,
+  duration: "1h" | "6h" | "24h" = "24h"
+): Promise<PaginatedMarketsResponse> {
+  const safePage = Math.min(10, Math.max(1, Math.round(page)));
+  const nowIso = new Date().toISOString();
+
+  if (tab === "stocks") {
+    const stocks = await fetchTokenizedStocks(safePage);
+    return {
+      tab: "stocks",
+      duration,
+      page: safePage,
+      hasMore: safePage < 5 && stocks.length >= 20,
+      items: [],
+      stocks,
+      fetchedAt: nowIso,
+      attribution: "Data by CoinGecko",
+    };
+  }
+
+  const cacheKey = `markets_v8_${tab}_${duration}_p${safePage}`;
+  const { data } = await withCache<PoolRadarItem[]>(
+    cacheKey,
+    async () => {
+      const seenMints = new Set<string>();
+      const parsed: PoolRadarItem[] = [];
+
+      const ingestResponse = (json: { data?: RawGtResource[]; included?: RawGtResource[] }) => {
+        const includedTokens = new Map<string, RawGtResource>();
+        const includedDexes = new Map<string, RawGtResource>();
+        for (const item of json.included ?? []) {
+          if (item.type === "token") includedTokens.set(item.id, item);
+          if (item.type === "dex") includedDexes.set(item.id, item);
+        }
+        for (const p of json.data ?? []) {
+          const item = parsePoolResource(p, includedTokens, includedDexes);
+          if (!item.tokenAddress || seenMints.has(item.tokenAddress)) continue;
+          if (tab === "volume" && item.liquidityUsd < 5_000) continue;
+          seenMints.add(item.tokenAddress);
+          parsed.push(item);
+        }
+      };
+
+      if (tab === "volume") {
+        // Fetch two raw Solana pool pages in parallel so deduplication + $5k liq filter
+        // still yields a full 18-20 real liquid tokens per logical page.
+        const rawPageA = (safePage - 1) * 2 + 1;
+        const rawPageB = rawPageA + 1;
+        const reqA = buildOnchainRequest(`/networks/solana/pools?include=base_token,dex&page=${rawPageA}`);
+        const reqB = buildOnchainRequest(`/networks/solana/pools?include=base_token,dex&page=${rawPageB}`);
+        const [resA, resB] = await Promise.allSettled([
+          fetchJson<{ data?: RawGtResource[]; included?: RawGtResource[] }>(reqA.url, reqA.headers),
+          rawPageB <= 10
+            ? fetchJson<{ data?: RawGtResource[]; included?: RawGtResource[] }>(reqB.url, reqB.headers)
+            : Promise.resolve({ data: [], included: [] }),
+        ]);
+        if (resA.status === "fulfilled") ingestResponse(resA.value);
+        if (resB.status === "fulfilled") ingestResponse(resB.value);
+        // Sort by 24h volume descending within the logical page
+        parsed.sort((a, b) => b.volume24hUsd - a.volume24hUsd);
+        return parsed.slice(0, 20);
+      }
+
+      const endpoint =
+        tab === "new"
+          ? `/networks/solana/new_pools?include=base_token,dex&page=${safePage}`
+          : `/networks/solana/trending_pools?include=base_token,dex&duration=${duration}&page=${safePage}`;
+      const req = buildOnchainRequest(endpoint);
+      const json = await fetchJson<{ data?: RawGtResource[]; included?: RawGtResource[] }>(
+        req.url,
+        req.headers
+      );
+      ingestResponse(json);
+      return parsed;
+    },
+    8_000
+  );
+
+  const maxPages = tab === "volume" ? 5 : 10;
+  return {
+    tab,
+    duration,
+    page: safePage,
+    hasMore: safePage < maxPages && data.length >= 8,
+    items: data,
+    stocks: [],
+    fetchedAt: nowIso,
+    attribution: ATTRIBUTION,
+  };
+}
+
+export async function fetchBatchLivePrices(mints: string[]): Promise<BatchPricesResponse> {
+  const clean = Array.from(
+    new Set(mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)))
+  ).slice(0, 50);
+  const nowIso = new Date().toISOString();
+  if (clean.length === 0) {
+    return { prices: {}, fetchedAt: nowIso, attribution: ATTRIBUTION };
+  }
+
+  const key = `batch_prices_v6_${clean.slice().sort().join(",")}`;
+  const { data } = await withCache<Record<string, LivePriceEntry>>(
+    key,
+    async () => {
+      const out: Record<string, LivePriceEntry> = {};
+      // 1. Sub-second Jupiter Price v3 primary (~125ms)
+      const jupMap = await fetchJupiterPricesV3(clean);
+      for (const [mint, val] of jupMap.entries()) {
+        out[mint] = {
+          mint,
+          priceUsd: val.priceUsd,
+          change24h: val.change24h,
+          source: "jupiter",
+        };
+      }
+
+      // 2. CoinGecko Pro onchain simple token price fallback for any missing mints
+      const missing = clean.filter((m) => !out[m]).slice(0, 30);
+      if (missing.length > 0) {
+        try {
+          const req = buildOnchainRequest(
+            `/simple/networks/solana/token_price/${encodeURIComponent(missing.join(","))}?include_24hr_price_change=true`
+          );
+          const json = await fetchJson<{
+            data?: {
+              attributes?: {
+                token_prices?: Record<string, string>;
+                h24_price_change_percentage?: Record<string, string>;
+              };
+            };
+          }>(req.url, req.headers);
+          const tp = json.data?.attributes?.token_prices ?? {};
+          const ch = json.data?.attributes?.h24_price_change_percentage ?? {};
+          for (const mint of missing) {
+            const p = Number(tp[mint]);
+            if (Number.isFinite(p) && p > 0) {
+              const c = Number(ch[mint]);
+              out[mint] = {
+                mint,
+                priceUsd: p,
+                change24h: Number.isFinite(c) ? c : null,
+                source: "coingecko",
+              };
+            }
+          }
+        } catch {
+          // Non-fatal fallback
+        }
+      }
+      return out;
+    },
+    4_000
+  );
+
+  return {
+    prices: data,
+    fetchedAt: nowIso,
+    attribution: ATTRIBUTION,
+  };
 }
 
 const FX_TOKEN_CATALOG = [
@@ -429,12 +621,17 @@ async function fetchCoinGeckoSimplePrice(coinId: string): Promise<number | null>
   }
 }
 
-async function fetchTokenSecurityInfo(tokenAddress: string): Promise<TokenSecurityInfo | null> {
+interface RawTokenSecurityBundle {
+  info: TokenSecurityInfo | null;
+  distribution: HolderDistribution | null;
+}
+
+async function fetchTokenSecurityBundle(tokenAddress: string): Promise<RawTokenSecurityBundle> {
   try {
     const req = buildOnchainRequest(`/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/info`);
     const json = await fetchJson<{ data?: RawGtResource }>(req.url, req.headers);
     const a = json.data?.attributes;
-    if (!a) return null;
+    if (!a) return { info: null, distribution: null };
 
     const details = a.gt_score_details;
     const gtScoreDetails =
@@ -452,26 +649,47 @@ async function fetchTokenSecurityInfo(tokenAddress: string): Promise<TokenSecuri
     const firstWebsite =
       websites.find((w) => typeof w === "string" && w.startsWith("http")) as string | undefined;
 
+    const dist = a.holders?.distribution_percentage;
+    const top10 = toNullableNum(dist?.top_10);
+    const r11_30 = toNullableNum(dist?.["11_30"] ?? dist?.["11_20"]);
+    const r31_50 = toNullableNum(dist?.["31_50"] ?? dist?.["21_40"]);
+    const rest = toNullableNum(dist?.rest);
+    const distribution: HolderDistribution | null =
+      top10 !== null
+        ? {
+            top10Pct: Math.max(0, Math.min(100, top10)),
+            rank11to30Pct: Math.max(0, Math.min(100, r11_30 ?? 0)),
+            rank31to50Pct: Math.max(0, Math.min(100, r31_50 ?? 0)),
+            restPct: Math.max(
+              0,
+              Math.min(100, rest ?? Math.max(0, 100 - top10 - (r11_30 ?? 0) - (r31_50 ?? 0)))
+            ),
+          }
+        : null;
+
     return {
-      decimals: toNullableNum(a.decimals),
-      bannerImageUrl:
-        typeof a.banner_image_url === "string" && a.banner_image_url.startsWith("http")
-          ? a.banner_image_url
-          : null,
-      gtScore: toNullableNum(a.gt_score),
-      gtScoreDetails,
-      mintAuthority: typeof a.mint_authority === "string" ? a.mint_authority : "unknown",
-      freezeAuthority: typeof a.freeze_authority === "string" ? a.freeze_authority : "unknown",
-      isHoneypot: typeof a.is_honeypot === "string" ? a.is_honeypot : "unknown",
-      holdersCount: toNullableNum(a.holders?.count),
-      top10HolderPct: toNullableNum(a.holders?.distribution_percentage?.top_10),
-      devHoldingPct: toNullableNum(a.developer_holding_percentage),
-      twitterHandle: typeof a.twitter_handle === "string" && a.twitter_handle ? a.twitter_handle : null,
-      telegramHandle: typeof a.telegram_handle === "string" && a.telegram_handle ? a.telegram_handle : null,
-      websiteUrl: firstWebsite ?? null,
+      info: {
+        decimals: toNullableNum(a.decimals),
+        bannerImageUrl:
+          typeof a.banner_image_url === "string" && a.banner_image_url.startsWith("http")
+            ? a.banner_image_url
+            : null,
+        gtScore: toNullableNum(a.gt_score),
+        gtScoreDetails,
+        mintAuthority: typeof a.mint_authority === "string" ? a.mint_authority : "unknown",
+        freezeAuthority: typeof a.freeze_authority === "string" ? a.freeze_authority : "unknown",
+        isHoneypot: typeof a.is_honeypot === "string" ? a.is_honeypot : "unknown",
+        holdersCount: toNullableNum(a.holders?.count),
+        top10HolderPct: top10,
+        devHoldingPct: toNullableNum(a.developer_holding_percentage),
+        twitterHandle: typeof a.twitter_handle === "string" && a.twitter_handle ? a.twitter_handle : null,
+        telegramHandle: typeof a.telegram_handle === "string" && a.telegram_handle ? a.telegram_handle : null,
+        websiteUrl: firstWebsite ?? null,
+      },
+      distribution,
     };
   } catch {
-    return null;
+    return { info: null, distribution: null };
   }
 }
 
@@ -561,170 +779,298 @@ async function fetchTokenRecentTrades(tokenAddress: string): Promise<LiveTokenTr
   }
 }
 
+const CANONICAL_SAFE_MINTS = new Set([
+  "So11111111111111111111111111111111111111112",
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+  "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+  "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+  "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+  "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL",
+  "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3",
+  "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+]);
+
 export async function fetchTokenAudit(
   tokenAddress: string,
   timeframe: "1h" | "24h" | "7d" | "30d" = "24h"
 ): Promise<TokenAuditResponse> {
   const clean = tokenAddress.trim();
-  const { data } = await withCache<TokenAuditResponse>(`token_audit_${clean}_${timeframe}`, async () => {
-    const req = buildOnchainRequest(
-      `/networks/solana/tokens/${encodeURIComponent(clean)}?include=top_pools`
-    );
-    // Fire base token + all Analyst Pro deep intelligence calls in parallel
-    const [json, security, topHolders, holdersChart, recentTrades] = await Promise.all([
-      fetchJson<{ data?: RawGtResource; included?: RawGtResource[] }>(req.url, req.headers),
-      fetchTokenSecurityInfo(clean),
-      fetchTokenTopHolders(clean),
-      fetchTokenHoldersChart(clean),
-      fetchTokenRecentTrades(clean),
-    ]);
+  const { data } = await withCache<TokenAuditResponse>(
+    `token_audit_v6_${clean}_${timeframe}`,
+    async () => {
+      const req = buildOnchainRequest(
+        `/networks/solana/tokens/${encodeURIComponent(clean)}?include=top_pools`
+      );
+      // Fault-tolerant 4-API parallel fusion via Promise.allSettled
+      const [
+        cgBaseRes,
+        secBundleRes,
+        topHoldersRes,
+        holdersChartRes,
+        recentTradesRes,
+        rugcheckRes,
+        shieldRes,
+        dexRes,
+        roundTripRes,
+      ] = await Promise.allSettled([
+        fetchJson<{ data?: RawGtResource; included?: RawGtResource[] }>(req.url, req.headers),
+        fetchTokenSecurityBundle(clean),
+        fetchTokenTopHolders(clean),
+        fetchTokenHoldersChart(clean),
+        fetchTokenRecentTrades(clean),
+        fetchRugCheckSummary(clean),
+        fetchJupiterShield([clean]),
+        fetchDexScreenerToken(clean),
+        simulateRoundTrip(clean, 0.1),
+      ]);
 
-    const tokenRes = json.data;
-    if (!tokenRes) {
-      throw new Error(`Token ${clean} not found on Solana DEX pools`);
-    }
-    const tokenMap = new Map<string, RawGtResource>([[tokenRes.id, tokenRes]]);
-    const dexMap = new Map<string, RawGtResource>();
-    const topPools = (json.included ?? [])
-      .filter((x) => x.type === "pool")
-      .map((p) => parsePoolResource(p, tokenMap, dexMap));
+      const cgJson = cgBaseRes.status === "fulfilled" ? cgBaseRes.value : null;
+      const tokenRes = cgJson?.data ?? null;
+      const dexSnap = dexRes.status === "fulfilled" ? dexRes.value.data : null;
 
-    const primaryPool = topPools[0];
-    let ohlcvPoints: OhlcvPoint[] = [];
-    if (primaryPool?.poolAddress) {
-      try {
-        const tfSpec =
-          timeframe === "1h"
-            ? "minute?aggregate=5&limit=14"
-            : timeframe === "7d"
-              ? "hour?aggregate=4&limit=42"
-              : timeframe === "30d"
-                ? "day?aggregate=1&limit=30"
-                : "hour?aggregate=1&limit=24";
-        const ohlcvReq = buildOnchainRequest(
-          `/networks/solana/pools/${encodeURIComponent(primaryPool.poolAddress)}/ohlcv/${tfSpec}`
-        );
-        const ohlcvJson = await fetchJson<{
-          data?: { attributes?: { ohlcv_list?: number[][] } };
-        }>(ohlcvReq.url, ohlcvReq.headers);
-        const rows = ohlcvJson.data?.attributes?.ohlcv_list ?? [];
-        if (rows.length >= 2) {
-          ohlcvPoints = rows
-            .slice()
-            .reverse()
-            .map((r) => ({ ts: toNum(r[0]), close: toNum(r[4]) }))
-            .filter((p) => p.close > 0);
-        }
-      } catch {
-        // Fallback to sparkline below
+      if (!tokenRes && !dexSnap) {
+        throw new Error(`Token ${clean} was not found on Solana DEX pools`);
       }
-    }
 
-    const totalLiquidityUsd = topPools.reduce((acc, p) => acc + p.liquidityUsd, 0);
-    const volume24hUsd =
-      toNum(tokenRes.attributes?.volume_usd?.h24) ||
-      topPools.reduce((acc, p) => acc + p.volume24hUsd, 0);
-    const priceUsd = toNum(tokenRes.attributes?.price_usd) || primaryPool?.priceUsd || 0;
-    const fdvUsd = toNum(tokenRes.attributes?.fdv_usd) || primaryPool?.fdvUsd || 0;
-    const buys1h = topPools.reduce((acc, p) => acc + p.buys1h, 0);
-    const sells1h = topPools.reduce((acc, p) => acc + p.sells1h, 0);
-    const cgId: string | null = tokenRes.attributes?.coingecko_coin_id ?? null;
+      const secBundle =
+        secBundleRes.status === "fulfilled"
+          ? secBundleRes.value
+          : { info: null, distribution: null };
+      const topHolders = topHoldersRes.status === "fulfilled" ? topHoldersRes.value : [];
+      const holdersChart = holdersChartRes.status === "fulfilled" ? holdersChartRes.value : [];
+      const recentTrades = recentTradesRes.status === "fulfilled" ? recentTradesRes.value : [];
+      const rugcheckOutcome =
+        rugcheckRes.status === "fulfilled"
+          ? rugcheckRes.value
+          : { status: "unavailable" as const, data: null };
+      const shieldOutcome =
+        shieldRes.status === "fulfilled"
+          ? shieldRes.value
+          : { status: "unavailable" as const, data: null };
+      const dexOutcome =
+        dexRes.status === "fulfilled"
+          ? dexRes.value
+          : { status: "unavailable" as const, data: null };
+      const roundTripSim = roundTripRes.status === "fulfilled" ? roundTripRes.value : null;
 
-    const coingeckoGlobalPriceUsd = cgId ? await fetchCoinGeckoSimplePrice(cgId) : null;
-    const dexSpreadPct =
-      coingeckoGlobalPriceUsd && coingeckoGlobalPriceUsd > 0 && priceUsd > 0
-        ? Number((((priceUsd - coingeckoGlobalPriceUsd) / coingeckoGlobalPriceUsd) * 100).toFixed(2))
-        : null;
+      const sourcesStatus: SourcesHealth = {
+        coingecko: tokenRes ? "ok" : "unavailable",
+        rugcheck: rugcheckOutcome.status,
+        jupiterShield: shieldOutcome.status,
+        dexscreener: dexOutcome.status,
+      };
 
-    const assessment = assessPoolRisk({
-      tokenAddress: clean,
-      symbol: tokenRes.attributes?.symbol ?? primaryPool?.symbol,
-      liquidityUsd: totalLiquidityUsd || primaryPool?.liquidityUsd || 0,
-      volume24hUsd,
-      fdvUsd,
-      priceChange5m: primaryPool?.priceChange5m ?? 0,
-      priceChange1h: primaryPool?.priceChange1h ?? 0,
-      priceChange24h: primaryPool?.priceChange24h ?? 0,
-      buys1h: primaryPool?.buys1h ?? 0,
-      sells1h: primaryPool?.sells1h ?? 0,
-      poolAgeHours: primaryPool?.poolAgeHours ?? null,
-      hasCoingeckoId: Boolean(cgId),
-    });
+      const tokenMap = new Map<string, RawGtResource>();
+      if (tokenRes) tokenMap.set(tokenRes.id, tokenRes);
+      const dexMap = new Map<string, RawGtResource>();
+      const topPools = (cgJson?.included ?? [])
+        .filter((x) => x.type === "pool")
+        .map((p) => parsePoolResource(p, tokenMap, dexMap));
 
-    const signals = [...assessment.signals];
-    let riskScore = assessment.riskScore;
-    if (dexSpreadPct !== null && Math.abs(dexSpreadPct) >= 2.5) {
-      const p = Math.abs(dexSpreadPct) >= 8 ? 18 : 10;
-      riskScore = Math.min(100, riskScore + p);
-      signals.unshift({
-        code: "DEX_PRICE_DISLOCATION",
-        label: "Global vs DEX Spread",
-        severity: Math.abs(dexSpreadPct) >= 8 ? "HIGH" : "MODERATE",
-        detail: `Solana DEX trades ${dexSpreadPct >= 0 ? "+" : ""}${dexSpreadPct.toFixed(2)}% vs CoinGecko global spot ($${coingeckoGlobalPriceUsd?.toFixed(4)}).`,
-        penalty: p,
+      const primaryPool = topPools[0];
+      let ohlcvPoints: OhlcvPoint[] = [];
+      if (primaryPool?.poolAddress) {
+        try {
+          const tfSpec =
+            timeframe === "1h"
+              ? "minute?aggregate=5&limit=14"
+              : timeframe === "7d"
+                ? "hour?aggregate=4&limit=42"
+                : timeframe === "30d"
+                  ? "day?aggregate=1&limit=30"
+                  : "hour?aggregate=1&limit=24";
+          const ohlcvReq = buildOnchainRequest(
+            `/networks/solana/pools/${encodeURIComponent(primaryPool.poolAddress)}/ohlcv/${tfSpec}`
+          );
+          const ohlcvJson = await fetchJson<{
+            data?: { attributes?: { ohlcv_list?: number[][] } };
+          }>(ohlcvReq.url, ohlcvReq.headers);
+          const rows = ohlcvJson.data?.attributes?.ohlcv_list ?? [];
+          if (rows.length >= 2) {
+            ohlcvPoints = rows
+              .slice()
+              .reverse()
+              .map((r) => ({ ts: toNum(r[0]), close: toNum(r[4]) }))
+              .filter((p) => p.close > 0);
+          }
+        } catch {
+          // Fallback to sparkline below
+        }
+      }
+
+      const cgLiq = topPools.reduce((acc, p) => acc + p.liquidityUsd, 0);
+      const totalLiquidityUsd = Math.max(cgLiq, dexSnap?.liquidityUsd ?? 0);
+      const volume24hUsd =
+        toNum(tokenRes?.attributes?.volume_usd?.h24) ||
+        topPools.reduce((acc, p) => acc + p.volume24hUsd, 0) ||
+        dexSnap?.volume24hUsd ||
+        0;
+      const priceUsd =
+        toNum(tokenRes?.attributes?.price_usd) ||
+        primaryPool?.priceUsd ||
+        dexSnap?.priceUsd ||
+        0;
+      const fdvUsd =
+        toNum(tokenRes?.attributes?.fdv_usd) || primaryPool?.fdvUsd || dexSnap?.fdvUsd || 0;
+      const buys1h = topPools.reduce((acc, p) => acc + p.buys1h, 0) || dexSnap?.buys1h || 0;
+      const sells1h = topPools.reduce((acc, p) => acc + p.sells1h, 0) || dexSnap?.sells1h || 0;
+      const buys24h =
+        topPools.reduce((acc, p) => acc + (p.buys24h ?? 0), 0) || dexSnap?.buys24h || buys1h;
+      const sells24h =
+        topPools.reduce((acc, p) => acc + (p.sells24h ?? 0), 0) || dexSnap?.sells24h || sells1h;
+      const priceChange5m = primaryPool?.priceChange5m ?? dexSnap?.change5m ?? 0;
+      const priceChange1h = primaryPool?.priceChange1h ?? dexSnap?.change1h ?? 0;
+      const priceChange6h = primaryPool?.priceChange6h ?? dexSnap?.change6h ?? 0;
+      const priceChange24h = primaryPool?.priceChange24h ?? dexSnap?.change24h ?? 0;
+      const poolAgeHours = primaryPool?.poolAgeHours ?? dexSnap?.pairAgeHours ?? null;
+      const cgId: string | null = tokenRes?.attributes?.coingecko_coin_id ?? null;
+
+      const coingeckoGlobalPriceUsd = cgId ? await fetchCoinGeckoSimplePrice(cgId) : null;
+      const dexSpreadPct =
+        coingeckoGlobalPriceUsd && coingeckoGlobalPriceUsd > 0 && priceUsd > 0
+          ? Number((((priceUsd - coingeckoGlobalPriceUsd) / coingeckoGlobalPriceUsd) * 100).toFixed(2))
+          : null;
+
+      const security: TokenSecurityInfo | null = secBundle.info
+        ? {
+            ...secBundle.info,
+            tokenProgram: rugcheckOutcome.data?.tokenProgram ?? null,
+            lpLockedPct: rugcheckOutcome.data?.lpLockedPct ?? null,
+            rugcheckScore: rugcheckOutcome.data?.scoreNormalised ?? null,
+          }
+        : rugcheckOutcome.data
+          ? {
+              decimals: null,
+              bannerImageUrl: null,
+              gtScore: null,
+              gtScoreDetails: null,
+              mintAuthority: rugcheckOutcome.data.mintAuthorityRisk ? "yes" : "no",
+              freezeAuthority: rugcheckOutcome.data.freezeAuthorityRisk ? "yes" : "no",
+              isHoneypot: roundTripSim?.honeypotSuspected ? "yes" : "no",
+              holdersCount: null,
+              top10HolderPct: null,
+              devHoldingPct: null,
+              twitterHandle: null,
+              telegramHandle: null,
+              websiteUrl: null,
+              tokenProgram: rugcheckOutcome.data.tokenProgram,
+              lpLockedPct: rugcheckOutcome.data.lpLockedPct,
+              rugcheckScore: rugcheckOutcome.data.scoreNormalised,
+            }
+          : null;
+
+      const assessment = assessPoolRisk({
+        tokenAddress: clean,
+        symbol: tokenRes?.attributes?.symbol ?? primaryPool?.symbol,
+        liquidityUsd: totalLiquidityUsd,
+        volume24hUsd,
+        fdvUsd,
+        priceChange5m,
+        priceChange1h,
+        priceChange24h,
+        buys1h,
+        sells1h,
+        poolAgeHours,
+        hasCoingeckoId: Boolean(cgId),
       });
-    }
-    if (security?.mintAuthority === "yes") {
-      riskScore = Math.min(100, riskScore + 22);
-      signals.unshift({
-        code: "MINT_AUTHORITY_ACTIVE",
-        label: "Active Mint Authority",
-        severity: "CRITICAL",
-        detail: "Token deployer still holds mint authority and can dilute supply at any time.",
-        penalty: 22,
-      });
-    }
-    if (security?.freezeAuthority === "yes") {
-      riskScore = Math.min(100, riskScore + 18);
-      signals.unshift({
-        code: "FREEZE_AUTHORITY_ACTIVE",
-        label: "Active Freeze Authority",
-        severity: "HIGH",
-        detail: "Token deployer can freeze holder accounts and block transfers or swaps.",
-        penalty: 18,
-      });
-    }
 
-    const ohlcvClose =
-      ohlcvPoints.length >= 2 ? ohlcvPoints.map((p) => p.close) : primaryPool?.sparkline ?? [];
-    if (ohlcvPoints.length < 2 && ohlcvClose.length >= 2) {
-      const nowSec = Math.floor(Date.now() / 1000);
-      ohlcvPoints = ohlcvClose.map((c, idx) => ({
-        ts: nowSec - (ohlcvClose.length - 1 - idx) * 3600,
-        close: c,
-      }));
-    }
+      const isCanonical = CANONICAL_SAFE_MINTS.has(clean);
+      const shieldWarnings = shieldOutcome.data ? (shieldOutcome.data.get(clean) ?? []) : null;
+      const fused = buildTransparentSecurityChecks({
+        mint: clean,
+        symbol: tokenRes?.attributes?.symbol ?? primaryPool?.symbol ?? "TOKEN",
+        liquidityUsd: totalLiquidityUsd,
+        poolAgeHours,
+        buys1h,
+        sells1h,
+        cgSecurity: security,
+        rugcheck: rugcheckOutcome.data,
+        shieldWarnings,
+        roundTrip: roundTripSim,
+        isCanonical,
+      });
 
-    return {
-      tokenAddress: clean,
-      symbol: tokenRes.attributes?.symbol ?? primaryPool?.symbol ?? "TOKEN",
-      name: tokenRes.attributes?.name ?? primaryPool?.name ?? clean,
-      imageUrl: resolveLogoUrl(tokenRes.attributes?.image_url, clean),
-      priceUsd,
-      coingeckoGlobalPriceUsd,
-      dexSpreadPct,
-      priceChange24h: primaryPool?.priceChange24h ?? 0,
-      totalLiquidityUsd,
-      volume24hUsd,
-      fdvUsd,
-      buys1h,
-      sells1h,
-      riskScore,
-      healthScore: 100 - riskScore,
-      riskLevel: classifyRiskLevel(riskScore),
-      signals,
-      topPools,
-      timeframe,
-      ohlcvClose,
-      ohlcvPoints,
-      security,
-      topHolders,
-      holdersChart,
-      recentTrades,
-      fetchedAt: new Date().toISOString(),
-      attribution: ATTRIBUTION,
-    };
-  });
+      const signals = [...assessment.signals];
+      let riskScore = isCanonical ? 0 : Math.min(100, assessment.riskScore + fused.extraPenalty);
+      if (dexSpreadPct !== null && Math.abs(dexSpreadPct) >= 2.5 && !isCanonical) {
+        const p = Math.abs(dexSpreadPct) >= 8 ? 18 : 10;
+        riskScore = Math.min(100, riskScore + p);
+        signals.unshift({
+          code: "DEX_PRICE_DISLOCATION",
+          label: "Global vs DEX Spread",
+          severity: Math.abs(dexSpreadPct) >= 8 ? "HIGH" : "MODERATE",
+          detail: `Solana DEX trades ${dexSpreadPct >= 0 ? "+" : ""}${dexSpreadPct.toFixed(2)}% vs CoinGecko global spot ($${coingeckoGlobalPriceUsd?.toFixed(4)}).`,
+          penalty: p,
+        });
+      }
+      if (roundTripSim?.honeypotSuspected) {
+        riskScore = Math.max(riskScore, 92);
+        signals.unshift({
+          code: "ROUNDTRIP_HONEYPOT",
+          label: "Blocked or Extreme Exit Cost",
+          severity: "CRITICAL",
+          detail: roundTripSim.summary,
+          penalty: 45,
+        });
+      }
+
+      const ohlcvClose =
+        ohlcvPoints.length >= 2
+          ? ohlcvPoints.map((p) => p.close)
+          : primaryPool?.sparkline ??
+            synthSparkline(priceUsd, priceChange24h, priceChange1h, priceChange5m);
+      if (ohlcvPoints.length < 2 && ohlcvClose.length >= 2) {
+        const nowSec = Math.floor(Date.now() / 1000);
+        ohlcvPoints = ohlcvClose.map((c, idx) => ({
+          ts: nowSec - (ohlcvClose.length - 1 - idx) * 3600,
+          close: c,
+        }));
+      }
+
+      return {
+        tokenAddress: clean,
+        symbol: tokenRes?.attributes?.symbol ?? primaryPool?.symbol ?? clean.slice(0, 5),
+        name: tokenRes?.attributes?.name ?? primaryPool?.name ?? clean,
+        imageUrl: resolveLogoUrl(tokenRes?.attributes?.image_url ?? dexSnap?.imageUrl, clean),
+        priceUsd,
+        coingeckoGlobalPriceUsd,
+        dexSpreadPct,
+        priceChange5m,
+        priceChange1h,
+        priceChange6h,
+        priceChange24h,
+        totalLiquidityUsd,
+        volume24hUsd,
+        fdvUsd,
+        buys1h,
+        sells1h,
+        buys24h,
+        sells24h,
+        riskScore,
+        healthScore: 100 - riskScore,
+        riskLevel: classifyRiskLevel(riskScore),
+        signals,
+        securityChecks: fused.checks,
+        sourcesStatus,
+        roundTripSim,
+        holderDistribution: secBundle.distribution,
+        topPools,
+        timeframe,
+        ohlcvClose,
+        ohlcvPoints,
+        security,
+        topHolders,
+        holdersChart,
+        recentTrades,
+        fetchedAt: new Date().toISOString(),
+        attribution: ATTRIBUTION,
+      };
+    },
+    18_000
+  );
   return data;
 }
 

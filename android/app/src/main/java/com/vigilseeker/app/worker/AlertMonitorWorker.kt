@@ -4,20 +4,23 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.vigilseeker.app.data.GuardAlertStore
-import com.vigilseeker.app.data.GuardCondition
 import com.vigilseeker.app.data.VigilApiClient
+import com.vigilseeker.app.util.AlertEvaluator
 import com.vigilseeker.app.util.NotificationHelper
 import java.util.concurrent.TimeUnit
 
 /**
- * Periodic Android WorkManager background sentinel.
- * Polls the VIGIL CoinGecko Analyst Pro proxy every 15 minutes even when the app is closed,
- * evaluates active price and liquidity risk guards, and fires Android heads-up alerts.
+ * Single unique periodic Android WorkManager background sentinel (15-minute cadence).
+ * Fetches both live batch prices (/api/v1/prices for any of 51M+ Solana tokens) and
+ * trending pool metrics, evaluates all 6 GuardCondition types via AlertEvaluator,
+ * respects one-time vs repeat alerts, and fires actionable Quick Swap notifications.
  */
 class AlertMonitorWorker(
     appContext: Context,
@@ -27,60 +30,73 @@ class AlertMonitorWorker(
     override suspend fun doWork(): Result {
         val store = GuardAlertStore(applicationContext)
         val alerts = store.loadAlerts()
-        if (alerts.none { it.active }) return Result.success()
+        val activeAlerts = alerts.filter { it.active }
+        if (activeAlerts.isEmpty()) return Result.success()
 
+        val proxyUrl = store.loadProxyUrl()
         val api = VigilApiClient()
-        val bundle = runCatching { api.loadRadar(store.loadProxyUrl()) }.getOrNull()
-            ?: return Result.retry()
 
+        val mints = activeAlerts.map { it.tokenAddress }.distinct()
+        val batchPrices = runCatching { api.fetchBatchPrices(proxyUrl, mints) }.getOrDefault(emptyMap())
+        val radarBundle = runCatching { api.loadRadar(proxyUrl) }.getOrNull()
+
+        if (batchPrices.isEmpty() && radarBundle == null) {
+            return Result.retry()
+        }
+
+        val solMint = "So11111111111111111111111111111111111111112"
         val updated = alerts.map { alert ->
             if (!alert.active) return@map alert
-            val pool = bundle.pools.firstOrNull {
+            val pool = radarBundle?.pools?.firstOrNull {
                 it.tokenAddress.equals(alert.tokenAddress, ignoreCase = true) ||
                     it.symbol.equals(alert.symbol, ignoreCase = true)
             }
-            val currentVal = when (alert.condition) {
-                GuardCondition.RISK_ABOVE -> pool?.riskScore?.toDouble() ?: 0.0
-                GuardCondition.PRICE_BELOW, GuardCondition.PRICE_ABOVE -> {
-                    when (alert.symbol.uppercase()) {
-                        "SOL" -> bundle.market.solPriceUsd
-                        "JUP" -> bundle.market.jupPriceUsd ?: pool?.priceUsd ?: 0.0
-                        "BONK" -> bundle.market.bonkPriceUsd ?: pool?.priceUsd ?: 0.0
-                        "SKR" -> bundle.market.skrPriceUsd ?: pool?.priceUsd ?: 0.0
-                        else -> pool?.priceUsd ?: 0.0
-                    }
-                }
-            }
-            if (currentVal <= 0.0) return@map alert
+            val livePrice = batchPrices[alert.tokenAddress]?.first
+                ?: if (alert.tokenAddress == solMint) radarBundle?.market?.solPriceUsd?.takeIf { it > 0 } else null
+                ?: pool?.priceUsd
+            val liveCh24 = batchPrices[alert.tokenAddress]?.second
+                ?: if (alert.tokenAddress == solMint) radarBundle?.market?.solChange24h else null
+                ?: pool?.priceChange24h
 
-            val hit = when (alert.condition) {
-                GuardCondition.PRICE_BELOW -> currentVal <= alert.threshold
-                GuardCondition.PRICE_ABOVE -> currentVal >= alert.threshold
-                GuardCondition.RISK_ABOVE -> currentVal >= alert.threshold
+            val obs = if (pool != null) {
+                AlertEvaluator.observationFromPool(pool, livePrice).copy(
+                    priceChange24h = liveCh24 ?: pool.priceChange24h,
+                )
+            } else {
+                AlertEvaluator.EvaluationObservation(
+                    priceUsd = livePrice,
+                    priceChange24h = liveCh24,
+                    riskScore = if (alert.tokenAddress == solMint) 0 else null,
+                )
             }
 
-            if (hit && !alert.triggered) {
-                val title = when (alert.condition) {
-                    GuardCondition.RISK_ABOVE -> "${alert.symbol} safety warning triggered"
-                    GuardCondition.PRICE_BELOW -> "${alert.symbol} dropped to \$${String.format("%.4f", currentVal)}"
-                    GuardCondition.PRICE_ABOVE -> "${alert.symbol} reached \$${String.format("%.4f", currentVal)}"
-                }
-                val body = "Threshold crossed on live CoinGecko data. Tap to open VIGIL."
+            val eval = AlertEvaluator.evaluate(alert, obs)
+            val observedVal = eval.observedValue ?: return@map alert
+
+            if (eval.triggered && !alert.triggered) {
                 NotificationHelper.sendGuardNotification(
                     context = applicationContext,
                     id = alert.id.hashCode(),
-                    title = title,
-                    body = body,
+                    title = "VIGIL Alert: ${alert.symbol}",
+                    body = eval.humanReason,
+                    tokenMint = alert.tokenAddress,
                 )
+                alert.copy(
+                    triggered = true,
+                    active = alert.repeat,
+                    lastValue = observedVal,
+                )
+            } else {
+                alert.copy(triggered = eval.triggered, lastValue = observedVal)
             }
-            alert.copy(triggered = hit, lastValue = currentVal)
         }
         store.saveAlerts(updated)
         return Result.success()
     }
 
     companion object {
-        private const val UNIQUE_WORK_NAME = "vigil_background_alert_monitor"
+        private const val UNIQUE_PERIODIC_NAME = "vigil_background_alert_monitor"
+        private const val UNIQUE_ONEOFF_NAME = "vigil_background_alert_now"
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder()
@@ -90,7 +106,7 @@ class AlertMonitorWorker(
                 .setConstraints(constraints)
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                UNIQUE_WORK_NAME,
+                UNIQUE_PERIODIC_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,
                 req,
             )
@@ -100,10 +116,14 @@ class AlertMonitorWorker(
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
-            val req = androidx.work.OneTimeWorkRequestBuilder<AlertMonitorWorker>()
+            val req = OneTimeWorkRequestBuilder<AlertMonitorWorker>()
                 .setConstraints(constraints)
                 .build()
-            WorkManager.getInstance(context).enqueue(req)
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_ONEOFF_NAME,
+                ExistingWorkPolicy.REPLACE,
+                req,
+            )
         }
     }
 }

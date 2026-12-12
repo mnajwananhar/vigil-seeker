@@ -3,13 +3,18 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Precision optical viewfinder brackets in Signal Vermilion -->
     <path
         android:fillColor="@android:color/transparent"
         android:strokeColor="#FF6A2B"
-        android:strokeWidth="1.8"
+        android:strokeWidth="1.85"
         android:strokeLineCap="square"
-        android:pathData="M3,7 L3,3 L7,3 M17,3 L21,3 L21,7 M21,17 L21,21 L17,21 M7,21 L3,21 L3,17" />
+        android:pathData="M3.2,7.2 L3.2,3.2 L7.2,3.2 M16.8,3.2 L20.8,3.2 L20.8,7.2 M20.8,16.8 L20.8,20.8 L16.8,20.8 M7.2,20.8 L3.2,20.8 L3.2,16.8" />
+    <!-- Faceted Aperture-V brand prism -->
     <path
         android:fillColor="#FF6A2B"
-        android:pathData="M6.5,7.2 L11.4,11.6 L11.4,18.2 L6.5,7.2 Z M17.5,7.2 L12.6,11.6 L12.6,18.2 L17.5,7.2 Z" />
+        android:pathData="M6.4,7.4 L11.3,11.6 L10.2,13.1 L6.4,7.4 Z M17.6,7.4 L12.7,11.6 L13.8,13.1 L17.6,7.4 Z" />
+    <path
+        android:fillColor="#F5F2EB"
+        android:pathData="M6.4,8.2 L11.4,14.5 L11.4,18.2 L6.4,8.2 Z M17.6,8.2 L12.6,14.5 L12.6,18.2 L17.6,8.2 Z" />
 </vector>

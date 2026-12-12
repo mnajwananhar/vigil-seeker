@@ -16,7 +16,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -97,31 +99,7 @@ fun VigilCanvasBackdrop(modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .background(VigilPalette.Canvas),
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        VigilPalette.Volt.copy(alpha = 0.055f),
-                        VigilPalette.Volt.copy(alpha = 0.015f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.90f, size.height * 0.03f),
-                    radius = size.width * 0.80f,
-                ),
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF28221D).copy(alpha = 0.24f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.08f, size.height * 0.44f),
-                    radius = size.width * 0.72f,
-                ),
-            )
-        }
-    }
+    )
 }
 
 /**
@@ -210,7 +188,7 @@ fun VigilSafetyGaugeCard(
     val needlePos by animateFloatAsState(
         targetValue = if (armed) targetNeedle else 0.08f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessLow,
         ),
         label = "safety_gauge_needle",
@@ -218,15 +196,11 @@ fun VigilSafetyGaugeCard(
 
     Surface(
         color = VigilPalette.SurfaceLow,
-        shape = RoundedCornerShape(VigilRadius.md),
-        border = BorderStroke(
-            1.dp,
-            if (prominent) safetyTone.copy(alpha = 0.42f) else VigilPalette.Hairline,
-        ),
+        shape = RoundedCornerShape(VigilRadius.lg),
+        border = if (prominent) BorderStroke(1.dp, safetyTone.copy(alpha = 0.35f)) else null,
         modifier = modifier.fillMaxWidth(),
     ) {
         if (prominent) {
-            // Dramatic Scan Reveal layout: large centered mechanical dial + editorial verdict below
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -234,14 +208,6 @@ fun VigilSafetyGaugeCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = "SCANNED SAFETY CHECK",
-                    color = VigilPalette.Volt,
-                    fontFamily = VigilFonts.Mono,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.4.sp,
-                )
                 SafetyDialCanvas(
                     needlePos = needlePos,
                     tone = safetyTone,
@@ -382,7 +348,7 @@ private fun SafetyDialCanvas(
             val needleRad = needleDeg * PI / 180.0
             val tipX = cx + (cos(needleRad) * (radius - strokeW * 0.1f)).toFloat()
             val tipY = cy + (sin(needleRad) * (radius - strokeW * 0.1f)).toFloat()
-            val hubStart = radius * 0.32f
+            val hubStart = radius * 0.48f
             val baseX = cx + (cos(needleRad) * hubStart).toFloat()
             val baseY = cy + (sin(needleRad) * hubStart).toFloat()
 
@@ -448,27 +414,27 @@ fun VigilBottomDock(
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            color = VigilPalette.SurfaceLow.copy(alpha = 0.97f),
+            color = VigilPalette.SurfaceLow.copy(alpha = 0.96f),
             shape = RoundedCornerShape(VigilRadius.full),
-            border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
-            shadowElevation = 18.dp,
+            border = BorderStroke(0.5.dp, VigilPalette.BorderSubtle),
+            shadowElevation = 20.dp,
         ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
             ) {
                 val tabWidth = maxWidth / tabs.size
                 val indicatorOffset by animateDpAsState(
                     targetValue = tabWidth * selectedIndex,
                     animationSpec = spring(
-                        dampingRatio = 0.76f,
-                        stiffness = 420f,
+                        dampingRatio = 0.80f,
+                        stiffness = 440f,
                     ),
                     label = "dock_pill_offset",
                 )
 
-                // Spring-gliding Signal Vermilion active pill inside the floating capsule
+                // Spring-gliding Signal Vermilion active pill inside the Warm Matte Carbon capsule
                 Box(
                     modifier = Modifier
                         .offset(x = indicatorOffset)
@@ -478,6 +444,7 @@ fun VigilBottomDock(
                         .background(VigilPalette.Volt),
                 )
 
+                val ctx = LocalContext.current
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -493,7 +460,7 @@ fun VigilBottomDock(
                         }
                         val contentColor by animateColorAsState(
                             targetValue = if (selected) VigilPalette.OnVolt else VigilPalette.InkSecondary,
-                            animationSpec = tween(180),
+                            animationSpec = tween(160, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
                             label = "dock_tint_${tab.name}",
                         )
 
@@ -551,21 +518,24 @@ fun VigilBottomDock(
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(VigilRadius.full))
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                     indication = null,
-                                ) { onSelect(tab) },
+                                ) {
+                                    if (!selected) HapticEngine.pulseTick(ctx)
+                                    onSelect(tab)
+                                },
                         ) {
                             Row(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 6.dp),
+                                modifier = Modifier.padding(horizontal = 3.dp),
                             ) {
                                 Icon(
                                     painter = painterResource(iconRes),
                                     contentDescription = tab.label,
                                     tint = contentColor,
                                     modifier = Modifier
-                                        .size(18.dp)
+                                        .size(17.dp)
                                         .graphicsLayer {
                                             scaleX = iconScale.value
                                             scaleY = iconScale.value
@@ -573,17 +543,18 @@ fun VigilBottomDock(
                                             translationY = iconLiftY.value
                                         },
                                 )
-                                Spacer(Modifier.width(5.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = tab.label,
                                     color = contentColor,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Clip,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 if (tab == VigilTab.ALERTS && activeAlertsCount > 0 && !selected) {
-                                    Spacer(Modifier.width(4.dp))
+                                    Spacer(Modifier.width(3.dp))
                                     Text(
                                         text = "$activeAlertsCount",
                                         color = VigilPalette.Volt,
@@ -604,21 +575,33 @@ fun VigilBottomDock(
 fun VigilTokenAvatar(
     symbol: String,
     imageUrl: String?,
-    size: Dp = 38.dp,
+    size: Dp = 42.dp,
+    shape: Shape = RoundedCornerShape(12.dp),
     modifier: Modifier = Modifier,
 ) {
-    val bundled = when (symbol.uppercase()) {
+    val cleanSym = symbol.replace("$", "").trim().uppercase()
+    val bundled = when (cleanSym) {
         "SOL", "WSOL" -> R.drawable.token_sol
         "SKR" -> R.drawable.token_skr
         "JUP" -> R.drawable.token_jup
         "BONK" -> R.drawable.token_bonk
         "USDC" -> R.drawable.token_usdc
+        "USDT" -> R.drawable.token_usdt
+        "WIF" -> R.drawable.token_wif
+        "JTO" -> R.drawable.token_jto
+        "PYTH" -> R.drawable.token_pyth
+        "RAY" -> R.drawable.token_ray
+        "ORCA" -> R.drawable.token_orca
+        "POPCAT" -> R.drawable.token_popcat
+        "PENGU" -> R.drawable.token_pengu
+        "FARTCOIN" -> R.drawable.token_fartcoin
+        "TRUMP" -> R.drawable.token_trump
         else -> null
     }
     Box(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
+            .clip(shape)
             .background(VigilPalette.SurfaceHigh),
         contentAlignment = Alignment.Center,
     ) {
@@ -652,11 +635,11 @@ private fun TokenMonogram(symbol: String, size: Dp) {
     val clean = symbol.replace("$", "").trim().uppercase().take(3).ifEmpty { "SPL" }
     val hash = abs(clean.hashCode())
     val palette = listOf(
-        Color(0xFF1F2D27),
-        Color(0xFF28261B),
-        Color(0xFF1D2634),
-        Color(0xFF2A1F2D),
-        Color(0xFF2A221D),
+        Color(0xFF28211C),
+        Color(0xFF24221C),
+        Color(0xFF1F2722),
+        Color(0xFF2B1E19),
+        Color(0xFF262320),
     )
     Box(
         modifier = Modifier
@@ -1019,39 +1002,14 @@ fun riskHumanSummary(
     RiskLevel.HIGH, RiskLevel.CRITICAL -> "Thin liquidity (${formatCompactUsd(liquidityUsd)}) or heavy selling pressure detected."
 }
 
-fun formatPriceUsd(price: Double): String {
-    if (!price.isFinite() || price <= 0.0) return "$0.00"
-    return when {
-        price >= 1000.0 -> String.format(Locale.US, "$%,.2f", price)
-        price >= 1.0 -> String.format(Locale.US, "$%.2f", price)
-        price >= 0.01 -> String.format(Locale.US, "$%.4f", price)
-        price >= 0.0001 -> String.format(Locale.US, "$%.6f", price)
-        else -> String.format(Locale.US, "$%.8f", price)
-    }
-}
+fun formatPriceUsd(price: Double): String =
+    com.vigilseeker.app.util.PriceFormatter.formatUsdPrice(price)
 
-fun formatFiat(currency: String, amount: Double): String {
-    if (!amount.isFinite()) return "0"
-    return when (currency.uppercase()) {
-        "IDR" -> String.format(Locale.US, "Rp %,.0f", amount)
-        "JPY" -> String.format(Locale.US, "¥%,.0f", amount)
-        "EUR" -> String.format(Locale.US, "€%,.2f", amount)
-        "GBP" -> String.format(Locale.US, "£%,.2f", amount)
-        "SGD" -> String.format(Locale.US, "S$%,.2f", amount)
-        else -> String.format(Locale.US, "$%,.2f", amount)
-    }
-}
+fun formatFiat(currency: String, amount: Double): String =
+    com.vigilseeker.app.util.PriceFormatter.formatFiatAmount(amount, currency)
 
-fun formatCompactUsd(value: Double): String {
-    if (!value.isFinite() || value <= 0.0) return "$0.00"
-    return when {
-        value >= 1_000_000_000.0 -> String.format(Locale.US, "$%.2fB", value / 1_000_000_000.0)
-        value >= 1_000_000.0 -> String.format(Locale.US, "$%.2fM", value / 1_000_000.0)
-        value >= 1_000.0 -> String.format(Locale.US, "$%.1fK", value / 1_000.0)
-        value >= 10.0 -> String.format(Locale.US, "$%.0f", value)
-        else -> String.format(Locale.US, "$%.2f", value)
-    }
-}
+fun formatCompactUsd(value: Double): String =
+    com.vigilseeker.app.util.PriceFormatter.formatCompactUsd(value)
 
 fun formatCompactCount(count: Long): String = when {
     count >= 1_000_000L -> String.format(Locale.US, "%.2fM", count / 1_000_000.0)
@@ -1061,33 +1019,20 @@ fun formatCompactCount(count: Long): String = when {
 
 fun formatTokenQuantity(amount: Double, symbol: String): String {
     if (!amount.isFinite()) return "0 $symbol"
-    val num = when {
-        amount >= 1_000_000_000.0 -> String.format(Locale.US, "%.2fB", amount / 1_000_000_000.0)
-        amount >= 1_000_000.0 -> String.format(Locale.US, "%.2fM", amount / 1_000_000.0)
-        amount >= 10_000.0 -> String.format(Locale.US, "%,.0f", amount)
-        amount >= 100.0 -> String.format(Locale.US, "%,.1f", amount)
-        amount >= 1.0 -> String.format(Locale.US, "%.2f", amount)
-        else -> String.format(Locale.US, "%.4f", amount)
-    }
-    return "$num ${symbol.uppercase()}"
+    return "${com.vigilseeker.app.util.PriceFormatter.formatTokenQty(amount)} ${symbol.uppercase()}"
 }
 
-fun formatSignedPct(pct: Double): String {
-    if (!pct.isFinite()) return "0.0%"
-    val sign = if (pct >= 0.0) "+" else ""
-    return String.format(Locale.US, "%s%.2f%%", sign, pct)
-}
+fun formatSignedPct(pct: Double): String =
+    com.vigilseeker.app.util.PriceFormatter.formatSignedPct(pct)
 
-fun shortAddress(addr: String): String {
-    if (addr.length <= 12) return addr
-    return "${addr.take(5)}...${addr.takeLast(4)}"
-}
+fun shortAddress(addr: String): String =
+    com.vigilseeker.app.util.PriceFormatter.shortAddress(addr, 5, 4)
 
 fun formatUtcShort(epochSec: Long): String {
     if (epochSec <= 0L) return ""
     return runCatching {
-        DateTimeFormatter.ofPattern("MMM d HH:mm 'UTC'", Locale.US)
-            .withZone(ZoneOffset.UTC)
+        DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.getDefault())
+            .withZone(java.time.ZoneId.systemDefault())
             .format(Instant.ofEpochSecond(epochSec))
     }.getOrDefault("")
 }

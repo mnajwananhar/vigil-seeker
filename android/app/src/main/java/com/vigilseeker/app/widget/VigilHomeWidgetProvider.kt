@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.widget.RemoteViews
+import android.widget.Toast
 import com.vigilseeker.app.MainActivity
 import com.vigilseeker.app.R
 import com.vigilseeker.app.data.GuardAlertStore
@@ -15,8 +16,8 @@ import com.vigilseeker.app.data.MarketOverview
 import com.vigilseeker.app.data.PoolRadarItem
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.VigilApiClient
-import com.vigilseeker.app.ui.components.formatPriceUsd
-import com.vigilseeker.app.ui.components.formatSignedPct
+import com.vigilseeker.app.util.NotificationHelper
+import com.vigilseeker.app.util.PriceFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,17 +45,23 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_REFRESH) {
-            val mgr = AppWidgetManager.getInstance(context)
-            val ids = mgr.getAppWidgetIds(ComponentName(context, VigilHomeWidgetProvider::class.java))
-            if (ids.isNotEmpty()) {
-                onUpdate(context, mgr, ids)
+        when (intent.action) {
+            ACTION_REFRESH -> {
+                val mgr = AppWidgetManager.getInstance(context)
+                val ids = mgr.getAppWidgetIds(ComponentName(context, VigilHomeWidgetProvider::class.java))
+                if (ids.isNotEmpty()) {
+                    onUpdate(context, mgr, ids)
+                }
+            }
+            ACTION_WIDGET_PINNED -> {
+                Toast.makeText(context, "VIGIL Widget added to Home Screen", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
     companion object {
         const val ACTION_REFRESH = "com.vigilseeker.app.widget.ACTION_REFRESH"
+        const val ACTION_WIDGET_PINNED = "com.vigilseeker.app.widget.ACTION_WIDGET_PINNED"
 
         fun updateFromApp(
             context: Context,
@@ -62,24 +69,27 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             pools: List<PoolRadarItem>,
         ) {
             val prefs = context.getSharedPreferences("vigil_widget_cache", Context.MODE_PRIVATE)
+            val alertCount = GuardAlertStore(context).loadAlerts().count { it.active }
             val riskiest = pools.maxByOrNull { it.riskScore }
             val highCount = pools.count { it.riskLevel == RiskLevel.HIGH || it.riskLevel == RiskLevel.CRITICAL }
             val posture = when {
-                highCount >= 5 -> "$highCount high risk"
-                highCount >= 1 -> "$highCount flagged"
-                else -> "All calm"
+                alertCount > 0 && highCount > 0 -> "$alertCount alerts · $highCount risky"
+                alertCount > 0 -> "$alertCount alerts active"
+                highCount > 0 -> "$highCount flagged"
+                else -> "Markets calm"
             }
             val skrChg = market.skrChange24h ?: 0.0
             prefs.edit()
-                .putString("sol_price", formatPriceUsd(market.solPriceUsd))
-                .putString("sol_change", "${formatSignedPct(market.solChange24h)} 24h")
+                .putString("sol_price", PriceFormatter.formatUsdPrice(market.solPriceUsd))
+                .putString("sol_change", "${PriceFormatter.formatSignedPct(market.solChange24h)} 24h")
                 .putBoolean("sol_up", market.solChange24h >= 0)
-                .putString("skr_price", market.skrPriceUsd?.let { formatPriceUsd(it) } ?: "--")
-                .putString("skr_change", "${formatSignedPct(skrChg)} 24h")
+                .putString("skr_price", market.skrPriceUsd?.let { PriceFormatter.formatUsdPrice(it) } ?: "--")
+                .putString("skr_change", "${PriceFormatter.formatSignedPct(skrChg)} 24h")
                 .putBoolean("skr_up", skrChg >= 0)
                 .putString(
                     "top_risk",
-                    riskiest?.let { "Watch ${it.symbol}: high risk right now" } ?: "Tracking Solana prices live",
+                    riskiest?.let { "Flagged: ${it.symbol} (${PriceFormatter.formatCompactUsd(it.liquidityUsd)} liq)" }
+                        ?: "Tap to inspect Solana pools",
                 )
                 .putString("posture", posture)
                 .apply()
@@ -98,21 +108,24 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             market: MarketOverview,
             pools: List<PoolRadarItem>,
         ) {
+            val alertCount = GuardAlertStore(context).loadAlerts().count { it.active }
             val riskiest = pools.maxByOrNull { it.riskScore }
             val highCount = pools.count { it.riskLevel == RiskLevel.HIGH || it.riskLevel == RiskLevel.CRITICAL }
             val posture = when {
-                highCount >= 5 -> "$highCount high risk"
-                highCount >= 1 -> "$highCount flagged"
-                else -> "All calm"
+                alertCount > 0 && highCount > 0 -> "$alertCount alerts · $highCount risky"
+                alertCount > 0 -> "$alertCount alerts active"
+                highCount > 0 -> "$highCount flagged"
+                else -> "Markets calm"
             }
-            val solStr = formatPriceUsd(market.solPriceUsd)
-            val solChange = "${formatSignedPct(market.solChange24h)} 24h"
+            val solStr = PriceFormatter.formatUsdPrice(market.solPriceUsd)
+            val solChange = "${PriceFormatter.formatSignedPct(market.solChange24h)} 24h"
             val solUp = market.solChange24h >= 0
-            val skrStr = market.skrPriceUsd?.let { formatPriceUsd(it) } ?: "--"
+            val skrStr = market.skrPriceUsd?.let { PriceFormatter.formatUsdPrice(it) } ?: "--"
             val skrChgVal = market.skrChange24h ?: 0.0
-            val skrChange = "${formatSignedPct(skrChgVal)} 24h"
+            val skrChange = "${PriceFormatter.formatSignedPct(skrChgVal)} 24h"
             val skrUp = skrChgVal >= 0
-            val topRisk = riskiest?.let { "Watch ${it.symbol}: high risk right now" } ?: "Tracking Solana prices live"
+            val topRisk = riskiest?.let { "Flagged: ${it.symbol} (${PriceFormatter.formatCompactUsd(it.liquidityUsd)} liq)" }
+                ?: "Tap to inspect Solana pools"
 
             ids.forEach { widgetId ->
                 mgr.updateAppWidget(
@@ -126,14 +139,14 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             val prefs = context.getSharedPreferences("vigil_widget_cache", Context.MODE_PRIVATE)
             val views = buildViews(
                 context = context,
-                solStr = prefs.getString("sol_price", "$57.71") ?: "$57.71",
-                solChange = prefs.getString("sol_change", "+0.4% 24h") ?: "+0.4% 24h",
+                solStr = prefs.getString("sol_price", "$57.80") ?: "$57.80",
+                solChange = prefs.getString("sol_change", "↗ 0.40% 24h") ?: "↗ 0.40% 24h",
                 solUp = prefs.getBoolean("sol_up", true),
                 skrStr = prefs.getString("skr_price", "$0.0082") ?: "$0.0082",
-                skrChange = prefs.getString("skr_change", "+0.2% 24h") ?: "+0.2% 24h",
+                skrChange = prefs.getString("skr_change", "↗ 0.20% 24h") ?: "↗ 0.20% 24h",
                 skrUp = prefs.getBoolean("skr_up", true),
-                topRisk = prefs.getString("top_risk", "Tap to open Pulse") ?: "Tap to open Pulse",
-                posture = prefs.getString("posture", "Live sync") ?: "Live sync",
+                topRisk = prefs.getString("top_risk", "Tap to open Markets") ?: "Tap to open Markets",
+                posture = prefs.getString("posture", "CoinGecko live") ?: "CoinGecko live",
             )
             ids.forEach { mgr.updateAppWidget(it, views) }
         }
@@ -151,11 +164,23 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
         ): RemoteViews {
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(NotificationHelper.EXTRA_OPEN_TAB, "MARKETS")
             }
             val launchPi = PendingIntent.getActivity(
                 context,
                 100,
                 launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val alertsIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(NotificationHelper.EXTRA_OPEN_TAB, "ALERTS")
+            }
+            val alertsPi = PendingIntent.getActivity(
+                context,
+                102,
+                alertsIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
@@ -185,6 +210,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 setTextViewText(R.id.widget_top_risk, topRisk)
                 setTextViewText(R.id.widget_posture, posture)
                 setOnClickPendingIntent(R.id.widget_root, launchPi)
+                setOnClickPendingIntent(R.id.widget_top_risk, alertsPi)
                 setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
             }
         }

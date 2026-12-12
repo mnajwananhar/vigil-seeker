@@ -1,6 +1,7 @@
 import { fetchMarketOverview, fetchMultiTokenMetrics } from "./coingecko.js";
-import { assessPoolRisk } from "./riskEngine.js";
+import { assessPoolRisk, classifyRiskLevel } from "./riskEngine.js";
 import { getEnv } from "./runtimeEnv.js";
+import { fetchJupiterShield } from "./securityClients.js";
 import type { WalletHoldingXray, WalletSgtStatus, WalletXrayResponse } from "./types.js";
 
 // Official Solana Mobile Seeker Genesis Token (SGT) Token-2022 Group Address
@@ -201,7 +202,11 @@ export async function scanWalletPortfolioXray(
     ...allMints.filter((m) => !priorityMints.has(m)),
   ];
   const mintList = prioritized.slice(0, 30);
-  const tokenMetrics = await fetchMultiTokenMetrics(mintList);
+  const [tokenMetrics, shieldOutcome] = await Promise.all([
+    fetchMultiTokenMetrics(mintList),
+    fetchJupiterShield(mintList),
+  ]);
+  const shieldMap = shieldOutcome.data ?? new Map();
 
   const holdings: WalletHoldingXray[] = [];
 
@@ -220,14 +225,47 @@ export async function scanWalletPortfolioXray(
       healthScore: 100,
       riskLevel: "LOW",
       isNativeSol: true,
+      securityFlags: [],
+      isVerified: true,
+      isSpamOrDust: false,
     });
   }
 
   for (const [mint, balance] of balanceByMint.entries()) {
     const m = tokenMetrics.get(mint);
-    if (!m || m.priceUsd <= 0) continue;
+    const shieldWarnings = shieldMap.get(mint) ?? [];
+    const shieldFlags: string[] = shieldWarnings.map((w: { type: string }) => w.type);
+    const hasCriticalShield = shieldWarnings.some(
+      (w: { severity: string }) => w.severity === "critical"
+    );
+
+    if (!m || m.priceUsd <= 0) {
+      // Surface unpriced/suspicious token accounts as quarantined dust instead of hiding silently
+      if (shieldFlags.length > 0) {
+        holdings.push({
+          mint,
+          symbol: mint.slice(0, 4).toUpperCase(),
+          name: "Unverified SPL Token",
+          imageUrl: null,
+          balance,
+          priceUsd: 0,
+          valueUsd: 0,
+          priceChange24h: 0,
+          liquidityUsd: 0,
+          riskScore: hasCriticalShield ? 90 : 65,
+          healthScore: hasCriticalShield ? 10 : 35,
+          riskLevel: hasCriticalShield ? "CRITICAL" : "HIGH",
+          isNativeSol: false,
+          securityFlags: shieldFlags,
+          isVerified: false,
+          isSpamOrDust: true,
+        });
+      }
+      continue;
+    }
+
     const valueUsd = balance * m.priceUsd;
-    if (valueUsd < 0.05) continue; // ignore sub-5-cent spam airdrops
+    const isDust = valueUsd < 0.25;
     const assessment = assessPoolRisk({
       tokenAddress: mint,
       symbol: m.symbol,
@@ -242,6 +280,14 @@ export async function scanWalletPortfolioXray(
       poolAgeHours: null,
       hasCoingeckoId: Boolean(m.coingeckoCoinId),
     });
+
+    const boostedRisk = Math.min(
+      100,
+      assessment.riskScore + (hasCriticalShield ? 30 : shieldFlags.length > 0 ? 10 : 0)
+    );
+    const boostedLevel = classifyRiskLevel(boostedRisk);
+    const isSpamOrDust = isDust || (hasCriticalShield && valueUsd < 5);
+
     holdings.push({
       mint,
       symbol: m.symbol,
@@ -252,15 +298,18 @@ export async function scanWalletPortfolioXray(
       valueUsd,
       priceChange24h: 0,
       liquidityUsd: m.liquidityUsd,
-      riskScore: assessment.riskScore,
-      healthScore: assessment.healthScore,
-      riskLevel: assessment.riskLevel,
+      riskScore: boostedRisk,
+      healthScore: 100 - boostedRisk,
+      riskLevel: boostedLevel,
       isNativeSol: false,
+      securityFlags: shieldFlags,
+      isVerified: Boolean(m.coingeckoCoinId) && shieldFlags.length === 0,
+      isSpamOrDust,
     });
   }
 
   holdings.sort((a, b) => b.valueUsd - a.valueUsd);
-  const topHoldings = holdings.slice(0, 10);
+  const topHoldings = holdings.slice(0, 20);
   const totalValueUsd = topHoldings.reduce((acc, h) => acc + h.valueUsd, 0);
   const weightedHealth =
     totalValueUsd > 0

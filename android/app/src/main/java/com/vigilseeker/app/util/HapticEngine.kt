@@ -32,6 +32,20 @@ object HapticEngine {
         }
     }
 
+    fun pulseConfirm(context: Context) {
+        runCatching {
+            val v = vibrator(context) ?: return
+            if (!v.hasVibrator()) return
+            v.vibrate(
+                VibrationEffect.createWaveform(
+                    longArrayOf(0, 20, 35, 32),
+                    intArrayOf(0, 120, 0, 190),
+                    -1,
+                ),
+            )
+        }
+    }
+
     fun pulseForRisk(context: Context, level: RiskLevel) {
         runCatching {
             val v = vibrator(context) ?: return

@@ -11,5 +11,9 @@
 -keep class androidx.camera.** { *; }
 -keep class com.google.mlkit.** { *; }
 
-# Keep Seeker Connect / MWA serialization & callbacks
+# Keep Seeker Connect / MWA serialization & callbacks + OkHttp WebSocket
 -keep class com.solanamobile.** { *; }
+-keep class com.solana.mobilewalletadapter.** { *; }
+-keep class okhttp3.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

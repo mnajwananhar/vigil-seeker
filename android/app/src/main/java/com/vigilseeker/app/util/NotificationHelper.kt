@@ -16,23 +16,33 @@ import com.vigilseeker.app.R
 
 object NotificationHelper {
 
-    private const val CHANNEL_ID = "vigil_guard_alerts_v2"
-    private const val VIGIL_VOLT = 0xFFC8FF2E.toInt()
+    private const val CHANNEL_ID = "vigil_guard_alerts_v6"
+    private const val SIGNAL_VERMILION = 0xFFFF6A2B.toInt()
+
+    const val EXTRA_OPEN_TAB = "vigil_extra_open_tab"
+    const val EXTRA_OPEN_MINT = "vigil_extra_open_mint"
+    const val EXTRA_OPEN_SWAP_MINT = "vigil_extra_open_swap_mint"
 
     fun ensureChannel(context: Context) {
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "VIGIL Price & Risk Alerts",
+            "VIGIL Price & Safety Alerts",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Alerts triggered when a watched Solana token crosses a price or safety threshold."
+            description = "Alerts triggered when a watched Solana token crosses a price, liquidity, or safety threshold."
             enableVibration(true)
         }
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         mgr?.createNotificationChannel(channel)
     }
 
-    fun sendGuardNotification(context: Context, id: Int, title: String, body: String): Boolean {
+    fun sendGuardNotification(
+        context: Context,
+        id: Int,
+        title: String,
+        body: String,
+        tokenMint: String? = null,
+    ): Boolean {
         ensureChannel(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -41,30 +51,51 @@ object NotificationHelper {
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) return false
         }
+
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!tokenMint.isNullOrBlank()) {
+                putExtra(EXTRA_OPEN_MINT, tokenMint)
+            } else {
+                putExtra(EXTRA_OPEN_TAB, "ALERTS")
+            }
         }
-        val pendingIntent = PendingIntent.getActivity(
+        val tapPi = PendingIntent.getActivity(
             context,
             id,
             tapIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_vigil)
-            .setColor(VIGIL_VOLT)
+            .setColor(SIGNAL_VERMILION)
             .setColorized(false)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setContentIntent(pendingIntent)
+            .setContentIntent(tapPi)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
-            .build()
+
+        if (!tokenMint.isNullOrBlank() && SolanaMath.isValidBase58Address(tokenMint)) {
+            val swapIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_SWAP_MINT, tokenMint)
+            }
+            val swapPi = PendingIntent.getActivity(
+                context,
+                id xor 0x55AA,
+                swapIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Quick Swap", swapPi)
+        }
+
         return runCatching {
-            NotificationManagerCompat.from(context).notify(id, notification)
+            NotificationManagerCompat.from(context).notify(id, builder.build())
             true
         }.getOrDefault(false)
     }

@@ -92,15 +92,33 @@ class VigilApiClient {
         outputMint: String,
         solAmount: Double,
         slippageBps: Int = 50,
+    ): JupiterQuoteResult {
+        val lamports = com.vigilseeker.app.util.SolanaMath.solToLamports(solAmount).coerceAtLeast(100_000L)
+        return fetchJupiterQuoteRaw(
+            proxyBaseUrl = proxyBaseUrl,
+            inputMint = "So11111111111111111111111111111111111111112",
+            outputMint = outputMint,
+            rawAmount = lamports.toString(),
+            slippageBps = slippageBps,
+        )
+    }
+
+    suspend fun fetchJupiterQuoteRaw(
+        proxyBaseUrl: String,
+        inputMint: String,
+        outputMint: String,
+        rawAmount: String,
+        slippageBps: Int = 50,
     ): JupiterQuoteResult = withContext(Dispatchers.IO) {
-        val lamports = (solAmount * 1_000_000_000.0).toLong().coerceAtLeast(100_000L)
-        val inputMint = "So11111111111111111111111111111111111111112"
+        val inEnc = URLEncoder.encode(inputMint.trim(), "UTF-8")
         val outEnc = URLEncoder.encode(outputMint.trim(), "UTF-8")
+        val amtEnc = URLEncoder.encode(rawAmount.trim(), "UTF-8")
+        val cleanSlippage = slippageBps.coerceIn(10, 1500)
         var lastErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
             runCatching {
                 val raw = httpGet(
-                    "$proxy/api/v1/swap/quote?inputMint=$inputMint&outputMint=$outEnc&amount=$lamports&slippageBps=$slippageBps",
+                    "$proxy/api/v1/swap/quote?inputMint=$inEnc&outputMint=$outEnc&amount=$amtEnc&slippageBps=$cleanSlippage",
                     timeoutMs = 10_000,
                 )
                 val j = JSONObject(raw)
@@ -112,19 +130,113 @@ class VigilApiClient {
                     }
                 }
                 val rawQuote = j.optJSONObject("rawQuote")?.toString() ?: raw
+                val parsedInRaw = j.optString("inAmount", rawAmount).ifBlank { rawAmount }
                 return@withContext JupiterQuoteResult(
                     inputMint = j.optString("inputMint", inputMint),
                     outputMint = j.optString("outputMint", outputMint),
-                    inAmountLamports = lamports,
+                    inAmountRaw = parsedInRaw,
+                    inAmountLamports = parsedInRaw.toLongOrNull() ?: 0L,
                     outAmountRaw = j.optString("outAmount", "0"),
                     priceImpactPct = j.optString("priceImpactPct", "0").toDoubleOrNull() ?: 0.0,
-                    slippageBps = j.optInt("slippageBps", slippageBps),
+                    slippageBps = j.optInt("slippageBps", cleanSlippage),
                     routeLabels = routes,
                     rawQuoteJson = rawQuote,
+                    fetchedAtMs = System.currentTimeMillis(),
                 )
             }.onFailure { lastErr = it }
         }
         throw lastErr ?: IllegalStateException("Jupiter quote unavailable")
+    }
+
+    suspend fun simulateRoundTrip(
+        proxyBaseUrl: String,
+        mint: String,
+        solAmount: Double = 0.1,
+    ): RoundTripSimResult = withContext(Dispatchers.IO) {
+        val enc = URLEncoder.encode(mint.trim(), "UTF-8")
+        var lastErr: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpGet(
+                    "$proxy/api/v1/simulate-roundtrip?mint=$enc&sol=$solAmount",
+                    timeoutMs = 10_000,
+                )
+                return@withContext parseRoundTripSim(JSONObject(raw))
+                    ?: throw IllegalStateException("Invalid simulation response")
+            }.onFailure { lastErr = it }
+        }
+        throw lastErr ?: IllegalStateException("Round-trip simulation unavailable")
+    }
+
+    suspend fun loadPaginatedMarkets(
+        proxyBaseUrl: String,
+        tab: FeedTab,
+        page: Int = 1,
+        duration: TrendingDuration = TrendingDuration.H24,
+    ): PaginatedMarketsPage = withContext(Dispatchers.IO) {
+        val safePage = page.coerceIn(1, 10)
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 3_500 else 10_000
+                val raw = httpGet(
+                    "$proxy/api/v1/markets?tab=${tab.apiValue}&page=$safePage&duration=${duration.apiValue}",
+                    timeoutMs = timeout,
+                )
+                val j = JSONObject(raw)
+                val items = parseProxyPools(j.optJSONArray("items") ?: JSONArray())
+                val stocks = parseStocks(j.optJSONArray("stocks"))
+                return@withContext PaginatedMarketsPage(
+                    tab = tab,
+                    duration = duration,
+                    page = j.optInt("page", safePage),
+                    hasMore = j.optBoolean("hasMore", false),
+                    items = items,
+                    stocks = stocks,
+                    fetchedAt = j.optString("fetchedAt", Instant.now().toString()),
+                )
+            }
+        }
+        // Public GeckoTerminal fallback if proxy unreachable
+        if (tab == FeedTab.NEW_POOLS) {
+            val raw = httpGet("$GECKOTERMINAL_PUBLIC/networks/solana/new_pools?include=base_token,dex&page=$safePage", 10_000)
+            val pools = parseGeckoTerminalPoolList(JSONObject(raw))
+            return@withContext PaginatedMarketsPage(tab, duration, safePage, pools.size >= 15 && safePage < 10, pools, emptyList(), Instant.now().toString())
+        }
+        if (tab == FeedTab.TOP_VOLUME) {
+            val raw = httpGet("$GECKOTERMINAL_PUBLIC/networks/solana/pools?include=base_token,dex&sort=h24_volume_usd_desc&page=$safePage", 10_000)
+            val pools = parseGeckoTerminalPoolList(JSONObject(raw))
+            return@withContext PaginatedMarketsPage(tab, duration, safePage, pools.size >= 15 && safePage < 10, pools, emptyList(), Instant.now().toString())
+        }
+        val pools = fetchPublicTrendingPools()
+        PaginatedMarketsPage(tab, duration, safePage, false, pools, emptyList(), Instant.now().toString())
+    }
+
+    suspend fun fetchBatchPrices(
+        proxyBaseUrl: String,
+        mints: List<String>,
+    ): Map<String, Pair<Double, Double?>> = withContext(Dispatchers.IO) {
+        val clean = mints.map { it.trim() }.filter { it.length in 32..44 }.distinct().take(50)
+        if (clean.isEmpty()) return@withContext emptyMap()
+        val encoded = URLEncoder.encode(clean.joinToString(","), "UTF-8")
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpGet("$proxy/api/v1/prices?mints=$encoded", timeoutMs = 6_000)
+                val pricesObj = JSONObject(raw).optJSONObject("prices") ?: return@withContext emptyMap()
+                val out = linkedMapOf<String, Pair<Double, Double?>>()
+                val keys = pricesObj.keys()
+                while (keys.hasNext()) {
+                    val m = keys.next()
+                    val item = pricesObj.optJSONObject(m) ?: continue
+                    val p = item.optDouble("priceUsd", 0.0)
+                    if (p > 0.0 && p.isFinite()) {
+                        val c = if (item.isNull("change24h")) null else item.optDouble("change24h").takeIf { it.isFinite() }
+                        out[m] = p to c
+                    }
+                }
+                return@withContext out
+            }
+        }
+        emptyMap()
     }
 
     suspend fun buildJupiterSwapTx(
@@ -268,11 +380,12 @@ class VigilApiClient {
         val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
         val proxies = candidateProxies(proxyBaseUrl)
 
-        for (proxy in proxies.filter { it.startsWith("http://127.") || it.startsWith("http://10.0.2.2") }) {
+        for (proxy in proxies) {
             runCatching {
-                val raw = httpGet("$proxy/api/v1/wallet/$encoded/xray?network=$network", timeoutMs = 8_000)
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 6_000 else 12_000
+                val raw = httpGet("$proxy/api/v1/wallet/$encoded/xray?network=$network", timeoutMs = timeout)
                 val parsed = parseWalletXrayResponse(JSONObject(raw), cleanAddr, network)
-                if (parsed.holdings.size > 1) return@withContext parsed
+                if (parsed.holdings.isNotEmpty() || parsed.solBalance > 0.0) return@withContext parsed
             }
         }
 
@@ -409,16 +522,25 @@ class VigilApiClient {
                     priceUsd = j.optDouble("priceUsd", 0.0),
                     coingeckoGlobalPriceUsd = if (j.isNull("coingeckoGlobalPriceUsd")) null else j.optDouble("coingeckoGlobalPriceUsd"),
                     dexSpreadPct = if (j.isNull("dexSpreadPct")) null else j.optDouble("dexSpreadPct"),
+                    priceChange5m = j.optDouble("priceChange5m", 0.0),
+                    priceChange1h = j.optDouble("priceChange1h", 0.0),
+                    priceChange6h = j.optDouble("priceChange6h", 0.0),
                     priceChange24h = j.optDouble("priceChange24h", 0.0),
                     totalLiquidityUsd = j.optDouble("totalLiquidityUsd", 0.0),
                     volume24hUsd = j.optDouble("volume24hUsd", 0.0),
                     fdvUsd = j.optDouble("fdvUsd", 0.0),
                     buys1h = j.optInt("buys1h", 0),
                     sells1h = j.optInt("sells1h", 0),
+                    buys24h = j.optInt("buys24h", 0),
+                    sells24h = j.optInt("sells24h", 0),
                     riskScore = j.optInt("riskScore", 0),
                     healthScore = j.optInt("healthScore", 100),
                     riskLevel = parseRiskLevel(j.optString("riskLevel", "LOW")),
                     signals = parseSignals(j.optJSONArray("signals")),
+                    securityChecks = parseSecurityChecks(j.optJSONArray("securityChecks")),
+                    sourcesStatus = parseSourcesHealth(j.optJSONObject("sourcesStatus")),
+                    roundTripSim = parseRoundTripSim(j.optJSONObject("roundTripSim")),
+                    holderDistribution = parseHolderDistribution(j.optJSONObject("holderDistribution")),
                     topPools = parseProxyPools(j.optJSONArray("topPools") ?: JSONArray()),
                     timeframe = timeframe,
                     ohlcvClose = closeList,
@@ -542,6 +664,76 @@ class VigilApiClient {
             twitterHandle = if (s.isNull("twitterHandle")) null else s.optString("twitterHandle").takeIf { it.isNotBlank() },
             telegramHandle = if (s.isNull("telegramHandle")) null else s.optString("telegramHandle").takeIf { it.isNotBlank() },
             websiteUrl = if (s.isNull("websiteUrl")) null else s.optString("websiteUrl").takeIf { it.isNotBlank() },
+            tokenProgram = if (s.isNull("tokenProgram")) null else s.optString("tokenProgram").takeIf { it.isNotBlank() },
+            lpLockedPct = if (s.isNull("lpLockedPct")) null else s.optDouble("lpLockedPct").takeIf { it.isFinite() },
+            rugcheckScore = if (s.isNull("rugcheckScore")) null else s.optDouble("rugcheckScore").takeIf { it.isFinite() },
+        )
+    }
+
+    private fun parseSecurityChecks(arr: JSONArray?): List<SecurityCheckItem> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<SecurityCheckItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val c = arr.optJSONObject(i) ?: continue
+            val st = when (c.optString("status", "UNKNOWN").uppercase()) {
+                "PASS" -> SecurityCheckStatus.PASS
+                "WARN" -> SecurityCheckStatus.WARN
+                "FAIL" -> SecurityCheckStatus.FAIL
+                else -> SecurityCheckStatus.UNKNOWN
+            }
+            out += SecurityCheckItem(
+                id = c.optString("id", "chk_$i"),
+                title = c.optString("title", "Check"),
+                status = st,
+                detail = c.optString("detail", ""),
+                source = c.optString("source", "On-chain"),
+            )
+        }
+        return out
+    }
+
+    private fun parseSourcesHealth(o: JSONObject?): SourcesHealth {
+        if (o == null) return SourcesHealth()
+        return SourcesHealth(
+            coingecko = o.optString("coingecko", "ok"),
+            rugcheck = o.optString("rugcheck", "unknown"),
+            jupiterShield = o.optString("jupiterShield", "unknown"),
+            dexscreener = o.optString("dexscreener", "unknown"),
+        )
+    }
+
+    private fun parseRoundTripSim(o: JSONObject?): RoundTripSimResult? {
+        if (o == null) return null
+        val routesArr = o.optJSONArray("routeLabels") ?: JSONArray()
+        val routes = buildList {
+            for (i in 0 until routesArr.length()) {
+                val r = routesArr.optString(i)
+                if (r.isNotBlank()) add(r)
+            }
+        }
+        return RoundTripSimResult(
+            mint = o.optString("mint", ""),
+            solIn = o.optDouble("solIn", 0.1),
+            tokensOutRaw = o.optString("tokensOutRaw", "0"),
+            solBack = o.optDouble("solBack", 0.0),
+            roundTripLossPct = if (o.isNull("roundTripLossPct")) null else o.optDouble("roundTripLossPct").takeIf { it.isFinite() },
+            buyImpactPct = if (o.isNull("buyImpactPct")) null else o.optDouble("buyImpactPct").takeIf { it.isFinite() },
+            sellImpactPct = if (o.isNull("sellImpactPct")) null else o.optDouble("sellImpactPct").takeIf { it.isFinite() },
+            canSell = o.optBoolean("canSell", true),
+            honeypotSuspected = o.optBoolean("honeypotSuspected", false),
+            verdict = o.optString("verdict", "UNAVAILABLE"),
+            summary = o.optString("summary", ""),
+            routeLabels = routes,
+        )
+    }
+
+    private fun parseHolderDistribution(o: JSONObject?): HolderDistribution? {
+        if (o == null) return null
+        return HolderDistribution(
+            top10Pct = o.optDouble("top10Pct", 0.0),
+            rank11to30Pct = o.optDouble("rank11to30Pct", 0.0),
+            rank31to50Pct = o.optDouble("rank31to50Pct", 0.0),
+            restPct = o.optDouble("restPct", 0.0),
         )
     }
 
@@ -620,6 +812,15 @@ class VigilApiClient {
         val holdings = mutableListOf<WalletHoldingXray>()
         for (i in 0 until arr.length()) {
             val h = arr.getJSONObject(i)
+            val flagsArr = h.optJSONArray("securityFlags")
+            val flags = buildList {
+                if (flagsArr != null) {
+                    for (fi in 0 until flagsArr.length()) {
+                        val s = flagsArr.optString(fi)
+                        if (s.isNotBlank()) add(s)
+                    }
+                }
+            }
             holdings += WalletHoldingXray(
                 mint = h.optString("mint"),
                 symbol = h.optString("symbol", "TOKEN"),
@@ -633,6 +834,9 @@ class VigilApiClient {
                 healthScore = h.optInt("healthScore", 100),
                 riskLevel = parseRiskLevel(h.optString("riskLevel", "LOW")),
                 isNativeSol = h.optBoolean("isNativeSol", false),
+                securityFlags = flags,
+                isVerified = h.optBoolean("isVerified", false),
+                isSpamOrDust = h.optBoolean("isSpamOrDust", false),
             )
         }
         return WalletXrayResult(
@@ -851,12 +1055,15 @@ class VigilApiClient {
                 priceUsd = p.optDouble("priceUsd", 0.0),
                 priceChange5m = p.optDouble("priceChange5m", 0.0),
                 priceChange1h = p.optDouble("priceChange1h", 0.0),
+                priceChange6h = p.optDouble("priceChange6h", 0.0),
                 priceChange24h = p.optDouble("priceChange24h", 0.0),
                 liquidityUsd = p.optDouble("liquidityUsd", 0.0),
                 volume24hUsd = p.optDouble("volume24hUsd", 0.0),
                 fdvUsd = p.optDouble("fdvUsd", 0.0),
                 buys1h = p.optInt("buys1h", 0),
                 sells1h = p.optInt("sells1h", 0),
+                buys24h = p.optInt("buys24h", 0),
+                sells24h = p.optInt("sells24h", 0),
                 poolAgeHours = if (p.isNull("poolAgeHours")) null else p.optDouble("poolAgeHours"),
                 sparkline = parseDoubleList(p.optJSONArray("sparkline")),
                 riskScore = p.optInt("riskScore", 0),

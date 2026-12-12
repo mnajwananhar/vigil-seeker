@@ -1,14 +1,16 @@
 import {
+  fetchBatchLivePrices,
   fetchMarketOverview,
   fetchMultiFiatFx,
   fetchMultiTokenMetrics,
   fetchNewSolanaPools,
+  fetchPaginatedMarkets,
   fetchSolanaRadar,
   fetchTokenAudit,
   fetchTokenizedStocks,
   searchSolanaPools,
 } from "./coingecko.js";
-import { buildJupiterSwapTx, fetchJupiterQuote } from "./jupiter.js";
+import { buildJupiterSwapTx, fetchJupiterQuote, simulateRoundTrip } from "./jupiter.js";
 import { VIGIL_FAVICON_PNG_BASE64 } from "./favicon.js";
 import { assessPoolRisk } from "./riskEngine.js";
 import { setRuntimeEnv } from "./runtimeEnv.js";
@@ -18,6 +20,7 @@ import {
   scanWalletPortfolioXray,
   verifySeekerGenesisToken,
 } from "./solanaRpc.js";
+import { handleLivePriceWebSocket } from "./wsRelay.js";
 
 export interface WorkerEnv {
   COINGECKO_API_KEY?: string;
@@ -80,6 +83,10 @@ export default {
         });
       }
 
+      if (path === "/ws/live") {
+        return await handleLivePriceWebSocket(request, env.COINGECKO_API_KEY);
+      }
+
       if (path === "/" || path === "/api/v1/health") {
         const hasKey = Boolean(env.COINGECKO_API_KEY?.trim());
         const rawTier = (env.COINGECKO_TIER ?? "demo").trim().toLowerCase();
@@ -87,12 +94,56 @@ export default {
           ok: true,
           service: "vigil-coingecko-proxy",
           runtime: "cloudflare-workers",
-          version: "3.0.0",
+          version: "6.0.0",
           tier: hasKey ? (rawTier === "pro" ? "pro" : "demo") : "public",
+          wsRelay: hasKey && rawTier === "pro",
+          apis: ["coingecko-pro", "coingecko-ws-g1", "rugcheck", "jupiter-shield", "jupiter-price-v3", "dexscreener"],
           sgtGroupAddress: SGT_GROUP_ADDRESS,
           attribution: ATTRIBUTION,
           timestamp: new Date().toISOString(),
         });
+      }
+
+      if (path === "/api/v1/markets") {
+        const rawTab = (url.searchParams.get("tab") ?? "trending").toLowerCase();
+        const tab: "trending" | "volume" | "new" | "stocks" =
+          rawTab === "volume"
+            ? "volume"
+            : rawTab === "new"
+              ? "new"
+              : rawTab === "stocks"
+                ? "stocks"
+                : "trending";
+        const rawDur = (url.searchParams.get("duration") ?? "24h").toLowerCase();
+        const duration: "1h" | "6h" | "24h" =
+          rawDur === "1h" ? "1h" : rawDur === "6h" ? "6h" : "24h";
+        const page = Math.min(10, Math.max(1, Number(url.searchParams.get("page") ?? 1) || 1));
+        const res = await fetchPaginatedMarkets(tab, page, duration);
+        return jsonResponse(res, 200, 8);
+      }
+
+      if (path === "/api/v1/prices") {
+        const rawMints = (url.searchParams.get("mints") ?? "").trim();
+        const mints = rawMints
+          .split(",")
+          .map((m) => m.trim())
+          .filter((m) => BASE58_ADDR.test(m))
+          .slice(0, 50);
+        if (mints.length === 0) {
+          return jsonResponse({ error: "Provide 1..50 comma-separated Solana mint addresses" }, 400);
+        }
+        const prices = await fetchBatchLivePrices(mints);
+        return jsonResponse(prices, 200, 4);
+      }
+
+      if (path === "/api/v1/simulate-roundtrip") {
+        const mint = (url.searchParams.get("mint") ?? "").trim();
+        if (!BASE58_ADDR.test(mint)) {
+          return jsonResponse({ error: "Invalid Solana base58 mint address" }, 400);
+        }
+        const solAmount = Number(url.searchParams.get("solAmount") ?? 0.1);
+        const sim = await simulateRoundTrip(mint, Number.isFinite(solAmount) ? solAmount : 0.1);
+        return jsonResponse(sim, 200, 10);
       }
 
       if (path === "/api/v1/widget") {
@@ -161,7 +212,7 @@ export default {
         const inputMint = (url.searchParams.get("inputMint") ?? "So11111111111111111111111111111111111111112").trim();
         const outputMint = (url.searchParams.get("outputMint") ?? "").trim();
         const amount = (url.searchParams.get("amount") ?? "100000000").trim();
-        const slippageBps = Math.min(1000, Math.max(10, Number(url.searchParams.get("slippageBps") ?? 50)));
+        const slippageBps = Math.min(1500, Math.max(10, Number(url.searchParams.get("slippageBps") ?? 50)));
         if (!BASE58_ADDR.test(inputMint) || !BASE58_ADDR.test(outputMint)) {
           return jsonResponse({ error: "Invalid inputMint or outputMint" }, 400);
         }

@@ -311,6 +311,46 @@ class SolanaRpcClient {
             }.getOrElse { false to null }
         }
 
+    enum class TxConfirmation {
+        CONFIRMED,
+        FAILED,
+        SUBMITTED_PENDING,
+    }
+
+    /**
+     * Polls Solana JSON-RPC `getSignatureStatuses` for up to [timeoutMs] until the
+     * transaction reaches `confirmed` or `finalized`, or reports an on-chain error.
+     */
+    suspend fun pollSignatureConfirmation(
+        signatureBase58: String,
+        rpcUrl: String = MAINNET_RPC,
+        timeoutMs: Long = 28_000L,
+    ): TxConfirmation = withContext(Dispatchers.IO) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            runCatching {
+                val params = JSONArray()
+                    .put(JSONArray().put(signatureBase58))
+                    .put(JSONObject().put("searchTransactionHistory", true))
+                val res = rpcPost(rpcUrl, "getSignatureStatuses", params)
+                val statusObj = res.optJSONObject("result")
+                    ?.optJSONArray("value")
+                    ?.optJSONObject(0)
+                if (statusObj != null) {
+                    if (!statusObj.isNull("err")) {
+                        return@withContext TxConfirmation.FAILED
+                    }
+                    val conf = statusObj.optString("confirmationStatus", "")
+                    if (conf == "confirmed" || conf == "finalized") {
+                        return@withContext TxConfirmation.CONFIRMED
+                    }
+                }
+            }
+            kotlinx.coroutines.delay(1_800L)
+        }
+        TxConfirmation.SUBMITTED_PENDING
+    }
+
     private fun rpcPost(rpcUrl: String, method: String, params: JSONArray): JSONObject {
         val payload = JSONObject()
             .put("jsonrpc", "2.0")

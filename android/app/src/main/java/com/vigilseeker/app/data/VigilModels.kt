@@ -1,5 +1,7 @@
 package com.vigilseeker.app.data
 
+import androidx.compose.runtime.Immutable
+
 enum class RiskLevel {
     LOW,
     MODERATE,
@@ -16,15 +18,94 @@ enum class ChartTimeframe(val apiValue: String, val label: String) {
 
 enum class FeedTab(val apiValue: String, val label: String) {
     TRENDING("trending", "Trending"),
-    NEW_POOLS("new", "New Launches"),
+    TOP_VOLUME("volume", "Top Volume"),
+    NEW_POOLS("new", "New"),
     STOCKS("stocks", "Stocks"),
+    WATCHLIST("watchlist", "Watchlist"),
 }
 
+enum class TrendingDuration(val apiValue: String, val label: String) {
+    H1("1h", "1H"),
+    H6("6h", "6H"),
+    H24("24h", "24H"),
+}
+
+enum class SecurityCheckStatus {
+    PASS,
+    WARN,
+    FAIL,
+    UNKNOWN,
+}
+
+@Immutable
+data class SecurityCheckItem(
+    val id: String,
+    val title: String,
+    val status: SecurityCheckStatus,
+    val detail: String,
+    val source: String,
+)
+
+@Immutable
+data class SourcesHealth(
+    val coingecko: String = "ok",
+    val rugcheck: String = "unknown",
+    val jupiterShield: String = "unknown",
+    val dexscreener: String = "unknown",
+) {
+    val activeSourceCount: Int
+        get() = listOf(coingecko, rugcheck, jupiterShield, dexscreener).count { it == "ok" }
+}
+
+@Immutable
+data class RoundTripSimResult(
+    val mint: String,
+    val solIn: Double,
+    val tokensOutRaw: String,
+    val solBack: Double,
+    val roundTripLossPct: Double?,
+    val buyImpactPct: Double?,
+    val sellImpactPct: Double?,
+    val canSell: Boolean,
+    val honeypotSuspected: Boolean,
+    val verdict: String, // CLEAN, ELEVATED_COST, HIGH_EXIT_LOSS, HONEYPOT, UNAVAILABLE
+    val summary: String,
+    val routeLabels: List<String>,
+)
+
+@Immutable
+data class HolderDistribution(
+    val top10Pct: Double,
+    val rank11to30Pct: Double,
+    val rank31to50Pct: Double,
+    val restPct: Double,
+)
+
+@Immutable
+data class LivePriceTick(
+    val mint: String,
+    val priceUsd: Double,
+    val previousPriceUsd: Double?,
+    val change24h: Double?,
+    val updatedAtMs: Long,
+    val source: String, // "ws" or "rest"
+)
+
+enum class PriceStreamState {
+    LIVE_WS,
+    POLLING_FALLBACK,
+    CONNECTING,
+    PAUSED,
+    OFFLINE,
+}
+
+@Immutable
 data class OhlcvPoint(
     val timestampSec: Long,
     val closeUsd: Double,
 )
 
+@Immutable
 data class RiskSignal(
     val code: String,
     val label: String,
@@ -33,6 +114,7 @@ data class RiskSignal(
     val penalty: Int,
 )
 
+@Immutable
 data class PoolRadarItem(
     val id: String,
     val poolAddress: String,
@@ -43,12 +125,15 @@ data class PoolRadarItem(
     val priceUsd: Double,
     val priceChange5m: Double,
     val priceChange1h: Double,
+    val priceChange6h: Double = 0.0,
     val priceChange24h: Double,
     val liquidityUsd: Double,
     val volume24hUsd: Double,
     val fdvUsd: Double,
     val buys1h: Int,
     val sells1h: Int,
+    val buys24h: Int = 0,
+    val sells24h: Int = 0,
     val poolAgeHours: Double?,
     val sparkline: List<Double>,
     val riskScore: Int,
@@ -59,6 +144,7 @@ data class PoolRadarItem(
     val imageUrl: String? = null,
 )
 
+@Immutable
 data class TokenizedStockItem(
     val id: String,
     val symbol: String,
@@ -70,6 +156,18 @@ data class TokenizedStockItem(
     val volume24hUsd: Double,
 )
 
+@Immutable
+data class PaginatedMarketsPage(
+    val tab: FeedTab,
+    val duration: TrendingDuration,
+    val page: Int,
+    val hasMore: Boolean,
+    val items: List<PoolRadarItem>,
+    val stocks: List<TokenizedStockItem>,
+    val fetchedAt: String,
+)
+
+@Immutable
 data class FxTokenRate(
     val coinId: String,
     val symbol: String,
@@ -80,6 +178,7 @@ data class FxTokenRate(
     val change24hUsd: Double,
 )
 
+@Immutable
 data class FxRatesBundle(
     val currencies: List<String> = listOf("USD", "IDR", "EUR", "JPY", "SGD", "GBP"),
     val tokens: List<FxTokenRate> = emptyList(),
@@ -93,15 +192,18 @@ data class SkrResolution(
     val expiresAt: String? = null,
 )
 
+@Immutable
 data class JupiterQuoteResult(
     val inputMint: String,
     val outputMint: String,
+    val inAmountRaw: String,
     val inAmountLamports: Long,
     val outAmountRaw: String,
     val priceImpactPct: Double,
     val slippageBps: Int,
     val routeLabels: List<String>,
     val rawQuoteJson: String,
+    val fetchedAtMs: Long = System.currentTimeMillis(),
 )
 
 data class JupiterSwapTxResult(
@@ -109,6 +211,7 @@ data class JupiterSwapTxResult(
     val lastValidBlockHeight: Long,
 )
 
+@Immutable
 data class SolanaPayDraft(
     val recipientAddress: String,
     val recipientDomain: String? = null,
@@ -120,6 +223,7 @@ data class SolanaPayDraft(
     val memo: String = "",
 )
 
+@Immutable
 data class GtScoreBreakdown(
     val pool: Double,
     val transaction: Double,
@@ -128,6 +232,7 @@ data class GtScoreBreakdown(
     val holders: Double,
 )
 
+@Immutable
 data class TokenSecurityInfo(
     val decimals: Int? = null,
     val bannerImageUrl: String? = null,
@@ -142,8 +247,12 @@ data class TokenSecurityInfo(
     val twitterHandle: String? = null,
     val telegramHandle: String? = null,
     val websiteUrl: String? = null,
+    val tokenProgram: String? = null,
+    val lpLockedPct: Double? = null,
+    val rugcheckScore: Double? = null,
 )
 
+@Immutable
 data class TopWhaleHolder(
     val rank: Int,
     val address: String,
@@ -152,11 +261,13 @@ data class TopWhaleHolder(
     val valueUsd: Double,
 )
 
+@Immutable
 data class HolderGrowthPoint(
     val timestampIso: String,
     val count: Long,
 )
 
+@Immutable
 data class LiveTokenTrade(
     val id: String,
     val kind: String, // "buy" or "sell"
@@ -167,6 +278,7 @@ data class LiveTokenTrade(
     val txHash: String,
 )
 
+@Immutable
 data class MarketOverview(
     val solPriceUsd: Double = 0.0,
     val solChange24h: Double = 0.0,
@@ -187,6 +299,7 @@ data class MarketOverview(
     val attribution: String = "Data by CoinGecko and GeckoTerminal",
 )
 
+@Immutable
 data class TokenAuditResult(
     val tokenAddress: String,
     val symbol: String,
@@ -195,16 +308,25 @@ data class TokenAuditResult(
     val priceUsd: Double,
     val coingeckoGlobalPriceUsd: Double? = null,
     val dexSpreadPct: Double? = null,
+    val priceChange5m: Double = 0.0,
+    val priceChange1h: Double = 0.0,
+    val priceChange6h: Double = 0.0,
     val priceChange24h: Double,
     val totalLiquidityUsd: Double,
     val volume24hUsd: Double,
     val fdvUsd: Double,
     val buys1h: Int = 0,
     val sells1h: Int = 0,
+    val buys24h: Int = 0,
+    val sells24h: Int = 0,
     val riskScore: Int,
     val healthScore: Int,
     val riskLevel: RiskLevel,
     val signals: List<RiskSignal>,
+    val securityChecks: List<SecurityCheckItem> = emptyList(),
+    val sourcesStatus: SourcesHealth = SourcesHealth(),
+    val roundTripSim: RoundTripSimResult? = null,
+    val holderDistribution: HolderDistribution? = null,
     val topPools: List<PoolRadarItem>,
     val timeframe: ChartTimeframe = ChartTimeframe.H24,
     val ohlcvClose: List<Double>,
@@ -216,6 +338,7 @@ data class TokenAuditResult(
     val attribution: String,
 )
 
+@Immutable
 data class WalletHoldingXray(
     val mint: String,
     val symbol: String,
@@ -229,8 +352,12 @@ data class WalletHoldingXray(
     val healthScore: Int,
     val riskLevel: RiskLevel,
     val isNativeSol: Boolean,
+    val securityFlags: List<String> = emptyList(),
+    val isVerified: Boolean = false,
+    val isSpamOrDust: Boolean = false,
 )
 
+@Immutable
 data class WalletXrayResult(
     val address: String,
     val network: String,
@@ -244,6 +371,7 @@ data class WalletXrayResult(
     val attribution: String,
 )
 
+@Immutable
 data class SgtVerification(
     val address: String,
     val hasOnChainSgt: Boolean,
@@ -257,12 +385,16 @@ data class SgtVerification(
         get() = hasOnChainSgt || isSeekerHardware || previewModeEnabled
 }
 
-enum class GuardCondition {
-    PRICE_BELOW,
-    PRICE_ABOVE,
-    RISK_ABOVE,
+enum class GuardCondition(val shortLabel: String) {
+    PRICE_BELOW("Drops below"),
+    PRICE_ABOVE("Rises above"),
+    PCT_MOVE_24H("24h move"),
+    LIQUIDITY_DROP("Liquidity drop"),
+    WHALE_SELL_SPIKE("Whale sell spike"),
+    RISK_ABOVE("Risk above"),
 }
 
+@Immutable
 data class GuardAlert(
     val id: String,
     val symbol: String,
@@ -272,14 +404,48 @@ data class GuardAlert(
     val active: Boolean = true,
     val triggered: Boolean = false,
     val lastValue: Double = 0.0,
+    val repeat: Boolean = false,
+    val baselineLiquidityUsd: Double = 0.0,
+    val imageUrl: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis(),
 )
 
+@Immutable
+data class ActivityReceipt(
+    val id: String,
+    val type: String, // "SWAP", "PAY", "ORDER", "PASS_VERIFY", "SAFETY_SIGN"
+    val title: String,
+    val subtitle: String,
+    val amountSummary: String,
+    val feeSummary: String,
+    val signatureBase58: String,
+    val explorerUrl: String?,
+    val cluster: String,
+    val status: String, // "Confirmed", "Submitted", "Signed"
+    val timestampMs: Long,
+)
+
+@Immutable
 data class SignedAttestation(
     val type: String,
     val summary: String,
     val signatureBase58: String,
     val explorerUrl: String?,
     val timestampLabel: String,
+)
+
+@Immutable
+data class SwapReceiptState(
+    val isBuy: Boolean,
+    val inputLabel: String,
+    val outputLabel: String,
+    val rateSummary: String,
+    val feeSummary: String,
+    val cluster: String,
+    val signatureBase58: String,
+    val explorerUrl: String,
+    val status: String, // "Confirming on Solana...", "Confirmed", "Submitted"
+    val isConfirmed: Boolean,
 )
 
 enum class DataSourceMode {

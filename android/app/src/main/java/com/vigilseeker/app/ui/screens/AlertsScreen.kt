@@ -1,6 +1,6 @@
 package com.vigilseeker.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,421 +30,464 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.GuardAlert
 import com.vigilseeker.app.data.GuardCondition
+import com.vigilseeker.app.data.LivePriceTick
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
-import com.vigilseeker.app.ui.components.VigilTactileButton
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
-import com.vigilseeker.app.ui.components.formatPriceUsd
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
-import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.ui.theme.VigilSpacing
+import com.vigilseeker.app.util.HapticEngine
+import com.vigilseeker.app.util.PriceFormatter
+import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
 
-private data class QuickAlertTarget(val symbol: String, val mint: String, val defaultThreshold: String)
-
-private val PRESET_TARGETS = listOf(
-    QuickAlertTarget("SOL", "So11111111111111111111111111111111111111112", "55"),
-    QuickAlertTarget("JUP", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "0.18"),
-    QuickAlertTarget("SKR", "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3", "0.02"),
-    QuickAlertTarget("BONK", "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", "0.00001"),
-)
-
+/**
+ * Tab 3: Alerts — Ground-up CoinStats + Oura Redesign.
+ * - Single-row editorial header: "Alerts" left; compact Check pill, Test bell circle & 48dp Vermilion "+" circle right.
+ * - Zero WorkManager jargon, zero "<=" / ">=" symbols, zero 1dp border cages, zero stock Icons.Rounded.*.
+ * - Bespoke art_empty_alerts hardware illustration for empty state.
+ * - Borderless tonal cards with real squircle token logos, plain-English rules, thin price-proximity bar,
+ *   native Signal Vermilion Switch, inline Quick swap when triggered, and Confirm -> UNDO delete flow.
+ */
 @Composable
 fun AlertsScreen(
     state: VigilUiState,
-    onAddAlert: (symbol: String, tokenAddress: String, condition: GuardCondition, threshold: Double) -> Unit,
+    livePricesFlow: StateFlow<Map<String, LivePriceTick>>,
+    onOpenNewAlert: () -> Unit,
+    onEditAlert: (GuardAlert) -> Unit,
     onToggleAlert: (String) -> Unit,
-    onDeleteAlert: (String) -> Unit,
-    onTestNotification: () -> Unit,
+    onRequestDeleteAlert: (GuardAlert) -> Unit,
+    onInspectMint: (String) -> Unit,
+    onQuickSwapMint: (String) -> Unit,
     onRunCheckNow: () -> Unit,
+    onTestNotification: () -> Unit,
 ) {
-    var selectedTarget by remember { mutableStateOf(PRESET_TARGETS.first()) }
-    var selectedCondition by remember { mutableStateOf(GuardCondition.PRICE_BELOW) }
-    var thresholdText by remember { mutableStateOf("55") }
-
-    val activeCount = state.alerts.count { it.active }
+    val ctx = LocalContext.current
+    val livePrices by livePricesFlow.collectAsStateWithLifecycle()
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = VigilSpacing.bottomDockClearance),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VigilPalette.Canvas),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 14.dp,
+            bottom = VigilSpacing.bottomDockClearance + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // CoinStats Single-Row Header: "Alerts" + Check pill + Test Bell + 48dp Vermilion "+" Circle
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = VigilSpacing.lg, vertical = VigilSpacing.sm),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Price Alerts",
-                        color = VigilPalette.InkPrimary,
-                        style = MaterialTheme.typography.headlineLarge,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Checks every 15 min even when the app is closed",
-                        color = VigilPalette.InkSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-
-                Surface(
-                    color = VigilPalette.SurfaceMid,
-                    shape = RoundedCornerShape(VigilRadius.sm),
-                    border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(VigilRadius.sm))
-                        .clickable { onTestNotification() },
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_bell_ping),
-                            contentDescription = "Send sample notification",
-                            tint = VigilPalette.Volt,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
-            }
-            HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
-        }
-
-        // Plain-English Alert Composer
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = VigilSpacing.lg, vertical = VigilSpacing.md)
-                    .background(VigilPalette.SurfaceLow, RoundedCornerShape(VigilRadius.lg))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Notify me when",
+                    text = "Alerts",
                     color = VigilPalette.InkPrimary,
-                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 28.sp,
                 )
 
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(PRESET_TARGETS) { target ->
-                        val sel = target.symbol == selectedTarget.symbol
-                        Surface(
-                            color = if (sel) VigilPalette.SurfaceElevated else VigilPalette.Canvas,
-                            shape = RoundedCornerShape(VigilRadius.xs),
-                            border = BorderStroke(
-                                1.dp,
-                                if (sel) VigilPalette.Volt else VigilPalette.Hairline,
-                            ),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(VigilRadius.xs))
-                                .clickable {
-                                    selectedTarget = target
-                                    thresholdText = if (selectedCondition == GuardCondition.RISK_ABOVE) {
-                                        "55"
-                                    } else {
-                                        target.defaultThreshold
-                                    }
-                                },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // Compact Check now pill
+                    Surface(
+                        onClick = {
+                            if (!state.isCheckingAlertsNow) {
+                                HapticEngine.pulseTick(ctx)
+                                onRunCheckNow()
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = VigilPalette.SurfaceMid,
+                        modifier = Modifier.height(40.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            ) {
-                                VigilTokenAvatar(target.symbol, null, size = 18.dp)
+                            if (state.isCheckingAlertsNow) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = VigilPalette.Volt,
+                                )
                                 Text(
-                                    text = target.symbol,
-                                    color = if (sel) VigilPalette.InkPrimary else VigilPalette.InkSecondary,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "Checking",
+                                    color = VigilPalette.InkSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_refresh),
+                                    contentDescription = "Check alerts now",
+                                    tint = VigilPalette.InkPrimary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "Check",
+                                    color = VigilPalette.InkPrimary,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    listOf(
-                        GuardCondition.PRICE_BELOW to "Drops below",
-                        GuardCondition.PRICE_ABOVE to "Rises above",
-                        GuardCondition.RISK_ABOVE to "Turns risky",
-                    ).forEach { (cond, label) ->
-                        val active = selectedCondition == cond
-                        Column(
-                            modifier = Modifier
-                                .clickable {
-                                    selectedCondition = cond
-                                    thresholdText = if (cond == GuardCondition.RISK_ABOVE) {
-                                        "55"
-                                    } else {
-                                        selectedTarget.defaultThreshold
-                                    }
-                                }
-                                .padding(vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) VigilPalette.Volt else VigilPalette.InkMuted,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Box(
-                                modifier = Modifier
-                                    .width(if (active) 24.dp else 0.dp)
-                                    .height(2.dp)
-                                    .background(VigilPalette.Volt),
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (selectedCondition != GuardCondition.RISK_ABOVE) {
-                        Surface(
-                            color = VigilPalette.Canvas,
-                            shape = RoundedCornerShape(VigilRadius.sm),
-                            border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 14.dp),
-                            ) {
-                                Text(
-                                    text = "$",
-                                    color = VigilPalette.InkMuted,
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                BasicTextField(
-                                    value = thresholdText,
-                                    onValueChange = { raw ->
-                                        if (raw.all { it.isDigit() || it == '.' } && raw.length <= 12) {
-                                            thresholdText = raw
-                                        }
-                                    },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.titleMedium.copy(
-                                        color = VigilPalette.InkPrimary,
-                                        fontFamily = VigilFonts.Display,
-                                    ),
-                                    cursorBrush = SolidColor(VigilPalette.Volt),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = "Warn if ${selectedTarget.symbol} liquidity drops or heavy selling hits",
-                            color = VigilPalette.InkSecondary,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
+                    // Quiet Test Notification Circle
                     Surface(
-                        color = VigilPalette.Volt,
-                        shape = RoundedCornerShape(VigilRadius.sm),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(VigilRadius.sm))
-                            .clickable {
-                                val num = if (selectedCondition == GuardCondition.RISK_ABOVE) {
-                                    55.0
-                                } else {
-                                    thresholdText.toDoubleOrNull()
-                                }
-                                if (num != null && num > 0.0) {
-                                    onAddAlert(
-                                        selectedTarget.symbol,
-                                        selectedTarget.mint,
-                                        selectedCondition,
-                                        num,
-                                    )
-                                }
-                            },
+                        onClick = {
+                            HapticEngine.pulseTick(ctx)
+                            onTestNotification()
+                        },
+                        shape = CircleShape,
+                        color = VigilPalette.SurfaceMid,
+                        modifier = Modifier.size(40.dp),
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 18.dp),
-                        ) {
-                            Text(
-                                text = "Add Alert",
-                                color = VigilPalette.OnVolt,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_bell_ping),
+                                contentDescription = "Send test alert",
+                                tint = VigilPalette.InkSecondary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+
+                    // Crisp 48dp Signal Vermilion "+" Circle (CoinStats signature)
+                    Surface(
+                        onClick = {
+                            HapticEngine.pulseTick(ctx)
+                            onOpenNewAlert()
+                        },
+                        shape = CircleShape,
+                        color = VigilPalette.Volt,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_v_plus),
+                                contentDescription = "Create alert",
+                                tint = VigilPalette.OnVolt,
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                     }
                 }
-            }
-        }
-
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = VigilSpacing.lg, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Your Alerts ($activeCount)",
-                    color = VigilPalette.InkPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                VigilTactileButton(
-                    label = "Check now",
-                    accent = true,
-                    onClick = onRunCheckNow,
-                )
             }
         }
 
         if (state.alerts.isEmpty()) {
+            // Composed Empty State with Bespoke Hardware Illustration
             item {
-                Text(
-                    text = "No alerts yet. Add one above to track prices in the background.",
-                    color = VigilPalette.InkMuted,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = VigilSpacing.lg, vertical = 20.dp),
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.art_empty_alerts),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(148.dp),
+                    )
+                    Text(
+                        text = "No alerts yet",
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "Get notified when a token crosses your price target or loses liquidity.",
+                        color = VigilPalette.InkSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = {
+                            HapticEngine.pulseTick(ctx)
+                            onOpenNewAlert()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VigilPalette.Volt,
+                            contentColor = VigilPalette.OnVolt,
+                        ),
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Text("Create first alert", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         } else {
             items(state.alerts, key = { it.id }) { alert ->
-                AlertMonitorRow(
+                val livePrice = livePrices[alert.tokenAddress]?.priceUsd ?: alert.lastValue.takeIf { it > 0 }
+                AlertRowCard(
                     alert = alert,
-                    onToggle = { onToggleAlert(alert.id) },
-                    onDelete = { onDeleteAlert(alert.id) },
+                    currentPriceUsd = livePrice,
+                    onClick = { onInspectMint(alert.tokenAddress) },
+                    onToggle = {
+                        HapticEngine.pulseTick(ctx)
+                        onToggleAlert(alert.id)
+                    },
+                    onEdit = {
+                        HapticEngine.pulseTick(ctx)
+                        onEditAlert(alert)
+                    },
+                    onRequestDelete = {
+                        HapticEngine.pulseTick(ctx)
+                        onRequestDeleteAlert(alert)
+                    },
+                    onQuickSwap = {
+                        HapticEngine.pulseTick(ctx)
+                        onQuickSwapMint(alert.tokenAddress)
+                    },
                 )
             }
         }
 
-        item {
-            CoinGeckoFooter(modifier = Modifier.padding(horizontal = VigilSpacing.lg))
-        }
+        item { CoinGeckoFooter() }
     }
 }
 
 @Composable
-private fun AlertMonitorRow(
+private fun AlertRowCard(
     alert: GuardAlert,
+    currentPriceUsd: Double?,
+    onClick: () -> Unit,
     onToggle: () -> Unit,
-    onDelete: () -> Unit,
+    onEdit: () -> Unit,
+    onRequestDelete: () -> Unit,
+    onQuickSwap: () -> Unit,
 ) {
+    val isPriceCondition = alert.condition == GuardCondition.PRICE_BELOW || alert.condition == GuardCondition.PRICE_ABOVE
     val conditionText = when (alert.condition) {
-        GuardCondition.PRICE_BELOW -> "Drops below ${formatPriceUsd(alert.threshold)}"
-        GuardCondition.PRICE_ABOVE -> "Rises above ${formatPriceUsd(alert.threshold)}"
-        GuardCondition.RISK_ABOVE -> "Warn if liquidity or safety drops"
+        GuardCondition.PRICE_BELOW -> "Drops below ${PriceFormatter.formatUsdPrice(alert.threshold)}"
+        GuardCondition.PRICE_ABOVE -> "Rises above ${PriceFormatter.formatUsdPrice(alert.threshold)}"
+        GuardCondition.PCT_MOVE_24H -> "Moves ±${String.format(Locale.US, "%.1f", alert.threshold)}% in 24h"
+        GuardCondition.LIQUIDITY_DROP -> "Liquidity drops ${String.format(Locale.US, "%.0f", alert.threshold)}%"
+        GuardCondition.WHALE_SELL_SPIKE -> "Whale sells exceed ${String.format(Locale.US, "%.0f", alert.threshold)}% in 1h"
+        GuardCondition.RISK_ABOVE -> "Safety warning triggered"
     }
-    val statusLabel = when {
+
+    val statusCaption = when {
         alert.triggered -> "Triggered"
-        alert.active -> "Active"
-        else -> "Paused"
+        !alert.active -> "Paused"
+        alert.repeat -> "Repeats"
+        else -> "One time"
     }
-    val statusColor = when {
-        alert.triggered -> VigilPalette.Danger
-        alert.active -> VigilPalette.Safe
+    val statusCaptionColor = when {
+        alert.triggered -> VigilPalette.Volt
+        !alert.active -> VigilPalette.InkMuted
         else -> VigilPalette.InkMuted
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
+    val cardBg = when {
+        alert.triggered -> VigilPalette.VoltContainer.copy(alpha = 0.65f)
+        !alert.active -> VigilPalette.SurfaceLow.copy(alpha = 0.72f)
+        else -> VigilPalette.SurfaceLow
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cardBg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() },
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = VigilSpacing.lg, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            VigilTokenAvatar(alert.symbol, null, size = 36.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VigilTokenAvatar(
+                    symbol = alert.symbol,
+                    imageUrl = alert.imageUrl,
+                    size = 40.dp,
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
+                        text = statusCaption,
+                        color = statusCaptionColor,
+                        fontSize = 11.sp,
+                        fontWeight = if (alert.triggered) FontWeight.Bold else FontWeight.Medium,
+                    )
+                    Text(
                         text = alert.symbol,
-                        color = VigilPalette.InkPrimary,
+                        color = if (alert.active || alert.triggered) VigilPalette.InkPrimary else VigilPalette.InkSecondary,
                         fontFamily = VigilFonts.Display,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        fontSize = 16.sp,
                     )
                     Text(
-                        text = statusLabel,
-                        color = statusColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        text = conditionText,
+                        color = VigilPalette.InkSecondary,
+                        fontSize = 13.sp,
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = conditionText,
-                    color = VigilPalette.InkSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+
+                Switch(
+                    checked = alert.active,
+                    onCheckedChange = { onToggle() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = VigilPalette.OnVolt,
+                        checkedTrackColor = VigilPalette.Volt,
+                        uncheckedThumbColor = VigilPalette.InkSecondary,
+                        uncheckedTrackColor = VigilPalette.SurfaceHigh,
+                        uncheckedBorderColor = VigilPalette.SurfaceHigh,
+                    ),
                 )
-                if (alert.lastValue > 0.0 && alert.condition != GuardCondition.RISK_ABOVE) {
-                    Text(
-                        text = "Currently ${formatPriceUsd(alert.lastValue)}",
-                        color = VigilPalette.InkMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+            }
+
+            // Thin Live Price-to-Target Progress Bar
+            if (isPriceCondition && currentPriceUsd != null && currentPriceUsd > 0.0 && alert.threshold > 0.0) {
+                val distPct = ((alert.threshold - currentPriceUsd) / currentPriceUsd) * 100.0
+                val proximity = (1f - (kotlin.math.abs(distPct).toFloat() / 35f)).coerceIn(0.08f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Now ${PriceFormatter.formatUsdPrice(currentPriceUsd)}",
+                            color = VigilPalette.InkMuted,
+                            fontSize = 11.sp,
+                        )
+                        Text(
+                            text = "${if (distPct >= 0) "+" else ""}${String.format(Locale.US, "%.1f", distPct)}% away",
+                            color = if (alert.triggered) VigilPalette.Volt else VigilPalette.InkSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(VigilPalette.SurfaceHigh),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(proximity)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (alert.triggered) VigilPalette.Volt else VigilPalette.Safe),
+                        )
+                    }
                 }
             }
-            Switch(
-                checked = alert.active,
-                onCheckedChange = { onToggle() },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = VigilPalette.OnVolt,
-                    checkedTrackColor = VigilPalette.Volt,
-                    uncheckedThumbColor = VigilPalette.InkSecondary,
-                    uncheckedTrackColor = VigilPalette.SurfaceHigh,
-                ),
-            )
-            Spacer(Modifier.width(6.dp))
-            Icon(
-                painter = painterResource(R.drawable.ic_trash),
-                contentDescription = "Delete alert",
-                tint = VigilPalette.InkMuted,
-                modifier = Modifier
-                    .size(20.dp)
-                    .clickable { onDelete() },
-            )
+
+            // Clean Action Row: Triggered Quick Swap + Edit & Delete Icons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (alert.triggered) {
+                    Surface(
+                        onClick = onQuickSwap,
+                        shape = RoundedCornerShape(10.dp),
+                        color = VigilPalette.Volt,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_swap),
+                                contentDescription = null,
+                                tint = VigilPalette.OnVolt,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "Quick swap",
+                                color = VigilPalette.OnVolt,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onEdit() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_v_edit),
+                            contentDescription = "Edit alert",
+                            tint = VigilPalette.InkSecondary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onRequestDelete() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_trash),
+                            contentDescription = "Delete alert",
+                            tint = VigilPalette.Danger,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+            }
         }
-        HorizontalDivider(
-            color = VigilPalette.Hairline.copy(alpha = 0.65f),
-            thickness = 0.5.dp,
-            modifier = Modifier.padding(horizontal = VigilSpacing.lg),
-        )
     }
 }

@@ -13,8 +13,8 @@ android {
         applicationId = "com.vigilseeker.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
-        versionName = "5.0.0"
+        versionCode = 8
+        versionName = "7.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -82,6 +82,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.multimult)
+    implementation(libs.okhttp)
     implementation(libs.seeker.connect)
     implementation(libs.seeker.connect.compose)
     implementation(libs.zxing.core)

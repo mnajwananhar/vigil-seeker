@@ -1,7 +1,8 @@
 package com.vigilseeker.app.ui.components
 
+import android.provider.Settings
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -42,10 +43,11 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+private val VigilEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+
 /**
- * Precision optical-aperture launch splash (~1.15s total).
- * Viewfinder brackets snap into focus, calibration ring sweeps cleanly, the Aperture-V
- * emblem locks with a subtle haptic tick, and the overlay lifts into live Markets.
+ * Snappy precision optical-aperture launch splash (~640ms total; honors system reduced motion).
+ * Warm Matte Carbon ground + Signal Vermilion viewfinder brackets & faceted Aperture-V lock-in.
  */
 @Composable
 fun VigilSplashOverlay(
@@ -53,63 +55,54 @@ fun VigilSplashOverlay(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val bracketExpand = remember { Animatable(0.85f) }     // 0.85f = wide aperture -> 0f = focus lock
-    val ringSweep = remember { Animatable(0f) }          // 0f -> 360f precision calibration arc
-    val markScale = remember { Animatable(0.84f) }       // seamless scale-up from Android launch icon
-    val markAlpha = remember { Animatable(0.35f) }
-    val titleProgress = remember { Animatable(0f) }      // 0f -> 1f lift & fade
+    val reduceMotion = remember {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+
+    val bracketExpand = remember { Animatable(if (reduceMotion) 0f else 0.72f) }
+    val ringSweep = remember { Animatable(if (reduceMotion) 360f else 0f) }
+    val markScale = remember { Animatable(if (reduceMotion) 1f else 0.90f) }
+    val markAlpha = remember { Animatable(if (reduceMotion) 1f else 0.35f) }
+    val titleProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
     val exitAlpha = remember { Animatable(1f) }
-    val exitScale = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
-        // Phase 1: Aperture brackets snap inward + calibration ring sweeps
+        if (reduceMotion) {
+            delay(140L)
+            onFinished()
+            return@LaunchedEffect
+        }
         launch {
             bracketExpand.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.72f,
-                    stiffness = 320f,
-                ),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
             )
         }
         launch {
             ringSweep.animateTo(
                 targetValue = 360f,
-                animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 360, easing = VigilEaseOut),
             )
         }
-        delay(120L)
-
-        // Phase 2: Emblem locks in center with subtle haptic micro-tick
-        launch {
-            markAlpha.animateTo(1f, animationSpec = tween(240))
-        }
+        delay(80L)
+        launch { markAlpha.animateTo(1f, tween(180, easing = VigilEaseOut)) }
         launch {
             markScale.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = 360f,
-                ),
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f),
             )
         }
-        delay(140L)
+        delay(90L)
         HapticEngine.pulseTick(context)
-
-        // Phase 3: Wordmark lifts cleanly into place
-        launch {
-            titleProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-            )
-        }
-        delay(560L)
-
-        // Phase 4: Clean optical lift-out into Markets
-        launch {
-            exitScale.animateTo(1.045f, animationSpec = tween(260, easing = FastOutSlowInEasing))
-        }
-        exitAlpha.animateTo(0f, animationSpec = tween(260, easing = FastOutSlowInEasing))
+        launch { titleProgress.animateTo(1f, tween(200, easing = VigilEaseOut)) }
+        delay(290L)
+        exitAlpha.animateTo(0f, tween(180, easing = VigilEaseOut))
         onFinished()
     }
 
@@ -117,24 +110,18 @@ fun VigilSplashOverlay(
         modifier = modifier
             .fillMaxSize()
             .alpha(exitAlpha.value)
-            .background(VigilPalette.Canvas)
-            .graphicsLayer {
-                scaleX = exitScale.value
-                scaleY = exitScale.value
-            },
+            .background(VigilPalette.Canvas),
         contentAlignment = Alignment.Center,
     ) {
-        // Subtle warm vermilion optical vignette
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        VigilPalette.Volt.copy(alpha = 0.085f),
-                        VigilPalette.Volt.copy(alpha = 0.015f),
+                        VigilPalette.Volt.copy(alpha = 0.08f),
                         Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.5f, size.height * 0.44f),
-                    radius = size.width * 0.65f,
+                    center = Offset(size.width * 0.5f, size.height * 0.45f),
+                    radius = size.width * 0.62f,
                 ),
             )
         }
@@ -144,7 +131,7 @@ fun VigilSplashOverlay(
             verticalArrangement = Arrangement.Center,
         ) {
             Box(
-                modifier = Modifier.size(152.dp),
+                modifier = Modifier.size(144.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -152,24 +139,22 @@ fun VigilSplashOverlay(
                     val cy = size.height / 2f
                     val ringR = size.minDimension * 0.37f
 
-                    // Fine concentric calibration ticks
                     for (i in 0 until 24) {
                         val deg = i * 15.0
                         if (deg > ringSweep.value) continue
                         val rad = (deg - 90.0) * PI / 180.0
                         val major = i % 6 == 0
                         val r0 = ringR + (if (major) 3.dp.toPx() else 5.dp.toPx())
-                        val r1 = ringR + 9.dp.toPx()
+                        val r1 = ringR + 8.5.dp.toPx()
                         drawLine(
                             color = if (major) VigilPalette.Volt.copy(alpha = 0.72f) else VigilPalette.BorderSubtle,
                             start = Offset(cx + (cos(rad) * r0).toFloat(), cy + (sin(rad) * r0).toFloat()),
                             end = Offset(cx + (cos(rad) * r1).toFloat(), cy + (sin(rad) * r1).toFloat()),
-                            strokeWidth = if (major) 1.6.dp.toPx() else 1.dp.toPx(),
+                            strokeWidth = if (major) 1.5.dp.toPx() else 1.dp.toPx(),
                             cap = StrokeCap.Round,
                         )
                     }
 
-                    // Sweeping calibration arc
                     drawArc(
                         color = VigilPalette.Volt.copy(alpha = 0.28f),
                         startAngle = -90f,
@@ -180,18 +165,15 @@ fun VigilSplashOverlay(
                         style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round),
                     )
 
-                    // Four optical viewfinder brackets snapping inward
-                    val halfBox = size.minDimension * (0.31f + bracketExpand.value * 0.16f)
-                    val len = 18.dp.toPx()
-                    val stroke = 2.6.dp.toPx()
-                    val bracketAlpha = (1f - bracketExpand.value * 0.6f).coerceIn(0.25f, 1f)
-                    val c = VigilPalette.Volt.copy(alpha = bracketAlpha)
+                    val halfBox = size.minDimension * (0.31f + bracketExpand.value * 0.14f)
+                    val len = 17.dp.toPx()
+                    val stroke = 2.4.dp.toPx()
+                    val c = VigilPalette.Volt.copy(alpha = (1f - bracketExpand.value * 0.5f).coerceIn(0.35f, 1f))
                     val l = cx - halfBox
                     val r = cx + halfBox
                     val t = cy - halfBox
                     val b = cy + halfBox
-
-                    val segs = listOf(
+                    listOf(
                         Offset(l, t) to Offset(l + len, t),
                         Offset(l, t) to Offset(l, t + len),
                         Offset(r, t) to Offset(r - len, t),
@@ -200,14 +182,12 @@ fun VigilSplashOverlay(
                         Offset(l, b) to Offset(l, b - len),
                         Offset(r, b) to Offset(r - len, b),
                         Offset(r, b) to Offset(r, b - len),
-                    )
-                    segs.forEach { (s, e) -> drawLine(c, s, e, stroke, StrokeCap.Square) }
+                    ).forEach { (s, e) -> drawLine(c, s, e, stroke, StrokeCap.Square) }
                 }
 
-                // Center pure faceted Aperture-V chevron (no duplicate inner corner brackets!)
                 Canvas(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(68.dp)
                         .graphicsLayer {
                             alpha = markAlpha.value
                             scaleX = markScale.value
@@ -229,37 +209,24 @@ fun VigilSplashOverlay(
                         close()
                     }
                     drawPath(leftBlade, color = VigilPalette.Volt)
-                    drawPath(rightBlade, color = VigilPalette.Volt.copy(alpha = 0.86f))
+                    drawPath(rightBlade, color = VigilPalette.InkPrimary)
                 }
             }
 
             Spacer(Modifier.height(14.dp))
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Text(
+                text = "VIGIL",
+                color = VigilPalette.InkPrimary,
+                fontFamily = VigilFonts.Display,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 25.sp,
+                letterSpacing = 3.sp,
                 modifier = Modifier.graphicsLayer {
                     alpha = titleProgress.value
-                    translationY = (1f - titleProgress.value) * 14.dp.toPx()
+                    translationY = (1f - titleProgress.value) * 10.dp.toPx()
                 },
-            ) {
-                Text(
-                    text = "VIGIL",
-                    color = VigilPalette.InkPrimary,
-                    fontFamily = VigilFonts.Display,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 26.sp,
-                    letterSpacing = (4.5f - titleProgress.value * 1.6f).sp,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "KNOW BEFORE YOU TAP",
-                    color = VigilPalette.InkMuted,
-                    fontFamily = VigilFonts.Mono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 10.sp,
-                    letterSpacing = 2.0.sp,
-                )
-            }
+            )
         }
     }
 }

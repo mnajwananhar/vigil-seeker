@@ -8,6 +8,61 @@ export interface RiskSignal {
   penalty: number;
 }
 
+export type SecurityCheckStatus = "PASS" | "WARN" | "FAIL" | "UNKNOWN";
+
+export interface SecurityCheckItem {
+  id: string;
+  title: string;
+  status: SecurityCheckStatus;
+  detail: string;
+  source: string;
+}
+
+export type SourceState = "ok" | "timeout" | "unavailable";
+
+export interface SourcesHealth {
+  coingecko: SourceState;
+  rugcheck: SourceState;
+  jupiterShield: SourceState;
+  dexscreener: SourceState;
+}
+
+export type RoundTripVerdict =
+  | "CLEAN"
+  | "ELEVATED_COST"
+  | "HIGH_EXIT_LOSS"
+  | "HONEYPOT"
+  | "UNAVAILABLE";
+
+export interface RoundTripSimResult {
+  mint: string;
+  solIn: number;
+  tokensOutRaw: string;
+  solBack: number;
+  roundTripLossPct: number | null;
+  buyImpactPct: number | null;
+  sellImpactPct: number | null;
+  canSell: boolean;
+  honeypotSuspected: boolean;
+  verdict: RoundTripVerdict;
+  summary: string;
+  routeLabels: string[];
+  simulatedAt: string;
+}
+
+export interface HolderDistribution {
+  top10Pct: number;
+  rank11to30Pct: number;
+  rank31to50Pct: number;
+  restPct: number;
+}
+
+export interface ShieldWarningItem {
+  type: string;
+  message: string;
+  severity: "info" | "warning" | "critical";
+}
+
 export interface PoolRadarItem {
   id: string;
   poolAddress: string;
@@ -18,12 +73,15 @@ export interface PoolRadarItem {
   priceUsd: number;
   priceChange5m: number;
   priceChange1h: number;
+  priceChange6h?: number;
   priceChange24h: number;
   liquidityUsd: number;
   volume24hUsd: number;
   fdvUsd: number;
   buys1h: number;
   sells1h: number;
+  buys24h?: number;
+  sells24h?: number;
   poolAgeHours: number | null;
   sparkline: number[];
   riskScore: number;
@@ -64,6 +122,30 @@ export interface RadarResponse {
   attribution: string;
 }
 
+export interface PaginatedMarketsResponse {
+  tab: "trending" | "volume" | "new" | "stocks";
+  duration: "1h" | "6h" | "24h";
+  page: number;
+  hasMore: boolean;
+  items: PoolRadarItem[];
+  stocks: TokenizedStockItem[];
+  fetchedAt: string;
+  attribution: string;
+}
+
+export interface LivePriceEntry {
+  mint: string;
+  priceUsd: number;
+  change24h: number | null;
+  source: "jupiter" | "coingecko";
+}
+
+export interface BatchPricesResponse {
+  prices: Record<string, LivePriceEntry>;
+  fetchedAt: string;
+  attribution: string;
+}
+
 export interface OhlcvPoint {
   ts: number;
   close: number;
@@ -91,6 +173,9 @@ export interface TokenSecurityInfo {
   twitterHandle: string | null;
   telegramHandle: string | null;
   websiteUrl: string | null;
+  tokenProgram?: string | null;
+  lpLockedPct?: number | null;
+  rugcheckScore?: number | null;
 }
 
 export interface TopWhaleHolder {
@@ -150,16 +235,25 @@ export interface TokenAuditResponse {
   priceUsd: number;
   coingeckoGlobalPriceUsd: number | null;
   dexSpreadPct: number | null;
+  priceChange5m?: number;
+  priceChange1h?: number;
+  priceChange6h?: number;
   priceChange24h: number;
   totalLiquidityUsd: number;
   volume24hUsd: number;
   fdvUsd: number;
   buys1h: number;
   sells1h: number;
+  buys24h?: number;
+  sells24h?: number;
   riskScore: number;
   healthScore: number;
   riskLevel: RiskLevel;
   signals: RiskSignal[];
+  securityChecks: SecurityCheckItem[];
+  sourcesStatus: SourcesHealth;
+  roundTripSim: RoundTripSimResult | null;
+  holderDistribution: HolderDistribution | null;
   topPools: PoolRadarItem[];
   timeframe: "1h" | "24h" | "7d" | "30d";
   ohlcvClose: number[];
@@ -195,6 +289,9 @@ export interface WalletHoldingXray {
   healthScore: number;
   riskLevel: RiskLevel;
   isNativeSol: boolean;
+  securityFlags?: string[];
+  isVerified?: boolean;
+  isSpamOrDust?: boolean;
 }
 
 export interface WalletXrayResponse {
