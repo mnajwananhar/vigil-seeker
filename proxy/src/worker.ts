@@ -9,6 +9,7 @@ import {
   searchSolanaPools,
 } from "./coingecko.js";
 import { buildJupiterSwapTx, fetchJupiterQuote } from "./jupiter.js";
+import { VIGIL_FAVICON_PNG_BASE64 } from "./favicon.js";
 import { assessPoolRisk } from "./riskEngine.js";
 import { setRuntimeEnv } from "./runtimeEnv.js";
 import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
@@ -67,6 +68,18 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
     try {
+      if (path === "/favicon.ico" || path === "/icon.png") {
+        const bin = Uint8Array.from(atob(VIGIL_FAVICON_PNG_BASE64), (c) => c.charCodeAt(0));
+        return new Response(bin, {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "public, max-age=86400",
+            ...CORS_HEADERS,
+          },
+        });
+      }
+
       if (path === "/" || path === "/api/v1/health") {
         const hasKey = Boolean(env.COINGECKO_API_KEY?.trim());
         const rawTier = (env.COINGECKO_TIER ?? "demo").trim().toLowerCase();

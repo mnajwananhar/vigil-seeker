@@ -17,10 +17,10 @@ class GuardAlertStore(context: Context) {
     }
 
     fun loadSolanaCluster(): String =
-        prefs.getString("solana_cluster", "devnet") ?: "devnet"
+        prefs.getString("solana_cluster", "mainnet") ?: "mainnet"
 
     fun saveSolanaCluster(cluster: String) {
-        val clean = if (cluster == "mainnet") "mainnet" else "devnet"
+        val clean = if (cluster == "devnet") "devnet" else "mainnet"
         prefs.edit().putString("solana_cluster", clean).apply()
     }
 

@@ -67,7 +67,7 @@ enum class RiskFilter(val label: String) {
 data class VigilUiState(
     val activeTab: VigilTab = VigilTab.PULSE,
     val showSettingsSheet: Boolean = false,
-    val solanaCluster: String = "devnet", // "devnet" (Fake Wallet) or "mainnet" (Seeker/Phantom live swap)
+    val solanaCluster: String = "mainnet", // Mainnet default for Phantom/Seeker; Devnet available in Preferences
     // Markets & Feeds
     val activeFeedTab: FeedTab = FeedTab.TRENDING,
     val isLoadingRadar: Boolean = true,
@@ -90,6 +90,7 @@ data class VigilUiState(
     val tokenAudit: TokenAuditResult? = null,
     val isAuditingToken: Boolean = false,
     val auditError: String? = null,
+    val auditDetectedWallet: Boolean = false,
     // In-App Jupiter Swap / MWA Buy Sheet
     val showBuySheet: Boolean = false,
     val buySolInput: String = "0.1",
@@ -145,11 +146,15 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         val chainId = if (cluster == "mainnet") "solana:mainnet" else "solana:devnet"
         return SeekerConnect(
             SeekerConnectConfig(
-                identity = DappIdentity("VIGIL for Seeker", "https://vigil.seeker.app", "favicon.ico"),
+                identity = DappIdentity(
+                    "VIGIL",
+                    "https://vigil-coingecko-proxy.mnajwananhardej.workers.dev",
+                    "favicon.ico",
+                ),
                 chain = chainId,
             ),
             MwaSeekerLink(app),
-            SharedPreferencesAuthorizationCache(app),
+            SharedPreferencesAuthorizationCache(app, "vigil_auth_$cluster"),
             dialogs,
         )
     }
@@ -228,15 +233,24 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSolanaCluster(cluster: String) {
-        val clean = if (cluster == "mainnet") "mainnet" else "devnet"
+        val clean = if (cluster == "devnet") "devnet" else "mainnet"
         if (clean == _uiState.value.solanaCluster) return
         store.saveSolanaCluster(clean)
         HapticEngine.pulseTick(getApplication())
-        _uiState.update { it.copy(solanaCluster = clean) }
+        // Reset in-memory wallet session and swap to cluster-isolated auth cache so
+        // Devnet and Mainnet auth tokens never cross-contaminate Phantom / Seeker Wallet.
+        _uiState.update {
+            it.copy(
+                solanaCluster = clean,
+                walletAddress = null,
+                walletSkrDomain = null,
+                solBalanceCluster = null,
+                sgt = it.sgt.copy(address = "", hasOnChainSgt = false, sgtMint = null),
+            )
+        }
         seekerConnect = buildSeekerConnect(clean)
         bindSeekerAuthFlow()
         viewModelScope.launch { seekerConnect.restore() }
-        _uiState.value.walletAddress?.let { refreshWalletState(it) }
         showBanner(if (clean == "mainnet") "Switched to Solana Mainnet" else "Switched to Solana Devnet")
     }
 
@@ -571,7 +585,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is ScannedPayload.Unknown -> {
-                showBanner("Unrecognized QR or address")
+                showBanner("Not a Solana token or payment QR")
             }
         }
     }
@@ -717,18 +731,78 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         fetchAuditForCurrent(mint, timeframe)
     }
 
+    fun openScannedAddressInWalletCheck(address: String) {
+        dismissAuditSheet()
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update {
+            it.copy(
+                activeTab = VigilTab.VAULT,
+                xrayInputAddress = address,
+            )
+        }
+        scanWalletXray(address)
+    }
+
+    fun openScannedAddressInPay(address: String) {
+        dismissAuditSheet()
+        HapticEngine.pulseTick(getApplication())
+        val solPrice = _uiState.value.market.solPriceUsd.takeIf { it > 0 } ?: 60.0
+        val defaultSol = 0.05
+        _uiState.update {
+            it.copy(
+                activeTab = VigilTab.SCAN,
+                activePayDraft = SolanaPayDraft(
+                    recipientAddress = address,
+                    recipientDomain = null,
+                    fiatCurrency = "USD",
+                    fiatAmount = defaultSol * solPrice,
+                    tokenSymbol = "SOL",
+                    tokenAmount = defaultSol,
+                    label = "Solana Transfer",
+                    memo = "",
+                ),
+            )
+        }
+    }
+
+    private fun friendlyLookupMessage(err: Throwable): String {
+        val msg = err.message.orEmpty()
+        return when {
+            msg.contains("404") || msg.contains("Not Found", ignoreCase = true) ->
+                "This address isn't indexed as an active Solana coin pool on CoinGecko yet."
+            msg.contains("429") ->
+                "CoinGecko rate limit reached briefly. Please try again in a few seconds."
+            msg.contains("Unable to resolve host", ignoreCase = true) || msg.contains("timeout", ignoreCase = true) ->
+                "Could not reach CoinGecko right now. Check your internet connection."
+            else -> "Could not load coin data right now. Please try again."
+        }
+    }
+
     private fun fetchAuditForCurrent(mint: String, timeframe: ChartTimeframe) {
         viewModelScope.launch {
             runCatching { apiClient.auditToken(_uiState.value.proxyUrl, mint, timeframe) }
                 .onSuccess { audit ->
                     HapticEngine.pulseForRisk(getApplication(), audit.riskLevel)
-                    _uiState.update { it.copy(tokenAudit = audit, isAuditingToken = false) }
+                    _uiState.update {
+                        it.copy(
+                            tokenAudit = audit,
+                            isAuditingToken = false,
+                            auditError = null,
+                            auditDetectedWallet = false,
+                        )
+                    }
                 }
                 .onFailure { err ->
+                    val isNotFound = err.message.orEmpty().contains("404") ||
+                        err.message.orEmpty().contains("Not Found", ignoreCase = true)
+                    val isWallet = if (isNotFound && Regex("^[1-9A-HJ-NP-Za-km-z]{32,44}$").matches(mint)) {
+                        rpcClient.isLikelyWalletAddress(mint)
+                    } else false
                     _uiState.update {
                         it.copy(
                             isAuditingToken = false,
-                            auditError = if (it.selectedPool == null) "Token lookup failed: ${err.message}" else null,
+                            auditDetectedWallet = isWallet,
+                            auditError = if (it.selectedPool == null) friendlyLookupMessage(err) else null,
                         )
                     }
                 }
@@ -744,6 +818,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 auditOpenedFromScan = false,
                 tokenAudit = null,
                 auditError = null,
+                auditDetectedWallet = false,
                 isAuditingToken = false,
                 showBuySheet = false,
             )

@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,24 +75,34 @@ private enum class DossierTab(val label: String) {
 fun TokenDossierSheet(
     pool: PoolRadarItem?,
     audit: TokenAuditResult?,
+    activeAddress: String?,
     activeTimeframe: ChartTimeframe,
     isLoading: Boolean,
     error: String?,
+    detectedAsWallet: Boolean,
     openedFromScan: Boolean,
     onDismiss: () -> Unit,
     onSelectTimeframe: (ChartTimeframe) -> Unit,
     onOpenBuySheet: () -> Unit,
     onArmGuard: (String, String, GuardCondition, Double) -> Unit,
     onSignAttestation: (String, Int, RiskLevel) -> Unit,
+    onCheckAsWallet: (String) -> Unit,
+    onSendSolToAddress: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
     var activeTab by remember { mutableStateOf(DossierTab.SAFETY) }
     var scrubbedPoint by remember(audit?.tokenAddress, activeTimeframe) { mutableStateOf<OhlcvPoint?>(null) }
     var copiedMint by remember { mutableStateOf(false) }
 
-    val symbol = audit?.symbol ?: pool?.symbol ?: "TOKEN"
-    val name = audit?.name ?: pool?.name ?: "Solana Coin"
-    val mint = audit?.tokenAddress ?: pool?.tokenAddress ?: ""
+    val symbol = audit?.symbol ?: pool?.symbol ?: if (detectedAsWallet) "WALLET" else "ADDRESS"
+    val name = audit?.name ?: pool?.name ?: if (detectedAsWallet) "Solana Wallet" else "Solana Address"
+    val mint = audit?.tokenAddress ?: pool?.tokenAddress ?: activeAddress.orEmpty()
     val imageUrl = audit?.imageUrl ?: pool?.imageUrl
     val priceUsd = audit?.priceUsd ?: pool?.priceUsd ?: 0.0
     val change24h = audit?.priceChange24h ?: pool?.priceChange24h ?: 0.0
@@ -225,19 +237,101 @@ fun TokenDossierSheet(
                 HorizontalDivider(color = VigilPalette.Hairline.copy(alpha = 0.7f), thickness = 0.5.dp)
             }
 
-            if (error != null && audit == null && pool == null) {
+            val hasNoCoinData = error != null && audit == null && pool == null
+            if (hasNoCoinData) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(24.dp),
+                        .padding(horizontal = VigilSpacing.lg, vertical = 24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = error,
-                        color = VigilPalette.Danger,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+                    Surface(
+                        color = VigilPalette.SurfaceLow,
+                        shape = RoundedCornerShape(VigilRadius.md),
+                        border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = if (detectedAsWallet) "SOLANA WALLET DETECTED" else "NOT LISTED AS A COIN",
+                                color = VigilPalette.Volt,
+                                fontFamily = VigilFonts.Mono,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.2.sp,
+                            )
+                            Text(
+                                text = if (detectedAsWallet) {
+                                    "This QR is a Solana wallet address"
+                                } else {
+                                    "No CoinGecko pool found"
+                                },
+                                color = VigilPalette.InkPrimary,
+                                style = MaterialTheme.typography.headlineMedium,
+                            )
+                            Text(
+                                text = if (detectedAsWallet) {
+                                    "Check what tokens this wallet holds, or send SOL to it directly."
+                                } else {
+                                    error ?: "This address isn't listed on CoinGecko Solana DEX pools yet."
+                                },
+                                color = VigilPalette.InkSecondary,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (mint.isNotBlank()) {
+                                Text(
+                                    text = shortAddress(mint),
+                                    color = VigilPalette.InkMuted,
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            if (mint.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Surface(
+                                    color = VigilPalette.Volt,
+                                    shape = RoundedCornerShape(VigilRadius.sm),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(VigilRadius.sm))
+                                        .clickable { onCheckAsWallet(mint) },
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "Check Wallet Holdings",
+                                            color = VigilPalette.OnVolt,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = VigilPalette.SurfaceHigh,
+                                    shape = RoundedCornerShape(VigilRadius.sm),
+                                    border = BorderStroke(1.dp, VigilPalette.BorderSubtle),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .clip(RoundedCornerShape(VigilRadius.sm))
+                                        .clickable { onSendSolToAddress(mint) },
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "Send SOL to This Address",
+                                            color = VigilPalette.InkPrimary,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -444,7 +538,8 @@ fun TokenDossierSheet(
                 }
             }
 
-            // Sticky Consumer Bottom Bar
+            // Sticky Consumer Bottom Bar (hidden cleanly when address isn't a tradable coin!)
+            if (!hasNoCoinData) {
             Surface(
                 color = VigilPalette.SurfaceLow,
                 border = BorderStroke(0.5.dp, VigilPalette.Hairline),
@@ -532,6 +627,7 @@ fun TokenDossierSheet(
                         }
                     }
                 }
+            }
             }
         }
     }

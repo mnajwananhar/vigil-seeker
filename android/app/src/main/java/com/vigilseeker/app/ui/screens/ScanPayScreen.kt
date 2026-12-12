@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -103,12 +106,15 @@ private enum class PayDirection(val label: String) {
 @Composable
 fun ScanPayScreen(
     state: VigilUiState,
+    isScannerActive: Boolean,
     onScannedText: (String) -> Unit,
     onExecutePayment: (recipient: String, solAmount: Double, memo: String) -> Unit,
     onClearPayDraft: () -> Unit,
     onOpenVault: () -> Unit,
 ) {
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var mode by remember { mutableStateOf(ScanPayMode.SCAN) }
     var payDir by remember { mutableStateOf(PayDirection.REQUEST) }
     var manualInput by remember { mutableStateOf("") }
@@ -224,6 +230,7 @@ fun ScanPayScreen(
                     ) {
                         if (hasCameraPermission) {
                             CameraQrPreview(
+                                isScannerActive = isScannerActive,
                                 onQrDetected = { code -> onScannedText(code) },
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -306,7 +313,13 @@ fun ScanPayScreen(
                                     cursorBrush = SolidColor(VigilPalette.Volt),
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                                     keyboardActions = KeyboardActions(
-                                        onGo = { if (manualInput.isNotBlank()) onScannedText(manualInput) },
+                                        onGo = {
+                                            if (manualInput.isNotBlank()) {
+                                                focusManager.clearFocus(force = true)
+                                                keyboard?.hide()
+                                                onScannedText(manualInput)
+                                            }
+                                        },
                                     ),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -316,7 +329,13 @@ fun ScanPayScreen(
                                 shape = RoundedCornerShape(VigilRadius.xs),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(VigilRadius.xs))
-                                    .clickable { if (manualInput.isNotBlank()) onScannedText(manualInput) },
+                                    .clickable {
+                                        if (manualInput.isNotBlank()) {
+                                            focusManager.clearFocus(force = true)
+                                            keyboard?.hide()
+                                            onScannedText(manualInput)
+                                        }
+                                    },
                             ) {
                                 Text(
                                     text = "Check",
@@ -798,14 +817,19 @@ private fun ApertureOverlayBrackets(modifier: Modifier = Modifier) {
 @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 @Composable
 private fun CameraQrPreview(
+    isScannerActive: Boolean,
     onQrDetected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember { BarcodeScanning.getClient() }
     var lastScanMs by remember { mutableStateOf(0L) }
+    val activeState by rememberUpdatedState(isScannerActive)
+    val callbackState by rememberUpdatedState(onQrDetected)
 
     DisposableEffect(Unit) {
         onDispose {
@@ -833,6 +857,10 @@ private fun CameraQrPreview(
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .build()
                         analysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                            if (!activeState) {
+                                imageProxy.close()
+                                return@setAnalyzer
+                            }
                             val mediaImage = imageProxy.image
                             if (mediaImage != null) {
                                 val input = InputImage.fromMediaImage(
@@ -843,9 +871,9 @@ private fun CameraQrPreview(
                                     .addOnSuccessListener { barcodes ->
                                         val now = System.currentTimeMillis()
                                         val value = barcodes.firstOrNull()?.rawValue
-                                        if (!value.isNullOrBlank() && now - lastScanMs > 2200L) {
+                                        if (activeState && !value.isNullOrBlank() && now - lastScanMs > 2500L) {
                                             lastScanMs = now
-                                            previewView.post { onQrDetected(value) }
+                                            previewView.post { callbackState(value) }
                                         }
                                     }
                                     .addOnCompleteListener { imageProxy.close() }

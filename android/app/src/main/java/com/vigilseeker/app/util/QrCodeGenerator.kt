@@ -72,10 +72,25 @@ object QrCodeGenerator {
             return ScannedPayload.SolanaAddress(clean)
         }
 
-        // Extract Solana address if embedded inside a GeckoTerminal/Solscan/Birdeye URL
-        val match = Regex("[1-9A-HJ-NP-Za-km-z]{32,44}").find(clean)?.value
-        if (match != null) {
-            return ScannedPayload.SolanaAddress(match)
+        // Only extract embedded address from known Solana DEX / explorer URLs
+        val lower = clean.lowercase()
+        val isSolanaLink = listOf(
+            "geckoterminal.com",
+            "solscan.io",
+            "birdeye.so",
+            "dexscreener.com",
+            "jup.ag",
+            "pump.fun",
+            "raydium.io",
+            "explorer.solana.com",
+            "solanabeach.io",
+            "phantom.app",
+        ).any { lower.contains(it) }
+        if (isSolanaLink) {
+            val match = Regex("[1-9A-HJ-NP-Za-km-z]{32,44}").find(clean)?.value
+            if (match != null) {
+                return ScannedPayload.SolanaAddress(match)
+            }
         }
 
         return ScannedPayload.Unknown(clean)

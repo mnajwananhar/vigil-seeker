@@ -186,6 +186,27 @@ class SolanaRpcClient {
         }
 
     /**
+     * Distinguishes a standard Solana wallet address (System Program owned or unfunded wallet)
+     * from an SPL/Token-2022 token mint so scanned wallet QR codes never dead-end on a 404.
+     */
+    suspend fun isLikelyWalletAddress(address: String, rpcUrl: String = MAINNET_RPC): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cfg = JSONObject().put("encoding", "jsonParsed")
+                val params = JSONArray().put(address).put(cfg)
+                val res = rpcPost(rpcUrl, "getAccountInfo", params)
+                val value = res.optJSONObject("result")?.optJSONObject("value")
+                    ?: return@runCatching true // unfunded or brand-new wallet keypair
+                val owner = value.optString("owner", "")
+                val parsedType = value.optJSONObject("data")
+                    ?.optJSONObject("parsed")
+                    ?.optString("type", "")
+                    .orEmpty()
+                owner == SYSTEM_PROGRAM_ID || (parsedType != "mint")
+            }.getOrDefault(false)
+        }
+
+    /**
      * Fetches non-zero fungible SPL & Token-2022 token balances for any Solana wallet
      * directly from Solana RPC using the device's own IP (avoiding shared datacenter RPC limits).
      */

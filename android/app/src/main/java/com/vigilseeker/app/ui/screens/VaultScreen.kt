@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -80,6 +82,8 @@ fun VaultScreen(
     onInspectHoldingMint: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -232,7 +236,11 @@ fun VaultScreen(
                                 ),
                                 cursorBrush = SolidColor(VigilPalette.Volt),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { onRunXray() }),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    focusManager.clearFocus(force = true)
+                                    keyboard?.hide()
+                                    onRunXray()
+                                }),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(end = 18.dp),
@@ -264,7 +272,11 @@ fun VaultScreen(
                                 shape = RoundedCornerShape(VigilRadius.xs),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(VigilRadius.xs))
-                                    .clickable { onRunXray() },
+                                    .clickable {
+                                        focusManager.clearFocus(force = true)
+                                        keyboard?.hide()
+                                        onRunXray()
+                                    },
                             ) {
                                 Text(
                                     text = "Check",

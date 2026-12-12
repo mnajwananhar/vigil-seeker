@@ -115,6 +115,12 @@ class MainActivity : ComponentActivity() {
 
                             VigilTab.SCAN -> ScanPayScreen(
                                 state = state,
+                                isScannerActive = state.selectedPool == null &&
+                                    state.tokenAudit == null &&
+                                    !state.isAuditingToken &&
+                                    state.auditError == null &&
+                                    !state.showBuySheet &&
+                                    !state.showSettingsSheet,
                                 onScannedText = viewModel::handleScannedInput,
                                 onExecutePayment = { recipient, solAmt, memo ->
                                     viewModel.executeSolanaPayment(
@@ -210,9 +216,11 @@ class MainActivity : ComponentActivity() {
                         TokenDossierSheet(
                             pool = state.selectedPool,
                             audit = state.tokenAudit,
+                            activeAddress = state.activeAuditMint,
                             activeTimeframe = state.auditTimeframe,
                             isLoading = state.isAuditingToken,
                             error = state.auditError,
+                            detectedAsWallet = state.auditDetectedWallet,
                             openedFromScan = state.auditOpenedFromScan,
                             onDismiss = viewModel::dismissAuditSheet,
                             onSelectTimeframe = viewModel::switchAuditTimeframe,
@@ -221,6 +229,8 @@ class MainActivity : ComponentActivity() {
                             onSignAttestation = { sym, score, lvl ->
                                 viewModel.signRiskMessage(this@MainActivity, sym, score, lvl)
                             },
+                            onCheckAsWallet = viewModel::openScannedAddressInWalletCheck,
+                            onSendSolToAddress = viewModel::openScannedAddressInPay,
                         )
                     }
 
@@ -250,7 +260,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                SeekerConnectDialogs(viewModel.dialogs)
+                SeekerConnectDialogs(viewModel.dialogs, darkTheme = true)
             }
         }
     }

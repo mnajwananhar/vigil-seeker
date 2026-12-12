@@ -121,7 +121,7 @@ fun SettingsSheet(
                             .background(VigilPalette.Canvas, RoundedCornerShape(VigilRadius.sm))
                             .padding(4.dp),
                     ) {
-                        listOf("devnet" to "Devnet", "mainnet" to "Mainnet").forEach { (id, label) ->
+                        listOf("mainnet" to "Mainnet", "devnet" to "Devnet").forEach { (id, label) ->
                             val selected = state.solanaCluster == id
                             Surface(
                                 color = if (selected) VigilPalette.Volt else Color.Transparent,
