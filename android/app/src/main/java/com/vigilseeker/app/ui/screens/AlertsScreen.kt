@@ -70,7 +70,9 @@ import com.vigilseeker.app.data.GuardCondition
 import com.vigilseeker.app.data.LivePriceTick
 import com.vigilseeker.app.data.WatchedWallet
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
+import com.vigilseeker.app.ui.components.VigilEditorialTabs
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
+import com.vigilseeker.app.ui.components.vigilPressable
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilSpacing
@@ -105,6 +107,7 @@ fun AlertsScreen(
     onConnectWallet: () -> Unit,
     onBrowseMarkets: () -> Unit,
     onSelectWatchFilter: (String?) -> Unit,
+    onOpenWatchedWalletsDirectory: () -> Unit,
     onOpenAddWatchWallet: () -> Unit,
     onEditWatchedWallet: (WatchedWallet) -> Unit,
     onToggleWatchedWalletNotify: (String) -> Unit,
@@ -127,7 +130,6 @@ fun AlertsScreen(
 
     var activeFilter by remember { mutableStateOf(AlertFilterTab.ALL) }
     var searchQuery by remember { mutableStateOf("") }
-    var showWatchedWalletsSheet by remember { mutableStateOf(false) }
     var watchSearchQuery by remember { mutableStateOf("") }
 
     val activeCount = remember(state.alerts) { state.alerts.count { it.active && !it.triggered } }
@@ -299,50 +301,17 @@ fun AlertsScreen(
                 }
             }
 
-            // Clean Editorial Section Switcher: Wallet Watch | Exit Plans | Price Alerts
+            // Smooth Spring-Sliding Editorial Section Switcher: Wallet Watch | Exit Plans | Price Alerts
             item(key = "alerts_section_tabs") {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(22.dp),
-                    ) {
-                        listOf(
-                            0 to if (state.watchedWallets.isNotEmpty()) "Wallet Watch (${state.watchedWallets.size})" else "Wallet Watch",
-                            1 to if (state.exitPlans.isNotEmpty()) "Exit Plans (${state.exitPlans.size})" else "Exit Plans",
-                            2 to if (state.alerts.isNotEmpty()) "Price Alerts (${state.alerts.size})" else "Price Alerts",
-                        ).forEach { (idx, label) ->
-                            val selected = state.alertsActiveSection == idx
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clickable {
-                                        HapticEngine.pulseTick(ctx)
-                                        onSelectSection(idx)
-                                    }
-                                    .padding(top = 2.dp),
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-                                    fontFamily = VigilFonts.Display,
-                                    fontSize = 15.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    modifier = Modifier.padding(bottom = 8.dp),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(if (selected) 34.dp else 0.dp)
-                                        .height(2.5.dp)
-                                        .clip(CircleShape)
-                                        .background(if (selected) VigilPalette.Volt else Color.Transparent),
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider(thickness = 0.5.dp, color = VigilPalette.Hairline)
-                }
+                VigilEditorialTabs(
+                    tabs = listOf(
+                        if (state.watchedWallets.isNotEmpty()) "Wallet Watch (${state.watchedWallets.size})" else "Wallet Watch",
+                        if (state.exitPlans.isNotEmpty()) "Exit Plans (${state.exitPlans.size})" else "Exit Plans",
+                        if (state.alerts.isNotEmpty()) "Price Alerts (${state.alerts.size})" else "Price Alerts",
+                    ),
+                    selectedIndex = state.alertsActiveSection,
+                    onSelect = onSelectSection,
+                )
             }
 
             if (isWalletWatchTab) {
@@ -350,7 +319,7 @@ fun AlertsScreen(
                     state = state,
                     watchSearchQuery = watchSearchQuery,
                     onWatchSearchChange = { q -> watchSearchQuery = q },
-                    onOpenWalletsDirectory = { showWatchedWalletsSheet = true },
+                    onOpenWalletsDirectory = onOpenWatchedWalletsDirectory,
                     onSelectFilterAddress = onSelectWatchFilter,
                     onOpenAddWallet = onOpenAddWatchWallet,
                     onRefreshWatchFeed = onRefreshWatchFeed,
@@ -1105,18 +1074,6 @@ fun AlertsScreen(
 
             item(key = "alerts_footer") { CoinGeckoFooter() }
         }
-    }
-
-    if (showWatchedWalletsSheet && state.watchedWallets.isNotEmpty()) {
-        WatchedWalletsSheet(
-            wallets = state.watchedWallets,
-            selectedAddress = state.selectedWatchFilterAddress,
-            onSelectFilterAddress = onSelectWatchFilter,
-            onOpenAddWallet = onOpenAddWatchWallet,
-            onEditWallet = onEditWatchedWallet,
-            onToggleNotify = onToggleWatchedWalletNotify,
-            onDismiss = { showWatchedWalletsSheet = false },
-        )
     }
 }
 

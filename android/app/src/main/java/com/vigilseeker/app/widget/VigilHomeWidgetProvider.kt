@@ -19,7 +19,9 @@ import android.widget.RemoteViews
 import android.widget.Toast
 import com.vigilseeker.app.MainActivity
 import com.vigilseeker.app.R
+import com.vigilseeker.app.data.AppSecurityStore
 import com.vigilseeker.app.data.CachedWalletWidgetSnapshot
+import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.data.GuardAlertStore
 import com.vigilseeker.app.data.MarketOverview
 import com.vigilseeker.app.data.PoolRadarItem
@@ -390,17 +392,26 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_title, headerTitle)
             views.setViewVisibility(R.id.widget_portfolio_hero, View.VISIBLE)
 
+            val secStore = AppSecurityStore(context)
+            val currency = secStore.loadDisplayCurrency()
+            val hideBalances = secStore.isHideBalances()
+            val fxRate = GuardAlertStore(context).loadUsdToFiatRates()[currency.code]
+                ?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+
             val totalVal = snapshot?.totalValueUsd ?: 0.0
             val deltaPct = snapshot?.change24hPct ?: 0.0
             val deltaUsd = snapshot?.change24hUsd ?: 0.0
             val isUp = deltaPct >= 0.0
-            val signedDollar = if (abs(deltaUsd) >= 0.01) {
+            val signedDollar = if (!hideBalances && abs(deltaUsd) >= 0.01) {
                 val prefix = if (deltaUsd >= 0.0) "+" else "-"
-                " ($prefix${PriceFormatter.formatCompactUsd(abs(deltaUsd))})"
+                " ($prefix${PriceFormatter.formatCompactDisplay(abs(deltaUsd), currency, fxRate)})"
             } else {
                 ""
             }
-            views.setTextViewText(R.id.widget_total_value, PriceFormatter.formatUsdPrice(totalVal))
+            views.setTextViewText(
+                R.id.widget_total_value,
+                PriceFormatter.formatDisplayPrice(totalVal, currency, fxRate, masked = hideBalances),
+            )
             views.setTextViewText(
                 R.id.widget_total_delta,
                 "${PriceFormatter.formatSignedPct(deltaPct)}$signedDollar",
@@ -438,6 +449,9 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 views = views,
                 rows = displayRows,
                 isPortfolioHoldings = !showingFallbackWatched,
+                currency = currency,
+                fxRate = fxRate,
+                hideBalances = hideBalances,
             )
 
             val extraHoldings = ((snapshot?.totalHoldingCount ?: holdings.size) - displayRows.size).coerceAtLeast(0)
@@ -480,11 +494,19 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.widget_empty_state, View.GONE)
             }
 
+            val secStore = AppSecurityStore(context)
+            val currency = secStore.loadDisplayCurrency()
+            val fxRate = GuardAlertStore(context).loadUsdToFiatRates()[currency.code]
+                ?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+
             bindTokenRows(
                 context = context,
                 views = views,
                 rows = visible,
                 isPortfolioHoldings = false,
+                currency = currency,
+                fxRate = fxRate,
+                hideBalances = false,
             )
 
             views.setTextViewText(
@@ -509,6 +531,9 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             views: RemoteViews,
             rows: List<WidgetTokenEntry>,
             isPortfolioHoldings: Boolean,
+            currency: DisplayCurrency,
+            fxRate: Double,
+            hideBalances: Boolean,
         ) {
             for (idx in 0 until 4) {
                 val containerId = ROW_CONTAINER_IDS[idx]
@@ -523,16 +548,17 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(ROW_TITLE_IDS[idx], row.symbol)
 
                 val subText = if (isPortfolioHoldings && row.balance != null) {
-                    "${PriceFormatter.formatTokenQty(row.balance)} ${row.symbol}"
+                    if (hideBalances) "${PriceFormatter.MASKED_SHORT} ${row.symbol}"
+                    else "${PriceFormatter.formatTokenQty(row.balance)} ${row.symbol}"
                 } else {
                     row.name
                 }
                 views.setTextViewText(ROW_SUB_IDS[idx], subText)
 
                 val primaryVal = if (isPortfolioHoldings && row.valueUsd != null) {
-                    PriceFormatter.formatUsdPrice(row.valueUsd)
+                    PriceFormatter.formatDisplayPrice(row.valueUsd, currency, fxRate, masked = hideBalances)
                 } else if (row.priceUsd > 0.0) {
-                    PriceFormatter.formatUsdPrice(row.priceUsd)
+                    PriceFormatter.formatDisplayPrice(row.priceUsd, currency, fxRate)
                 } else {
                     "--"
                 }

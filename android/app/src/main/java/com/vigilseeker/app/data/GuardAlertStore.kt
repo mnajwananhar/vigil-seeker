@@ -711,6 +711,100 @@ class GuardAlertStore(context: Context) {
         }.getOrElse { emptyMap() }
     }
 
+    fun loadAddressBookContacts(): List<AddressBookContact> {
+        val raw = prefs.getString("address_book_contacts_v1", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = ArrayList<AddressBookContact>(arr.length())
+            val seenIds = HashSet<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                val name = o.optString("name").trim()
+                val addr = o.optString("addressOrDomain").trim()
+                if (id.isBlank() || name.isBlank() || addr.isBlank() || !seenIds.add(id)) continue
+                list += AddressBookContact(
+                    id = id,
+                    name = name,
+                    addressOrDomain = addr,
+                    resolvedAddress = o.optString("resolvedAddress").takeIf { it.isNotBlank() && it != "null" },
+                    note = o.optString("note", ""),
+                    createdAtMs = o.optLong("createdAtMs", 0L),
+                    lastUsedAtMs = o.optLong("lastUsedAtMs", 0L),
+                )
+            }
+            list.sortedWith(
+                compareByDescending<AddressBookContact> { it.lastUsedAtMs }
+                    .thenBy { it.name.lowercase() },
+            )
+        }.getOrElse { emptyList() }
+    }
+
+    fun saveAddressBookContacts(contacts: List<AddressBookContact>) {
+        val arr = JSONArray()
+        val seenTargets = HashSet<String>()
+        for (c in contacts) {
+            val key = c.addressOrDomain.trim().lowercase()
+            if (key.isBlank() || !seenTargets.add(key)) continue
+            arr.put(
+                JSONObject()
+                    .put("id", c.id)
+                    .put("name", c.name.trim())
+                    .put("addressOrDomain", c.addressOrDomain.trim())
+                    .put("resolvedAddress", c.resolvedAddress ?: JSONObject.NULL)
+                    .put("note", c.note.trim())
+                    .put("createdAtMs", c.createdAtMs)
+                    .put("lastUsedAtMs", c.lastUsedAtMs),
+            )
+        }
+        prefs.edit().putString("address_book_contacts_v1", arr.toString()).apply()
+    }
+
+    fun saveUsdToFiatRates(rates: Map<String, Double>) {
+        if (rates.isEmpty()) return
+        val current = LinkedHashMap(loadUsdToFiatRates())
+        rates.forEach { (k, v) ->
+            if (v.isFinite() && v > 0.0) {
+                current[k.uppercase()] = v
+            }
+        }
+        val obj = JSONObject()
+        current.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString("usd_to_fiat_rates_v1", obj.toString()).apply()
+    }
+
+    fun loadUsdToFiatRates(): Map<String, Double> {
+        val defaults = linkedMapOf(
+            "USD" to 1.0,
+            "IDR" to 16350.0,
+            "EUR" to 0.92,
+            "SGD" to 1.34,
+            "JPY" to 154.0,
+            "GBP" to 0.79,
+        )
+        val raw = prefs.getString("usd_to_fiat_rates_v1", null) ?: return defaults
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next().uppercase()
+                val v = obj.optDouble(k, 0.0)
+                if (v.isFinite() && v > 0.0) {
+                    defaults[k] = v
+                }
+            }
+        }
+        defaults["USD"] = 1.0
+        return defaults
+    }
+
+    fun clearCachedMarketSnapshots() {
+        prefs.edit()
+            .remove("cached_radar_json")
+            .remove("cached_wallet_watch_events_v1")
+            .apply()
+    }
+
     private fun defaultAlerts(): List<GuardAlert> = listOf(
         GuardAlert(
             id = "guard_sol_drop",

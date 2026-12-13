@@ -60,6 +60,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,15 +72,19 @@ import com.vigilseeker.app.AlertTokenPreset
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.ActivityReceipt
+import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.data.WalletHistoryItem
 import com.vigilseeker.app.data.WalletHoldingXray
 import com.vigilseeker.app.data.WalletTxKind
 import com.vigilseeker.app.data.WalletXrayResult
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
+import com.vigilseeker.app.ui.components.VigilAnimatedMetricText
+import com.vigilseeker.app.ui.components.VigilEditorialTabs
 import com.vigilseeker.app.ui.components.VigilPortfolioHealthGauge
 import com.vigilseeker.app.ui.components.VigilSkeletonBox
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.VigilTokenAvatarWithSafety
+import com.vigilseeker.app.ui.components.vigilPressable
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
@@ -118,6 +123,8 @@ fun VaultScreen(
     onRefreshWallet: () -> Unit,
     onOpenReceive: () -> Unit,
     onOpenSend: () -> Unit,
+    onToggleHideBalances: () -> Unit = {},
+    onSaveCounterpartyContact: ((String) -> Unit)? = null,
     onRetryOwnScan: () -> Unit,
     onRefreshOwnHistory: () -> Unit,
     onLoadMoreOwnHistory: () -> Unit,
@@ -230,6 +237,7 @@ fun VaultScreen(
             } else {
                 ConnectedSeekerPassHero(
                     state = state,
+                    onToggleHideBalances = onToggleHideBalances,
                     onOpenQr = {
                         HapticEngine.pulseTick(ctx)
                         onOpenReceive()
@@ -407,6 +415,9 @@ fun VaultScreen(
                                     xray = state.ownWalletXray,
                                     isOwnWallet = true,
                                     protectedMints = activeProtectedMints,
+                                    currency = state.displayCurrency,
+                                    usdToFiatRate = state.usdToDisplayRate,
+                                    hideBalances = state.hideBalances,
                                     onInspectHoldingMint = onInspectHoldingMint,
                                     onOpenSettings = onOpenSettings,
                                 )
@@ -446,11 +457,19 @@ fun VaultScreen(
     selectedTxDetail?.let { tx ->
         TransactionDetailSheet(
             tx = tx,
+            currency = state.displayCurrency,
+            usdToFiatRate = state.usdToDisplayRate,
             onCopy = { label, value ->
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText(label, value))
                 HapticEngine.pulseTick(ctx)
                 onCopyFeedback("$label copied")
+            },
+            onSaveContact = onSaveCounterpartyContact?.let { saver ->
+                { addr ->
+                    selectedTxDetail = null
+                    saver(addr)
+                }
             },
             onOpenExplorer = { url ->
                 runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -466,44 +485,21 @@ private fun EditorialUnderlinedTabBar(
     historyBadgeCount: Int,
     onSelect: (WalletSectionTab) -> Unit,
 ) {
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            WalletSectionTab.entries.forEach { tab ->
-                val isSelected = active == tab
-                val label = if (tab == WalletSectionTab.HISTORY && historyBadgeCount > 0) {
-                    "History ($historyBadgeCount)"
-                } else {
-                    tab.label
-                }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clickable { onSelect(tab) }
-                        .padding(top = 4.dp),
-                ) {
-                    Text(
-                        text = label,
-                        color = if (isSelected) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-                        fontFamily = VigilFonts.Display,
-                        fontSize = 16.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.padding(bottom = 9.dp),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(if (isSelected) 34.dp else 0.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) VigilPalette.Volt else Color.Transparent),
-                    )
-                }
-            }
+    val tabs = WalletSectionTab.entries.map { tab ->
+        if (tab == WalletSectionTab.HISTORY && historyBadgeCount > 0) {
+            "History ($historyBadgeCount)"
+        } else {
+            tab.label
         }
-        HorizontalDivider(thickness = 0.5.dp, color = VigilPalette.Hairline)
     }
+    val selectedIdx = WalletSectionTab.entries.indexOf(active).coerceAtLeast(0)
+    VigilEditorialTabs(
+        tabs = tabs,
+        selectedIndex = selectedIdx,
+        onSelect = { idx -> onSelect(WalletSectionTab.entries[idx]) },
+        scrollable = false,
+        spacing = 24.dp,
+    )
 }
 
 @Composable
@@ -830,10 +826,14 @@ private fun WalletHistoryRow(
 @Composable
 internal fun TransactionDetailSheet(
     tx: WalletHistoryItem,
+    currency: DisplayCurrency = DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
     onCopy: (label: String, value: String) -> Unit,
+    onSaveContact: ((String) -> Unit)? = null,
     onOpenExplorer: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     val statusColor = when (tx.status) {
         "Confirmed", "Signed" -> VigilPalette.Safe
         "Failed" -> VigilPalette.Danger
@@ -912,7 +912,7 @@ internal fun TransactionDetailSheet(
                     )
                     if (tx.primaryUsdValue != null && tx.primaryUsdValue >= 0.01) {
                         Text(
-                            text = "≈ ${PriceFormatter.formatUsdPrice(tx.primaryUsdValue)}",
+                            text = "≈ ${PriceFormatter.formatDisplayPrice(tx.primaryUsdValue, currency, usdToFiatRate)}",
                             color = VigilPalette.InkSecondary,
                             fontSize = 14.sp,
                         )
@@ -973,6 +973,81 @@ internal fun TransactionDetailSheet(
                             copyable = true,
                             onClick = { onCopy("Signature", tx.signature) },
                         )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = VigilPalette.SurfaceMid,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .vigilPressable(scaleDown = 0.97f) {
+                            val receiptText = buildString {
+                                appendLine("VIGIL Solana Receipt")
+                                appendLine("Action: ${tx.title}")
+                                if (abs(tx.primaryDelta) > 0.0) {
+                                    val s = if (tx.primaryDelta > 0) "+" else "-"
+                                    appendLine("Amount: $s${PriceFormatter.formatTokenQty(abs(tx.primaryDelta))} ${tx.primarySymbol}")
+                                }
+                                appendLine("Status: ${tx.status}")
+                                appendLine("Time: $dateText")
+                                if (!tx.explorerUrl.isNullOrBlank()) append("Explorer: ${tx.explorerUrl}")
+                                else if (tx.signature.isNotBlank()) append("Signature: ${tx.signature}")
+                            }
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, receiptText)
+                            }
+                            runCatching { ctx.startActivity(Intent.createChooser(share, "Share receipt")) }
+                        },
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_v_share),
+                            contentDescription = null,
+                            tint = VigilPalette.InkPrimary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text("Share receipt", color = VigilPalette.InkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                if (!tx.counterparty.isNullOrBlank() && onSaveContact != null) {
+                    Surface(
+                        shape = RoundedCornerShape(13.dp),
+                        color = VigilPalette.SurfaceMid,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .vigilPressable(scaleDown = 0.97f) {
+                                onSaveContact(tx.counterparty)
+                            },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_v_contacts),
+                                contentDescription = null,
+                                tint = VigilPalette.Volt,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text("Save contact", color = VigilPalette.Volt, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -1433,6 +1508,7 @@ private fun DisconnectedWalletHero(
 @Composable
 private fun ConnectedSeekerPassHero(
     state: VigilUiState,
+    onToggleHideBalances: () -> Unit,
     onOpenQr: () -> Unit,
     onOpenSend: () -> Unit,
     onCopyAddress: (String) -> Unit,
@@ -1454,7 +1530,12 @@ private fun ConnectedSeekerPassHero(
             0.0 to 0.0
         }
     }
-    val (wholeStr, decStr) = splitUsdBalance(totalUsd)
+    val heroBalanceString = PriceFormatter.formatDisplayPrice(
+        usdPrice = totalUsd,
+        currency = state.displayCurrency,
+        usdToFiatRate = state.usdToDisplayRate,
+        masked = state.hideBalances,
+    )
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
@@ -1529,40 +1610,56 @@ private fun ConnectedSeekerPassHero(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(
-                                    SpanStyle(
-                                        color = VigilPalette.InkPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 36.sp,
-                                    ),
-                                ) {
-                                    append(wholeStr)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            VigilAnimatedMetricText(
+                                text = heroBalanceString,
+                                style = TextStyle(
+                                    fontFamily = VigilFonts.Display,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (heroBalanceString.length >= 13) 29.sp else 35.sp,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = VigilPalette.InkPrimary,
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = VigilPalette.Canvas.copy(alpha = 0.62f),
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .vigilPressable(scaleDown = 0.90f) { onToggleHideBalances() },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(
+                                            if (state.hideBalances) R.drawable.ic_v_eye_off else R.drawable.ic_v_eye,
+                                        ),
+                                        contentDescription = if (state.hideBalances) "Show balances" else "Hide balances",
+                                        tint = VigilPalette.InkSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 }
-                                withStyle(
-                                    SpanStyle(
-                                        color = VigilPalette.InkMuted,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 26.sp,
-                                    ),
-                                ) {
-                                    append(decStr)
-                                }
-                            },
-                            fontFamily = VigilFonts.Display,
-                            maxLines = 1,
-                        )
+                            }
+                        }
                         if (totalUsd >= 0.01) {
                             Wallet24hChangeRow(
                                 changeUsd = change24hUsd,
                                 changePct = change24hPct,
+                                currency = state.displayCurrency,
+                                usdToFiatRate = state.usdToDisplayRate,
+                                masked = state.hideBalances,
                             )
                         }
                         Text(
-                            text = state.solBalanceCluster?.let {
-                                "${String.format(Locale.US, "%.4f", it)} SOL"
-                            } ?: "Loading SOL balance...",
+                            text = if (state.hideBalances) {
+                                "${PriceFormatter.MASKED_SHORT} SOL"
+                            } else {
+                                state.solBalanceCluster?.let {
+                                    "${String.format(Locale.US, "%.4f", it)} SOL"
+                                } ?: "Loading SOL balance..."
+                            },
                             color = VigilPalette.InkSecondary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
@@ -1604,12 +1701,13 @@ private fun ConnectedSeekerPassHero(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Surface(
-                onClick = onOpenQr,
                 shape = RoundedCornerShape(14.dp),
                 color = VigilPalette.SurfaceMid,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp),
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .vigilPressable(scaleDown = 0.96f, haptic = false) { onOpenQr() },
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1631,12 +1729,13 @@ private fun ConnectedSeekerPassHero(
                 }
             }
             Surface(
-                onClick = onOpenSend,
                 shape = RoundedCornerShape(14.dp),
                 color = VigilPalette.VoltContainer,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp),
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .vigilPressable(scaleDown = 0.96f, haptic = false) { onOpenSend() },
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1661,34 +1760,13 @@ private fun ConnectedSeekerPassHero(
     }
 }
 
-private fun splitUsdBalance(amount: Double): Pair<String, String> {
-    val safe = if (amount.isFinite() && amount > 0.0) amount else 0.0
-    val formatted = String.format(Locale.US, "%,.2f", safe)
-    val dot = formatted.lastIndexOf('.')
-    return if (dot >= 0) {
-        "$${formatted.substring(0, dot)}" to formatted.substring(dot)
-    } else {
-        "$$formatted" to ".00"
-    }
-}
-
-private fun formatSignedUsdDelta(amount: Double): String {
-    if (!amount.isFinite() || abs(amount) < 0.005) return "$0.00"
-    val sign = if (amount > 0) "+" else "-"
-    val absVal = abs(amount)
-    val body = when {
-        absVal >= 1_000_000_000.0 -> String.format(Locale.US, "%.2fB", absVal / 1_000_000_000.0)
-        absVal >= 1_000_000.0 -> String.format(Locale.US, "%.2fM", absVal / 1_000_000.0)
-        absVal >= 10_000.0 -> String.format(Locale.US, "%.1fK", absVal / 1_000.0)
-        else -> String.format(Locale.US, "%,.2f", absVal)
-    }
-    return "$sign$$body"
-}
-
 @Composable
 private fun Wallet24hChangeRow(
     changeUsd: Double,
     changePct: Double,
+    currency: DisplayCurrency = DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
+    masked: Boolean = false,
 ) {
     val isPos = changePct > 0.005 || (abs(changePct) <= 0.005 && changeUsd > 0.005)
     val isNeg = changePct < -0.005 || (abs(changePct) <= 0.005 && changeUsd < -0.005)
@@ -1706,13 +1784,17 @@ private fun Wallet24hChangeRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = formatSignedUsdDelta(changeUsd),
-            color = toneColor,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            style = MaterialTheme.typography.labelLarge,
-        )
+        if (!masked) {
+            val sign = if (changeUsd > 0.005) "+" else if (changeUsd < -0.005) "-" else ""
+            val formattedDelta = PriceFormatter.formatDisplayPrice(abs(changeUsd), currency, usdToFiatRate)
+            Text(
+                text = "$sign$formattedDelta",
+                color = toneColor,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
         Surface(
             shape = RoundedCornerShape(7.dp),
             color = pillBg,
@@ -1738,6 +1820,9 @@ internal fun WalletProtectionResultCard(
     xray: WalletXrayResult,
     isOwnWallet: Boolean,
     protectedMints: Set<String> = emptySet(),
+    currency: DisplayCurrency = DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
+    hideBalances: Boolean = false,
     onInspectHoldingMint: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -1811,12 +1896,17 @@ internal fun WalletProtectionResultCard(
                 highRiskCount = xray.highRiskCount,
                 totalValueUsd = xray.totalValueUsd,
                 tokenCount = xray.tokenCount,
+                currency = currency,
+                usdToFiatRate = usdToFiatRate,
+                masked = isOwnWallet && hideBalances,
             )
 
             if (!isOwnWallet && xray.totalValueUsd >= 0.01) {
                 Wallet24hChangeRow(
                     changeUsd = xray.change24hUsd,
                     changePct = xray.change24hPct,
+                    currency = currency,
+                    usdToFiatRate = usdToFiatRate,
                 )
             }
 
@@ -1827,6 +1917,9 @@ internal fun WalletProtectionResultCard(
                         HoldingRow(
                             holding = h,
                             isProtected = h.mint in protectedMints,
+                            currency = currency,
+                            usdToFiatRate = usdToFiatRate,
+                            masked = isOwnWallet && hideBalances,
                             onClick = { onInspectHoldingMint(h.mint) },
                         )
                         if (idx < cleanHoldings.lastIndex) {
@@ -1865,7 +1958,13 @@ internal fun WalletProtectionResultCard(
                 AnimatedVisibility(visible = showQuarantine) {
                     Column {
                         quarantined.forEachIndexed { idx, q ->
-                            HoldingRow(holding = q, onClick = { onInspectHoldingMint(q.mint) })
+                            HoldingRow(
+                                holding = q,
+                                currency = currency,
+                                usdToFiatRate = usdToFiatRate,
+                                masked = isOwnWallet && hideBalances,
+                                onClick = { onInspectHoldingMint(q.mint) },
+                            )
                             if (idx < quarantined.lastIndex) {
                                 HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                             }
@@ -1881,6 +1980,9 @@ internal fun WalletProtectionResultCard(
 private fun HoldingRow(
     holding: WalletHoldingXray,
     isProtected: Boolean = false,
+    currency: DisplayCurrency = DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
+    masked: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
@@ -1928,10 +2030,10 @@ private fun HoldingRow(
                     }
                 }
             }
-            val sub = if (holding.securityFlags.isNotEmpty()) {
-                holding.securityFlags.take(2).joinToString(", ")
-            } else {
-                "${PriceFormatter.formatTokenQty(holding.balance)} ${holding.symbol}"
+            val sub = when {
+                holding.securityFlags.isNotEmpty() -> holding.securityFlags.take(2).joinToString(", ")
+                masked -> "${PriceFormatter.MASKED_SHORT} ${holding.symbol}"
+                else -> "${PriceFormatter.formatTokenQty(holding.balance)} ${holding.symbol}"
             }
             Text(
                 text = sub,
@@ -1944,7 +2046,7 @@ private fun HoldingRow(
         Spacer(Modifier.width(10.dp))
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = PriceFormatter.formatCompactUsd(holding.valueUsd),
+                text = PriceFormatter.formatCompactDisplay(holding.valueUsd, currency, usdToFiatRate, masked = masked),
                 color = VigilPalette.InkPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1954,7 +2056,7 @@ private fun HoldingRow(
                 text = if (hasPct) {
                     PriceFormatter.formatSignedPct(holding.priceChange24h)
                 } else {
-                    PriceFormatter.formatUsdPrice(holding.priceUsd)
+                    PriceFormatter.formatDisplayPrice(holding.priceUsd, currency, usdToFiatRate)
                 },
                 color = when {
                     !hasPct -> VigilPalette.InkMuted

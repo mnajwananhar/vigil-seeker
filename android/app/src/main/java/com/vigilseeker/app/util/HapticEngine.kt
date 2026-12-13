@@ -14,6 +14,9 @@ import com.vigilseeker.app.data.RiskLevel
  */
 object HapticEngine {
 
+    @Volatile
+    var isEnabled: Boolean = true
+
     private fun vibrator(context: Context): Vibrator? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val mgr = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -29,6 +32,7 @@ object HapticEngine {
         timings: LongArray,
         amplitudes: IntArray,
     ) {
+        if (!isEnabled) return
         runCatching {
             val v = vibrator(context) ?: return
             if (!v.hasVibrator()) return
@@ -43,6 +47,7 @@ object HapticEngine {
 
     /** Crisp mechanical micro-tick for light navigation taps and keypad presses. */
     fun pulseTick(context: Context) {
+        if (!isEnabled) return
         runCatching {
             val v = vibrator(context) ?: return
             if (!v.hasVibrator()) return
@@ -65,6 +70,7 @@ object HapticEngine {
 
     /** 3-beat mechanical camera-aperture lock-in cadence (splash logo lock & QR capture). */
     fun pulseApertureLock(context: Context) {
+        if (!isEnabled) return
         runCatching {
             val v = vibrator(context) ?: return
             if (!v.hasVibrator()) return
@@ -92,6 +98,7 @@ object HapticEngine {
 
     /** Confident 2-beat ascending confirmation (alert saved, swap signed, copy, widget pinned). */
     fun pulseConfirm(context: Context) {
+        if (!isEnabled) return
         runCatching {
             val v = vibrator(context) ?: return
             if (!v.hasVibrator()) return
@@ -122,6 +129,15 @@ object HapticEngine {
             context,
             longArrayOf(0, 42, 70, 52, 70, 95),
             intArrayOf(0, 200, 0, 230, 0, 255),
+        )
+    }
+
+    /** Crisp double-stutter rejection buzz for wrong PIN or invalid form input. */
+    fun pulseError(context: Context) {
+        vibrateWaveform(
+            context,
+            longArrayOf(0, 45, 55, 65),
+            intArrayOf(0, 235, 0, 255),
         )
     }
 

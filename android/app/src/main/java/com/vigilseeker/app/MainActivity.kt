@@ -1,6 +1,7 @@
 package com.vigilseeker.app
 
 import android.Manifest
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -10,25 +11,23 @@ import android.nfc.NdefMessage
 import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.view.WindowManager
+import androidx.activity.BackEventCompat
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,8 +37,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,43 +50,62 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.solanamobile.seekerconnect.compose.SeekerConnectDialogs
-import com.vigilseeker.app.data.RiskLevel
+import com.vigilseeker.app.data.AppSecurityStore
+import com.vigilseeker.app.data.PinSetupMode
 import com.vigilseeker.app.data.SolanaRpcClient
+import com.vigilseeker.app.data.VigilSubScreen
 import com.vigilseeker.app.data.VigilTab
 import com.vigilseeker.app.ui.components.AddWatchedWalletSheet
 import com.vigilseeker.app.ui.components.BuyTokenSheet
 import com.vigilseeker.app.ui.components.SetAlertSheet
 import com.vigilseeker.app.ui.components.SetExitPlanSheet
-import com.vigilseeker.app.ui.components.SettingsSheet
 import com.vigilseeker.app.ui.components.TokenDossierSheet
 import com.vigilseeker.app.ui.components.VigilActionSnackbar
 import com.vigilseeker.app.ui.components.VigilBottomDock
 import com.vigilseeker.app.ui.components.VigilCanvasBackdrop
 import com.vigilseeker.app.ui.components.VigilConfirmDialog
-import com.vigilseeker.app.ui.components.VigilPaySheet
+import com.vigilseeker.app.ui.components.VigilMotion
 import com.vigilseeker.app.ui.components.VigilReceiveSheet
 import com.vigilseeker.app.ui.components.VigilSplashOverlay
 import com.vigilseeker.app.ui.components.WalletCleanupSheet
 import com.vigilseeker.app.ui.components.WalletInspectorSheet
 import com.vigilseeker.app.ui.components.WidgetPreviewSheet
+import com.vigilseeker.app.ui.components.rememberReducedMotion
+import com.vigilseeker.app.ui.screens.AboutVigilScreen
+import com.vigilseeker.app.ui.screens.AddressBookScreen
 import com.vigilseeker.app.ui.screens.AlertsScreen
+import com.vigilseeker.app.ui.screens.AppLockScreen
+import com.vigilseeker.app.ui.screens.DisplayTradingScreen
+import com.vigilseeker.app.ui.screens.NetworkDiagnosticsScreen
+import com.vigilseeker.app.ui.screens.OnboardingScreen
+import com.vigilseeker.app.ui.screens.PinSetupScreen
 import com.vigilseeker.app.ui.screens.PulseScreen
 import com.vigilseeker.app.ui.screens.ScanPayScreen
+import com.vigilseeker.app.ui.screens.SecurityPrivacyScreen
+import com.vigilseeker.app.ui.screens.SendFlowScreen
+import com.vigilseeker.app.ui.screens.SettingsHubScreen
+import com.vigilseeker.app.ui.screens.TransactionAuthOverlay
 import com.vigilseeker.app.ui.screens.VaultScreen
+import com.vigilseeker.app.ui.screens.WatchedWalletsScreen
+import com.vigilseeker.app.ui.screens.WidgetAlertsSettingsScreen
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilTheme
+import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.NotificationHelper
 import com.vigilseeker.app.util.PriceFormatter
+import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: VigilViewModel by viewModels()
 
@@ -111,7 +133,20 @@ class MainActivity : ComponentActivity() {
             VigilTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
                 val livePrices by viewModel.livePrices.collectAsStateWithLifecycle()
+                val reducedMotion = rememberReducedMotion()
                 var showSplash by rememberSaveable { mutableStateOf(true) }
+
+                // Dynamic FLAG_SECURE privacy curtain in Android recent apps switcher
+                LaunchedEffect(state.hideScreenInRecents) {
+                    if (state.hideScreenInRecents) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
+
+                val currentSubScreen = state.currentSubScreen
+                val hasSubScreen = currentSubScreen != null
 
                 val showDossier = state.selectedPool != null ||
                     state.tokenAudit != null ||
@@ -129,21 +164,53 @@ class MainActivity : ComponentActivity() {
                     state.confirmRevokeApproval != null ||
                     state.confirmRevokeAllApprovals
 
-                // Full cascading Android BackHandler across every dialog, modal sheet, and tab
+                val anyFullOverlayOpen = hasSubScreen ||
+                    showDossier ||
+                    state.showBuySheet ||
+                    state.showWalletInspectorSheet ||
+                    state.showWalletCleanupSheet ||
+                    state.showOnboarding ||
+                    state.isAppLocked ||
+                    state.pendingTxAuthSummary != null
+
+                // Native Android 14-16 predictive swipe-back tracking for pushed full-screen sub-pages
+                var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+                var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
+                PredictiveBackHandler(
+                    enabled = hasSubScreen &&
+                        !anyDialogOpen &&
+                        !state.isAppLocked &&
+                        state.pendingTxAuthSummary == null &&
+                        !state.showOnboarding &&
+                        currentSubScreen != VigilSubScreen.SEND_FLOW,
+                ) { progressFlow ->
+                    try {
+                        progressFlow.collect { backEvent ->
+                            predictiveBackProgress = backEvent.progress
+                            predictiveBackEdge = backEvent.swipeEdge
+                        }
+                        predictiveBackProgress = 0f
+                        viewModel.popSubScreen()
+                    } catch (_: CancellationException) {
+                        predictiveBackProgress = 0f
+                    }
+                }
+
+                // Cascading Android BackHandler for dialogs, non-stack sheets, and root tab navigation
                 BackHandler(
-                    enabled = anyDialogOpen ||
-                        state.showWidgetPreviewSheet ||
-                        state.showWalletCleanupSheet ||
-                        state.showAddWatchWalletSheet ||
-                        state.showExitPlanSheet ||
-                        state.showSetAlertSheet ||
-                        state.showSettingsSheet ||
-                        state.showPaySheet ||
-                        state.showReceiveSheet ||
-                        state.showBuySheet ||
-                        showDossier ||
-                        state.showWalletInspectorSheet ||
-                        state.activeTab != VigilTab.PULSE,
+                    enabled = !state.isAppLocked &&
+                        state.pendingTxAuthSummary == null &&
+                        !state.showOnboarding &&
+                        (
+                            anyDialogOpen ||
+                                (hasSubScreen && currentSubScreen != VigilSubScreen.SEND_FLOW) ||
+                                state.showWalletCleanupSheet ||
+                                state.showBuySheet ||
+                                showDossier ||
+                                state.showWalletInspectorSheet ||
+                                state.activeTab != VigilTab.PULSE
+                            ),
                 ) {
                     when {
                         state.confirmHoneypotSwap -> viewModel.dismissHoneypotSwapDialog()
@@ -155,14 +222,8 @@ class MainActivity : ComponentActivity() {
                         state.confirmDeleteWatchedWallet != null -> viewModel.dismissDeleteWatchedWalletDialog()
                         state.confirmDisconnectWallet -> viewModel.dismissDisconnectWalletDialog()
                         state.confirmSwitchCluster != null -> viewModel.dismissClusterSwitchDialog()
-                        state.showWidgetPreviewSheet -> viewModel.dismissWidgetPreviewSheet()
+                        hasSubScreen -> viewModel.popSubScreen()
                         state.showWalletCleanupSheet -> viewModel.dismissWalletCleanupSheet()
-                        state.showAddWatchWalletSheet -> viewModel.dismissAddWatchedWalletSheet()
-                        state.showExitPlanSheet -> viewModel.dismissExitPlanSheet()
-                        state.showSetAlertSheet -> viewModel.dismissSetAlertSheet()
-                        state.showSettingsSheet -> viewModel.dismissSettingsSheet()
-                        state.showPaySheet -> viewModel.dismissPaySheet()
-                        state.showReceiveSheet -> viewModel.dismissReceiveSheet()
                         state.showBuySheet -> viewModel.dismissBuySheet()
                         showDossier -> viewModel.dismissAuditSheet()
                         state.showWalletInspectorSheet -> viewModel.dismissWalletInspectorSheet()
@@ -198,13 +259,18 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) {
                             AnimatedContent(
                                 targetState = state.activeTab,
                                 transitionSpec = {
-                                    // Peer tabs crossfade cleanly without sideways slide (anti-ui-slop navigation law)
-                                    fadeIn(tween(150, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)))
-                                        .togetherWith(fadeOut(tween(110, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f))))
+                                    VigilMotion.directionalTabTransition(
+                                        forward = targetState.ordinal >= initialState.ordinal,
+                                        reducedMotion = reducedMotion,
+                                    )
                                 },
                                 label = "vigil_tab_transition",
                             ) { activeTab ->
@@ -238,18 +304,7 @@ class MainActivity : ComponentActivity() {
                                     )
 
                                     VigilTab.SCAN -> ScanPayScreen(
-                                        isScannerActive = !showDossier &&
-                                            !state.showBuySheet &&
-                                            !state.showPaySheet &&
-                                            !state.showReceiveSheet &&
-                                            !state.showWalletInspectorSheet &&
-                                            !state.showSettingsSheet &&
-                                            !state.showSetAlertSheet &&
-                                            !state.showExitPlanSheet &&
-                                            !state.showAddWatchWalletSheet &&
-                                            !state.showWalletCleanupSheet &&
-                                            !state.showWidgetPreviewSheet &&
-                                            !showSplash,
+                                        isScannerActive = !anyFullOverlayOpen && !showSplash,
                                         onScannedText = viewModel::handleScannedInput,
                                         onOpenReceive = viewModel::openReceiveSheet,
                                         onOpenWalletInspector = viewModel::openWalletInspectorSheet,
@@ -262,10 +317,13 @@ class MainActivity : ComponentActivity() {
                                         onConnectWallet = { viewModel.connectWallet(this@MainActivity) },
                                         onBrowseMarkets = { viewModel.selectTab(VigilTab.PULSE) },
                                         onSelectWatchFilter = viewModel::selectWatchFilter,
+                                        onOpenWatchedWalletsDirectory = viewModel::openWatchedWalletsDirectory,
                                         onOpenAddWatchWallet = { viewModel.openAddWatchedWalletSheet() },
                                         onEditWatchedWallet = viewModel::openEditWatchedWalletSheet,
                                         onToggleWatchedWalletNotify = viewModel::toggleWatchedWalletNotify,
-                                        onRefreshWatchFeed = { viewModel.refreshWalletWatchFeed(showSpinner = true, notifyNew = false) },
+                                        onRefreshWatchFeed = {
+                                            viewModel.refreshWalletWatchFeed(showSpinner = true, notifyNew = false)
+                                        },
                                         onOpenNewExitPlan = viewModel::openNewExitPlanSheet,
                                         onEditExitPlan = viewModel::openEditExitPlanSheet,
                                         onToggleExitPlan = viewModel::toggleExitPlan,
@@ -296,6 +354,8 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onOpenReceive = viewModel::openReceiveSheet,
                                         onOpenSend = viewModel::openPaySheet,
+                                        onToggleHideBalances = viewModel::toggleHideBalances,
+                                        onSaveCounterpartyContact = viewModel::saveCounterpartyAsContact,
                                         onRetryOwnScan = {
                                             viewModel.scanOwnWalletProtection()
                                             viewModel.scanOwnWalletCleanup()
@@ -323,12 +383,7 @@ class MainActivity : ComponentActivity() {
 
                     // Floating Obsidian Navigation Dock + smooth OLED bottom fade scrim
                     AnimatedVisibility(
-                        visible = !showDossier &&
-                            !state.showBuySheet &&
-                            !state.showPaySheet &&
-                            !state.showReceiveSheet &&
-                            !state.showWalletInspectorSheet &&
-                            !state.showWalletCleanupSheet,
+                        visible = !anyFullOverlayOpen,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),
                         modifier = Modifier.align(Alignment.BottomCenter),
@@ -357,7 +412,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Full-Screen External Wallet Inspector (launched from Scan -> Check wallet)
+                    // Full-Screen External Wallet Inspector (launched from Scan -> Check wallet or Address Book)
                     AnimatedVisibility(
                         visible = state.showWalletInspectorSheet,
                         enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 6 },
@@ -411,6 +466,8 @@ class MainActivity : ComponentActivity() {
                             activeExitPlan = matchingExitPlan,
                             watchedAddressesLower = watchedLower,
                             ownWalletAddressLower = state.walletAddress?.lowercase(),
+                            displayCurrency = state.displayCurrency,
+                            usdToFiatRate = state.usdToDisplayRate,
                             isLoading = state.isAuditingToken,
                             error = state.auditError,
                             detectedAsWallet = state.auditDetectedWallet,
@@ -460,108 +517,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Unified Full-Screen Pay & Send Keypad Sheet
-                    AnimatedVisibility(
-                        visible = state.showPaySheet,
-                        enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 5 },
-                        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
-                    ) {
-                        VigilPaySheet(
-                            state = state,
-                            onDismiss = viewModel::dismissPaySheet,
-                            onOpenScanner = {
-                                viewModel.dismissPaySheet()
-                                viewModel.selectTab(VigilTab.SCAN)
-                            },
-                            onOpenWallet = { viewModel.selectTab(VigilTab.VAULT) },
-                            onClearDraft = viewModel::clearPaymentDraft,
-                            onExecutePayment = { recipient, solAmt, memo ->
-                                viewModel.executeSolanaPayment(
-                                    host = this@MainActivity,
-                                    recipientInput = recipient,
-                                    solAmount = solAmt,
-                                    memoNote = memo,
-                                )
-                            },
-                        )
-                    }
-
-                    // Unified Full-Screen Receive QR Sheet
-                    AnimatedVisibility(
-                        visible = state.showReceiveSheet,
-                        enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 5 },
-                        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
-                    ) {
-                        VigilReceiveSheet(
-                            state = state,
-                            onDismiss = viewModel::dismissReceiveSheet,
-                            onOpenWallet = { viewModel.selectTab(VigilTab.VAULT) },
-                            onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
-                        )
-                    }
-
-                    // Modal Bottom Sheets (Settings, Widget Preview, Set/Edit Alert, Self-Custody Exit Plan)
-                    if (state.showSettingsSheet) {
-                        SettingsSheet(
-                            state = state,
-                            onDismiss = viewModel::dismissSettingsSheet,
-                            onOpenWidgetPreview = viewModel::openWidgetPreviewSheet,
-                            onPreviewNotification = viewModel::testGuardNotification,
-                            onSelectCluster = viewModel::requestClusterSwitch,
-                            onRequestDevnetAirdrop = viewModel::requestDevnetAirdrop,
-                            onRequestDisconnectWallet = viewModel::requestDisconnectWallet,
-                        )
-                    }
-
-                    if (state.showWidgetPreviewSheet) {
-                        WidgetPreviewSheet(
-                            state = state,
-                            onSelectMode = viewModel::setWidgetDisplayMode,
-                            onAddWatchToken = viewModel::addWidgetWatchToken,
-                            onRemoveWatchToken = viewModel::removeWidgetWatchToken,
-                            onMoveWatchTokenUp = viewModel::moveWidgetWatchTokenUp,
-                            onResetWatchToAuto = viewModel::resetWidgetWatchToAuto,
-                            onSearchTokens = viewModel::searchTokensForWidget,
-                            onConnectWallet = { viewModel.connectWallet(this@MainActivity) },
-                            onPinWidget = { viewModel.requestPinHomeWidget() },
-                            onSyncWidgetNow = viewModel::syncHomeWidgetNow,
-                            onDismiss = viewModel::dismissWidgetPreviewSheet,
-                        )
-                    }
-
-                    if (state.showSetAlertSheet) {
-                        SetAlertSheet(
-                            state = state,
-                            onSearchTokens = viewModel::searchTokensForAlert,
-                            onSave = viewModel::saveGuardAlert,
-                            onInspectToken = viewModel::openTokenAudit,
-                            onDeleteAlert = viewModel::requestDeleteGuardAlert,
-                            onDismiss = viewModel::dismissSetAlertSheet,
-                        )
-                    }
-
-                    if (state.showExitPlanSheet) {
-                        SetExitPlanSheet(
-                            state = state,
-                            onConnectWallet = { viewModel.connectWallet(this@MainActivity) },
-                            onBrowseMarkets = { viewModel.selectTab(VigilTab.PULSE) },
-                            onSave = viewModel::saveExitPlan,
-                            onInspectToken = viewModel::openTokenAudit,
-                            onDeletePlan = viewModel::requestDeleteExitPlan,
-                            onDismiss = viewModel::dismissExitPlanSheet,
-                        )
-                    }
-
-                    if (state.showAddWatchWalletSheet) {
-                        AddWatchedWalletSheet(
-                            state = state,
-                            onClearError = viewModel::clearWatchWalletInputError,
-                            onSave = viewModel::saveWatchedWallet,
-                            onRequestDelete = viewModel::requestDeleteWatchedWallet,
-                            onDismiss = viewModel::dismissAddWatchedWalletSheet,
-                        )
-                    }
-
+                    // Full-Screen Wallet Cleanup & Approval Revoker Sheet
                     AnimatedVisibility(
                         visible = state.showWalletCleanupSheet,
                         enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 5 },
@@ -583,6 +539,228 @@ class MainActivity : ComponentActivity() {
                             onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
                             onDismiss = viewModel::dismissWalletCleanupSheet,
                         )
+                    }
+
+                    // Unified Full-Screen Pushed Navigation Stack (Zero Scrollable ModalBottomSheets!)
+                    AnimatedVisibility(
+                        visible = hasSubScreen,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(130)),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        val backShiftSign = if (predictiveBackEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                        val scaleFactor = (1f - (predictiveBackProgress * 0.04f)).coerceIn(0.94f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    translationX = backShiftSign * predictiveBackProgress * size.width * 0.14f
+                                    scaleX = scaleFactor
+                                    scaleY = scaleFactor
+                                },
+                        ) {
+                            AnimatedContent(
+                                targetState = currentSubScreen,
+                                transitionSpec = {
+                                    VigilMotion.pushPopScreenTransition(
+                                        isPush = state.subScreenIsPush,
+                                        reducedMotion = reducedMotion,
+                                    )
+                                },
+                                label = "vigil_subscreen_stack",
+                            ) { route ->
+                                when (route) {
+                                    VigilSubScreen.SETTINGS_HUB -> SettingsHubScreen(
+                                        state = state,
+                                        onNavigateSubScreen = viewModel::pushSubScreen,
+                                        onConnectWallet = { viewModel.connectWallet(this@MainActivity) },
+                                        onCopyAddress = { addr ->
+                                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("Solana address", addr))
+                                            HapticEngine.pulseConfirm(this@MainActivity)
+                                            viewModel.showSnackbar("Wallet address copied")
+                                        },
+                                        onLockAppNow = viewModel::lockAppNow,
+                                        onRequestDisconnectWallet = viewModel::requestDisconnectWallet,
+                                        onBack = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.SETTINGS_SECURITY -> SecurityPrivacyScreen(
+                                        activity = this@MainActivity,
+                                        state = state,
+                                        onStartPinFlow = viewModel::startPinFlow,
+                                        onToggleBiometric = viewModel::setBiometricEnabled,
+                                        onSelectAutoLockTimeout = viewModel::setAutoLockTimeout,
+                                        onToggleRequireTxAuth = viewModel::setRequireAuthForTransactions,
+                                        onToggleHideBalances = viewModel::setHideBalances,
+                                        onToggleHideInRecents = viewModel::setHideScreenInRecents,
+                                        onShowMessage = { msg, isErr -> viewModel.showSnackbar(msg, isError = isErr) },
+                                        onBack = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.SETTINGS_DISPLAY -> DisplayTradingScreen(
+                                        state = state,
+                                        onSelectDisplayCurrency = viewModel::setDisplayCurrency,
+                                        onSelectDefaultSlippageBps = viewModel::setDefaultSlippageBps,
+                                        onToggleHaptics = viewModel::setHapticsEnabled,
+                                        onBack = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.SETTINGS_ADDRESS_BOOK -> AddressBookScreen(
+                                        state = state,
+                                        onSaveContact = viewModel::saveAddressBookContact,
+                                        onDeleteContact = viewModel::deleteAddressBookContact,
+                                        onSendToContact = viewModel::sendToContact,
+                                        onInspectContactWallet = viewModel::inspectContactWallet,
+                                        onBack = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.SETTINGS_WIDGET_ALERTS -> WidgetAlertsSettingsScreen(
+                                        onOpenWidgetConfig = viewModel::openWidgetPreviewSheet,
+                                        onPreviewNotification = viewModel::testGuardNotification,
+                                        onBack = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.SETTINGS_NETWORK -> NetworkDiagnosticsScreen(
+                                        state = state,
+                                        onSelectCluster = viewModel::requestClusterSwitch,
+                                        onRequestDevnetAirdrop = viewModel::requestDevnetAirdrop,
+                                        onBack = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.SETTINGS_ABOUT -> AboutVigilScreen(
+                                        onReplayWelcomeTour = viewModel::replayOnboarding,
+                                        onClearMarketCache = viewModel::clearMarketCache,
+                                        onBack = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.PIN_SETUP -> PinSetupScreen(
+                                        activity = this@MainActivity,
+                                        mode = state.pinSetupMode,
+                                        canUseBiometricUnlockForDisable = state.isBiometricEnabled,
+                                        onVerifyCurrentPin = viewModel::verifyPin,
+                                        onCommitNewPin = viewModel::commitNewPin,
+                                        onConfirmDisablePin = viewModel::confirmDisablePin,
+                                        onBack = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.WIDGET_CONFIG -> WidgetPreviewSheet(
+                                        state = state,
+                                        onSelectMode = viewModel::setWidgetDisplayMode,
+                                        onAddWatchToken = viewModel::addWidgetWatchToken,
+                                        onRemoveWatchToken = viewModel::removeWidgetWatchToken,
+                                        onMoveWatchTokenUp = viewModel::moveWidgetWatchTokenUp,
+                                        onResetWatchToAuto = viewModel::resetWidgetWatchToAuto,
+                                        onSearchTokens = viewModel::searchTokensForWidget,
+                                        onConnectWallet = { viewModel.connectWallet(this@MainActivity) },
+                                        onPinWidget = { viewModel.requestPinHomeWidget() },
+                                        onSyncWidgetNow = viewModel::syncHomeWidgetNow,
+                                        onDismiss = viewModel::dismissWidgetPreviewSheet,
+                                    )
+
+                                    VigilSubScreen.WATCHED_WALLETS -> WatchedWalletsScreen(
+                                        wallets = state.watchedWallets,
+                                        selectedAddress = state.selectedWatchFilterAddress,
+                                        onSelectFilterAddress = { addr ->
+                                            viewModel.selectWatchFilter(addr)
+                                            viewModel.popSubScreen()
+                                        },
+                                        onOpenAddWallet = { viewModel.openAddWatchedWalletSheet() },
+                                        onEditWallet = viewModel::openEditWatchedWalletSheet,
+                                        onToggleNotify = viewModel::toggleWatchedWalletNotify,
+                                        onDismiss = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.ADD_WATCHED_WALLET -> AddWatchedWalletSheet(
+                                        state = state,
+                                        onClearError = viewModel::clearWatchWalletInputError,
+                                        onSave = viewModel::saveWatchedWallet,
+                                        onRequestDelete = viewModel::requestDeleteWatchedWallet,
+                                        onDismiss = viewModel::dismissAddWatchedWalletSheet,
+                                    )
+
+                                    VigilSubScreen.SET_ALERT -> SetAlertSheet(
+                                        state = state,
+                                        onSearchTokens = viewModel::searchTokensForAlert,
+                                        onSave = viewModel::saveGuardAlert,
+                                        onInspectToken = { mint ->
+                                            viewModel.dismissSetAlertSheet()
+                                            viewModel.openTokenAudit(mint)
+                                        },
+                                        onDeleteAlert = viewModel::requestDeleteGuardAlert,
+                                        onDismiss = viewModel::dismissSetAlertSheet,
+                                    )
+
+                                    VigilSubScreen.SET_EXIT_PLAN -> SetExitPlanSheet(
+                                        state = state,
+                                        onConnectWallet = { viewModel.connectWallet(this@MainActivity) },
+                                        onBrowseMarkets = {
+                                            viewModel.dismissExitPlanSheet()
+                                            viewModel.selectTab(VigilTab.PULSE)
+                                        },
+                                        onSave = viewModel::saveExitPlan,
+                                        onInspectToken = { mint ->
+                                            viewModel.dismissExitPlanSheet()
+                                            viewModel.openTokenAudit(mint)
+                                        },
+                                        onDeletePlan = viewModel::requestDeleteExitPlan,
+                                        onDismiss = viewModel::dismissExitPlanSheet,
+                                    )
+
+                                    VigilSubScreen.SEND_FLOW -> {
+                                        val sendAssets = remember(
+                                            state.solBalanceCluster,
+                                            state.ownWalletXray,
+                                            state.market.solPriceUsd,
+                                            livePrices,
+                                        ) {
+                                            viewModel.availableSendAssets()
+                                        }
+                                        SendFlowScreen(
+                                            state = state,
+                                            availableAssets = sendAssets,
+                                            onResolveSkr = viewModel::resolveRecipientSkrInSend,
+                                            onCheckRecipientAta = viewModel::checkRecipientAtaStatus,
+                                            onExecuteTransfer = { asset, recipient, amount, memo ->
+                                                viewModel.executeAssetTransfer(
+                                                    host = this@MainActivity,
+                                                    asset = asset,
+                                                    recipientInput = recipient,
+                                                    tokenAmount = amount,
+                                                    memoNote = memo,
+                                                )
+                                            },
+                                            onSaveContact = { name, addr, note ->
+                                                viewModel.saveAddressBookContact(null, name, addr, note)
+                                            },
+                                            onOpenScanner = {
+                                                viewModel.dismissPaySheet()
+                                                viewModel.selectTab(VigilTab.SCAN)
+                                            },
+                                            onOpenAddressBook = {
+                                                viewModel.pushSubScreen(VigilSubScreen.SETTINGS_ADDRESS_BOOK)
+                                            },
+                                            onConnectWallet = { viewModel.connectWallet(this@MainActivity) },
+                                            onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
+                                            onDismiss = viewModel::dismissPaySheet,
+                                        )
+                                    }
+
+                                    VigilSubScreen.RECEIVE_FLOW -> VigilReceiveSheet(
+                                        state = state,
+                                        defaultCurrencyCode = state.displayCurrency.code,
+                                        onDismiss = viewModel::dismissReceiveSheet,
+                                        onOpenWallet = {
+                                            viewModel.dismissReceiveSheet()
+                                            viewModel.selectTab(VigilTab.VAULT)
+                                        },
+                                        onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
+                                    )
+
+                                    null -> Unit
+                                }
+                            }
+                        }
                     }
 
                     // Confirmation Dialogs (Bank-Login Safety Discipline)
@@ -656,10 +834,14 @@ class MainActivity : ComponentActivity() {
                             ?.takeIf { it > 0.0 }
                             ?: state.market.solPriceUsd
                         val usdVal = reclaimSol * liveSolPrice
-                        val usdSuffix = if (usdVal >= 0.01) " (${PriceFormatter.formatUsdPrice(usdVal)})" else ""
+                        val fiatSuffix = if (usdVal >= 0.01) {
+                            " (${PriceFormatter.formatDisplayPrice(usdVal, state.displayCurrency, state.usdToDisplayRate)})"
+                        } else {
+                            ""
+                        }
                         VigilConfirmDialog(
                             title = "Claim +$solFormatted SOL rent?",
-                            body = "This closes $count zero-balance token ${if (count == 1) "account" else "accounts"} and returns +$solFormatted SOL$usdSuffix directly to your wallet. Network fee is ~0.000005 SOL.",
+                            body = "This closes $count zero-balance token ${if (count == 1) "account" else "accounts"} and returns +$solFormatted SOL$fiatSuffix directly to your wallet. Network fee is ~0.000005 SOL.",
                             confirmLabel = "Sign & claim",
                             onConfirm = { viewModel.executeReclaimSolRent(this@MainActivity) },
                             onDismiss = viewModel::dismissReclaimRentDialog,
@@ -692,22 +874,83 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // HIGHEST Z-INDEX: Top-Layer Actionable Snackbar (ALWAYS visible above ALL sheets & modals!)
+                    // Top-Layer Actionable Snackbar (visible above all sheets & dialogs)
                     AnimatedVisibility(
-                        visible = state.snackbar != null,
+                        visible = state.snackbar != null && !state.isAppLocked,
                         enter = fadeIn(tween(150)) + slideInVertically(tween(190)) { it / 2 },
                         exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { it / 2 },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
                             .padding(horizontal = 16.dp)
-                            .padding(bottom = if (!showDossier && !state.showBuySheet && !state.showWalletInspectorSheet && !state.showWalletCleanupSheet) 88.dp else 72.dp),
+                            .padding(bottom = if (!anyFullOverlayOpen) 88.dp else 72.dp),
                     ) {
                         state.snackbar?.let { msg ->
                             VigilActionSnackbar(
                                 message = msg,
                                 onAction = viewModel::invokeSnackbarAction,
                                 onDismiss = viewModel::dismissSnackbar,
+                            )
+                        }
+                    }
+
+                    // Skippable 3-Step First-Run Welcome Flow (or replayed from Settings -> About)
+                    AnimatedVisibility(
+                        visible = state.showOnboarding && !state.isAppLocked,
+                        enter = fadeIn(tween(200)),
+                        exit = fadeOut(tween(160)),
+                    ) {
+                        OnboardingScreen(
+                            state = state,
+                            onSelectCurrency = viewModel::setDisplayCurrency,
+                            onSetupAppLock = {
+                                viewModel.completeOnboarding()
+                                viewModel.startPinFlow(PinSetupMode.CREATE)
+                            },
+                            onComplete = viewModel::completeOnboarding,
+                        )
+                    }
+
+                    // Pre-Transaction PIN / Biometric Authorization Overlay
+                    AnimatedVisibility(
+                        visible = state.pendingTxAuthSummary != null && !state.isAppLocked,
+                        enter = fadeIn(tween(160)),
+                        exit = fadeOut(tween(140)),
+                    ) {
+                        state.pendingTxAuthSummary?.let { summary ->
+                            TransactionAuthOverlay(
+                                activity = this@MainActivity,
+                                actionSummary = summary,
+                                biometricEnabled = state.isBiometricEnabled,
+                                initialLockoutRemainingMs = viewModel.currentLockoutRemainingMs(),
+                                onVerifyPin = viewModel::verifyPin,
+                                onAuthenticated = viewModel::onTransactionAuthenticated,
+                                onCancel = viewModel::cancelTransactionAuth,
+                            )
+                        }
+                    }
+
+                    // Full-Screen App Lock Curtain (6-Digit PIN + Biometric)
+                    if (state.isAppLocked) {
+                        if (showSplash) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(VigilPalette.Canvas),
+                            )
+                        } else {
+                            AppLockScreen(
+                                activity = this@MainActivity,
+                                biometricEnabled = state.isBiometricEnabled,
+                                initialLockoutRemainingMs = viewModel.currentLockoutRemainingMs(),
+                                onVerifyPin = { pin ->
+                                    val res = viewModel.verifyPin(pin)
+                                    if (res is AppSecurityStore.PinVerifyResult.Success) {
+                                        viewModel.onPinUnlockSucceeded()
+                                    }
+                                    res
+                                },
+                                onBiometricUnlocked = viewModel::onBiometricUnlocked,
                             )
                         }
                     }
@@ -770,7 +1013,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
+        if (hasFocus && !viewModel.uiState.value.isAppLocked) {
             val clip = runCatching {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()

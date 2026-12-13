@@ -11,13 +11,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -28,13 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.vigilseeker.app.ui.components.VigilEditorialTabs
+import com.vigilseeker.app.ui.components.VigilSubScreenHeader
+import com.vigilseeker.app.ui.components.vigilPressable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -450,12 +451,12 @@ private fun WalletWatchEmptyCard(
 }
 
 /**
- * Scalable ModalBottomSheet directory for managing and filtering 1 to 100+ external watched wallets
- * without stacking a second tab bar on the main Alerts screen.
+ * Dedicated full-screen directory for managing and filtering 1 to 100+ external watched wallets.
+ * Replaces the old ModalBottomSheet popup so vertical LazyColumn scrolling never collides with
+ * bottom-sheet drag gestures.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WatchedWalletsSheet(
+fun WatchedWalletsScreen(
     wallets: List<WatchedWallet>,
     selectedAddress: String?,
     onSelectFilterAddress: (String?) -> Unit,
@@ -465,79 +466,56 @@ internal fun WatchedWalletsSheet(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var directoryQuery by remember { mutableStateOf("") }
+    var filterTabIndex by remember { mutableStateOf(0) }
 
     val cleanQuery = directoryQuery.trim().lowercase(Locale.US)
-    val matchedWallets = remember(wallets, cleanQuery) {
-        if (cleanQuery.isEmpty()) {
-            wallets
-        } else {
-            wallets.filter { w ->
-                w.label.lowercase(Locale.US).contains(cleanQuery) ||
-                    w.address.lowercase(Locale.US).contains(cleanQuery) ||
-                    (w.skrDomain?.lowercase(Locale.US)?.contains(cleanQuery) == true)
+    val matchedWallets = remember(wallets, cleanQuery, filterTabIndex) {
+        wallets
+            .filter { w ->
+                when (filterTabIndex) {
+                    1 -> w.notifyEnabled
+                    2 -> !w.notifyEnabled
+                    else -> true
+                }
             }
-        }
+            .filter { w ->
+                if (cleanQuery.isEmpty()) {
+                    true
+                } else {
+                    w.label.lowercase(Locale.US).contains(cleanQuery) ||
+                        w.address.lowercase(Locale.US).contains(cleanQuery) ||
+                        (w.skrDomain?.lowercase(Locale.US)?.contains(cleanQuery) == true)
+                }
+            }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = VigilPalette.Canvas,
-        dragHandle = null,
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = VigilPalette.Canvas,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(VigilPalette.BorderSubtle),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Watched wallets (${wallets.size})",
-                        color = VigilPalette.InkPrimary,
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 21.sp,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                    Text(
-                        text = "Tap a wallet to filter feed, or toggle push alerts",
-                        color = VigilPalette.InkMuted,
-                        fontSize = 12.sp,
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+            VigilSubScreenHeader(
+                title = "Watched wallets (${wallets.size})",
+                subtitle = "Tap a wallet to filter feed, or manage notifications",
+                onBack = onDismiss,
+                trailing = {
                     Surface(
-                        onClick = {
-                            HapticEngine.pulseTick(ctx)
-                            onDismiss()
-                            onOpenAddWallet()
-                        },
                         shape = RoundedCornerShape(VigilRadius.sm),
                         color = VigilPalette.Volt,
-                        modifier = Modifier.height(48.dp),
+                        modifier = Modifier
+                            .height(44.dp)
+                            .vigilPressable(scaleDown = 0.95f) {
+                                onOpenAddWallet()
+                            },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp),
@@ -558,187 +536,189 @@ internal fun WatchedWalletsSheet(
                             )
                         }
                     }
+                },
+            )
 
-                    Surface(
-                        onClick = {
-                            HapticEngine.pulseTick(ctx)
-                            onDismiss()
-                        },
-                        shape = CircleShape,
-                        color = VigilPalette.SurfaceMid,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = "Close",
-                                tint = VigilPalette.InkSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (wallets.size >= 3) {
-                Surface(
-                    shape = RoundedCornerShape(VigilRadius.sm),
-                    color = VigilPalette.SurfaceLow,
+            Surface(
+                shape = RoundedCornerShape(VigilRadius.sm),
+                color = VigilPalette.SurfaceLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_search),
-                            contentDescription = null,
-                            tint = VigilPalette.InkMuted,
-                            modifier = Modifier.size(16.dp),
+                    Icon(
+                        painter = painterResource(R.drawable.ic_search),
+                        contentDescription = null,
+                        tint = VigilPalette.InkMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (directoryQuery.isEmpty()) {
+                            Text(
+                                text = "Search ${wallets.size} wallets by name or address",
+                                color = VigilPalette.InkMuted,
+                                fontSize = 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = directoryQuery,
+                            onValueChange = { directoryQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = VigilPalette.InkPrimary,
+                                fontSize = 13.5.sp,
+                            ),
+                            cursorBrush = SolidColor(VigilPalette.Volt),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (directoryQuery.isEmpty()) {
-                                Text(
-                                    text = "Search ${wallets.size} wallets by name or address",
-                                    color = VigilPalette.InkMuted,
-                                    fontSize = 13.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            BasicTextField(
-                                value = directoryQuery,
-                                onValueChange = { directoryQuery = it },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    color = VigilPalette.InkPrimary,
-                                    fontSize = 13.5.sp,
-                                ),
-                                cursorBrush = SolidColor(VigilPalette.Volt),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        if (directoryQuery.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .clickable { directoryQuery = "" },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_close),
-                                    contentDescription = "Clear search",
-                                    tint = VigilPalette.InkMuted,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                        }
                     }
-                }
-            }
-
-            // "All watched wallets" reset option
-            if (cleanQuery.isEmpty()) {
-                val allActive = selectedAddress == null
-                Surface(
-                    onClick = {
-                        HapticEngine.pulseTick(ctx)
-                        onSelectFilterAddress(null)
-                        onDismiss()
-                    },
-                    shape = RoundedCornerShape(VigilRadius.md),
-                    color = if (allActive) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 54.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    if (directoryQuery.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable { directoryQuery = "" },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_xray),
-                                contentDescription = null,
-                                tint = if (allActive) VigilPalette.Volt else VigilPalette.InkSecondary,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Text(
-                                text = "All watched wallets (${wallets.size})",
-                                color = if (allActive) VigilPalette.Volt else VigilPalette.InkPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                        if (allActive) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_check_circle),
-                                contentDescription = "Selected",
-                                tint = VigilPalette.Volt,
-                                modifier = Modifier.size(16.dp),
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = "Clear search",
+                                tint = VigilPalette.InkMuted,
+                                modifier = Modifier.size(15.dp),
                             )
                         }
                     }
                 }
             }
 
-            if (matchedWallets.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(VigilRadius.md),
-                    color = VigilPalette.SurfaceLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "No watched wallets match that search",
-                        color = VigilPalette.InkMuted,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 22.dp),
-                    )
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(VigilRadius.md),
-                    color = VigilPalette.SurfaceLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 400.dp),
-                    ) {
-                        itemsIndexed(
-                            items = matchedWallets,
-                            key = { _, w -> "sheet_watch_${w.id}" },
-                        ) { idx, w ->
-                            val isSelected = selectedAddress?.equals(w.address, ignoreCase = true) == true
-                            val ruleSummary = buildString {
-                                append(w.mode.label)
-                                if (w.minUsd > 0.0) {
-                                    append(", ${PriceFormatter.formatCompactUsd(w.minUsd)}+")
-                                }
-                                append(if (w.notifyEnabled) ", Push alerts on" else ", Feed only")
-                            }
+            if (wallets.size >= 2) {
+                val notifyCount = wallets.count { it.notifyEnabled }
+                val mutedCount = wallets.size - notifyCount
+                VigilEditorialTabs(
+                    tabs = listOf(
+                        "All (${wallets.size})",
+                        "Push on ($notifyCount)",
+                        "Feed only ($mutedCount)",
+                    ),
+                    selectedIndex = filterTabIndex,
+                    onSelect = { filterTabIndex = it },
+                    scrollable = false,
+                )
+            }
 
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (cleanQuery.isEmpty() && filterTabIndex == 0 && wallets.isNotEmpty()) {
+                    item(key = "all_watched_wallets_scope") {
+                        val allActive = selectedAddress == null
+                        Surface(
+                            shape = RoundedCornerShape(VigilRadius.md),
+                            color = if (allActive) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 54.dp)
+                                .vigilPressable(scaleDown = 0.98f) {
+                                    onSelectFilterAddress(null)
+                                    onDismiss()
+                                },
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .alpha(if (w.active) 1f else 0.58f)
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_xray),
+                                        contentDescription = null,
+                                        tint = if (allActive) VigilPalette.Volt else VigilPalette.InkSecondary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Text(
+                                        text = "Show all watched wallets (${wallets.size})",
+                                        color = if (allActive) VigilPalette.Volt else VigilPalette.InkPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                    )
+                                }
+                                if (allActive) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_check_circle),
+                                        contentDescription = "Selected",
+                                        tint = VigilPalette.Volt,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (matchedWallets.isEmpty()) {
+                    item(key = "watched_wallets_no_match") {
+                        Surface(
+                            shape = RoundedCornerShape(VigilRadius.md),
+                            color = VigilPalette.SurfaceLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (wallets.isEmpty()) {
+                                    "No external wallets followed yet"
+                                } else {
+                                    "No watched wallets match that filter"
+                                },
+                                color = VigilPalette.InkMuted,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 28.dp),
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = matchedWallets,
+                        key = { _, w -> "dir_watch_${w.id}" },
+                    ) { _, w ->
+                        val isSelected = selectedAddress?.equals(w.address, ignoreCase = true) == true
+                        val ruleSummary = buildString {
+                            append(w.mode.label)
+                            if (w.minUsd > 0.0) {
+                                append(", ${PriceFormatter.formatCompactUsd(w.minUsd)}+")
+                            }
+                            append(if (w.notifyEnabled) ", Push alerts on" else ", Feed only")
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(VigilRadius.md),
+                            color = if (isSelected) VigilPalette.SurfaceMid else VigilPalette.SurfaceLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .alpha(if (w.active) 1f else 0.58f),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
                                     .clickable {
                                         HapticEngine.pulseTick(ctx)
                                         onSelectFilterAddress(w.address)
@@ -750,16 +730,16 @@ internal fun WatchedWalletsSheet(
                             ) {
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Text(
                                             text = w.label,
                                             color = if (isSelected) VigilPalette.Volt else VigilPalette.InkPrimary,
-                                            fontSize = 14.5.sp,
+                                            fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -768,7 +748,7 @@ internal fun WatchedWalletsSheet(
                                             text = PriceFormatter.shortAddress(w.address, 4, 4),
                                             color = VigilPalette.InkMuted,
                                             fontFamily = VigilFonts.Mono,
-                                            fontSize = 11.sp,
+                                            fontSize = 11.5.sp,
                                         )
                                     }
                                     Text(
@@ -784,7 +764,6 @@ internal fun WatchedWalletsSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    // 48dp Push Notification Bell Toggle
                                     Box(
                                         modifier = Modifier
                                             .size(48.dp)
@@ -797,7 +776,7 @@ internal fun WatchedWalletsSheet(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(34.dp)
+                                                .size(36.dp)
                                                 .clip(CircleShape)
                                                 .background(
                                                     if (w.notifyEnabled) VigilPalette.VoltContainer else VigilPalette.SurfaceMid,
@@ -817,21 +796,19 @@ internal fun WatchedWalletsSheet(
                                         }
                                     }
 
-                                    // 48dp Edit / Remove Wallet Settings Trigger
                                     Box(
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(CircleShape)
                                             .clickable {
                                                 HapticEngine.pulseTick(ctx)
-                                                onDismiss()
                                                 onEditWallet(w)
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(34.dp)
+                                                .size(36.dp)
                                                 .clip(CircleShape)
                                                 .background(VigilPalette.SurfaceMid),
                                             contentAlignment = Alignment.Center,
@@ -845,14 +822,6 @@ internal fun WatchedWalletsSheet(
                                         }
                                     }
                                 }
-                            }
-
-                            if (idx < matchedWallets.lastIndex) {
-                                HorizontalDivider(
-                                    color = VigilPalette.Hairline,
-                                    thickness = 0.5.dp,
-                                    modifier = Modifier.padding(horizontal = 14.dp),
-                                )
                             }
                         }
                     }

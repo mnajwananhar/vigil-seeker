@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vigilseeker.app.R
 import com.vigilseeker.app.SnackbarMessage
+import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.data.HolderDistribution
 import com.vigilseeker.app.data.LivePriceTick
 import com.vigilseeker.app.data.RiskLevel
@@ -230,6 +231,8 @@ fun VigilLivePriceText(
     liveTick: LivePriceTick?,
     fontSizeSp: Float = 15f,
     fontWeight: FontWeight = FontWeight.SemiBold,
+    currency: DisplayCurrency = DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
     modifier: Modifier = Modifier,
 ) {
     val displayPrice = liveTick?.priceUsd?.takeIf { it > 0.0 } ?: basePriceUsd
@@ -252,7 +255,7 @@ fun VigilLivePriceText(
     )
 
     Text(
-        text = PriceFormatter.formatUsdPrice(displayPrice),
+        text = PriceFormatter.formatDisplayPrice(displayPrice, currency, usdToFiatRate),
         color = animatedColor,
         fontFamily = VigilFonts.Body,
         fontWeight = fontWeight,
@@ -493,6 +496,9 @@ fun VigilPortfolioHealthGauge(
     highRiskCount: Int,
     totalValueUsd: Double,
     tokenCount: Int,
+    currency: DisplayCurrency = DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
+    masked: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val clamped = healthScore.coerceIn(0, 100)
@@ -564,7 +570,11 @@ fun VigilPortfolioHealthGauge(
                 fontSize = 17.sp,
             )
             Text(
-                text = "${PriceFormatter.formatCompactUsd(totalValueUsd)} across $tokenCount ${if (tokenCount == 1) "asset" else "assets"}",
+                text = if (masked) {
+                    "$tokenCount ${if (tokenCount == 1) "asset" else "assets"} monitored"
+                } else {
+                    "${PriceFormatter.formatCompactDisplay(totalValueUsd, currency, usdToFiatRate)} across $tokenCount ${if (tokenCount == 1) "asset" else "assets"}"
+                },
                 color = VigilPalette.InkSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )

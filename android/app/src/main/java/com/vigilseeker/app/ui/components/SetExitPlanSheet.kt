@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -22,15 +24,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,7 +81,6 @@ private val SL_PRESETS: List<Pair<String, Double?>> = listOf(
  * Strictly scoped to real SPL tokens held in the user's connected Solana wallet.
  * Never allows picking unowned random tokens (that belongs to Price Alerts).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SetExitPlanSheet(
     state: VigilUiState,
@@ -106,7 +104,6 @@ fun SetExitPlanSheet(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val editTarget = state.exitPlanEditTarget
     val initialPreset = state.exitPlanPresetToken
 
@@ -175,65 +172,25 @@ fun SetExitPlanSheet(
         parsedEntryPrice > 0.0 &&
         hasAnyRule
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = VigilPalette.Canvas,
-        dragHandle = null,
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = VigilPalette.Canvas,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(VigilPalette.BorderSubtle),
+            VigilSubScreenHeader(
+                title = if (editTarget != null) "Edit exit plan" else "Self-custody exit plan",
+                subtitle = "Keys stay in your wallet. Sell in 1 tap when hit.",
+                onBack = onDismiss,
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (editTarget != null) "Edit exit plan" else "Self-custody exit plan",
-                        color = VigilPalette.InkPrimary,
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 21.sp,
-                    )
-                    Text(
-                        text = "Keys stay in your wallet. Sell in 1 tap when hit.",
-                        color = VigilPalette.InkMuted,
-                        fontSize = 12.sp,
-                    )
-                }
-                Surface(
-                    onClick = onDismiss,
-                    shape = CircleShape,
-                    color = VigilPalette.SurfaceMid,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = "Close",
-                            tint = VigilPalette.InkSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
 
             when {
                 state.walletAddress == null -> {

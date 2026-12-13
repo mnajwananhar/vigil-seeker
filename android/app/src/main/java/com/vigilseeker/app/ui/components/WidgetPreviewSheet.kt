@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,13 +32,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +74,6 @@ import kotlin.math.abs
  * 1. Wallet portfolio (mirrors live connected wallet net worth, 24h delta, and top held tokens)
  * 2. Watched tokens (mirrors up to 4 user-selected Solana tokens with inline search & quick-pin)
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WidgetPreviewSheet(
     state: VigilUiState,
@@ -91,7 +89,6 @@ fun WidgetPreviewSheet(
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
     val hasPinnedWidget = remember(state.showWidgetPreviewSheet) {
@@ -200,78 +197,35 @@ fun WidgetPreviewSheet(
         }.take(10)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = VigilPalette.Canvas,
-        dragHandle = null,
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = VigilPalette.Canvas,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(VigilPalette.BorderSubtle),
+            VigilSubScreenHeader(
+                title = "Home screen widget",
+                subtitle = "Live portfolio balance or up to 4 watched Solana tokens",
+                onBack = onDismiss,
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Home screen widget",
-                    color = VigilPalette.InkPrimary,
-                    fontFamily = VigilFonts.Display,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Surface(
-                    onClick = onDismiss,
-                    shape = CircleShape,
-                    color = VigilPalette.SurfaceMid,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = "Close widget configuration",
-                            tint = VigilPalette.InkSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
-
-            // Borderless Underlined Editorial Mode Selector (Zero 50/50 Boxed Pill Slop)
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                ) {
-                    WidgetModeUnderlineItem(
-                        label = "Wallet portfolio",
-                        active = effectivePortfolioTab,
-                        onClick = { onSelectMode(WidgetDisplayMode.PORTFOLIO) },
-                    )
-                    WidgetModeUnderlineItem(
-                        label = "Watched tokens",
-                        active = !effectivePortfolioTab,
-                        onClick = { onSelectMode(WidgetDisplayMode.WATCHLIST) },
-                    )
-                }
-                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
-            }
+            // Smooth Spring-Sliding Editorial Mode Selector
+            VigilEditorialTabs(
+                tabs = listOf("Wallet portfolio", "Watched tokens"),
+                selectedIndex = if (effectivePortfolioTab) 0 else 1,
+                onSelect = { idx ->
+                    onSelectMode(if (idx == 0) WidgetDisplayMode.PORTFOLIO else WidgetDisplayMode.WATCHLIST)
+                },
+                scrollable = false,
+            )
 
             // Live Compose Preview Mirroring widget_vigil_home.xml with Real Data
             Box(
@@ -358,9 +312,9 @@ fun WidgetPreviewSheet(
                                 val deltaPct = xray?.change24hPct ?: 0.0
                                 val deltaUsd = xray?.change24hUsd ?: 0.0
                                 val isUp = deltaPct >= 0.0
-                                val signedUsd = if (abs(deltaUsd) >= 0.01) {
+                                val signedFiat = if (!state.hideBalances && abs(deltaUsd) >= 0.01) {
                                     val p = if (deltaUsd >= 0.0) "+" else "-"
-                                    " ($p${PriceFormatter.formatCompactUsd(abs(deltaUsd))})"
+                                    " ($p${PriceFormatter.formatCompactDisplay(abs(deltaUsd), state.displayCurrency, state.usdToDisplayRate)})"
                                 } else {
                                     ""
                                 }
@@ -368,7 +322,12 @@ fun WidgetPreviewSheet(
                                 Spacer(Modifier.height(6.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = PriceFormatter.formatUsdPrice(totalUsd),
+                                        text = PriceFormatter.formatDisplayPrice(
+                                            usdPrice = totalUsd,
+                                            currency = state.displayCurrency,
+                                            usdToFiatRate = state.usdToDisplayRate,
+                                            masked = state.hideBalances,
+                                        ),
                                         color = VigilPalette.InkPrimary,
                                         fontFamily = VigilFonts.Display,
                                         fontSize = 21.sp,
@@ -382,7 +341,7 @@ fun WidgetPreviewSheet(
                                             .padding(horizontal = 7.dp, vertical = 2.dp),
                                     ) {
                                         Text(
-                                            text = "${PriceFormatter.formatSignedPct(deltaPct)}$signedUsd",
+                                            text = "${PriceFormatter.formatSignedPct(deltaPct)}$signedFiat",
                                             color = if (isUp) VigilPalette.Safe else VigilPalette.Danger,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
@@ -412,9 +371,18 @@ fun WidgetPreviewSheet(
                                         heldRows.forEach { h ->
                                             WidgetPreviewRow(
                                                 symbol = h.symbol,
-                                                subtitle = "${PriceFormatter.formatTokenQty(h.balance)} ${h.symbol}",
+                                                subtitle = if (state.hideBalances) {
+                                                    "${PriceFormatter.MASKED_SHORT} ${h.symbol}"
+                                                } else {
+                                                    "${PriceFormatter.formatTokenQty(h.balance)} ${h.symbol}"
+                                                },
                                                 imageUrl = h.imageUrl,
-                                                primaryRight = PriceFormatter.formatUsdPrice(h.valueUsd),
+                                                primaryRight = PriceFormatter.formatDisplayPrice(
+                                                    usdPrice = h.valueUsd,
+                                                    currency = state.displayCurrency,
+                                                    usdToFiatRate = state.usdToDisplayRate,
+                                                    masked = state.hideBalances,
+                                                ),
                                                 deltaPct = h.priceChange24h,
                                             )
                                         }
@@ -438,7 +406,11 @@ fun WidgetPreviewSheet(
                                             subtitle = entry.name,
                                             imageUrl = entry.imageUrl,
                                             primaryRight = if (entry.priceUsd > 0.0) {
-                                                PriceFormatter.formatUsdPrice(entry.priceUsd)
+                                                PriceFormatter.formatDisplayPrice(
+                                                    usdPrice = entry.priceUsd,
+                                                    currency = state.displayCurrency,
+                                                    usdToFiatRate = state.usdToDisplayRate,
+                                                )
                                             } else {
                                                 "--"
                                             },
@@ -881,38 +853,6 @@ fun WidgetPreviewSheet(
             }
             Spacer(Modifier.height(4.dp))
         }
-    }
-}
-
-@Composable
-private fun WidgetModeUnderlineItem(
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Bottom,
-        modifier = Modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(VigilRadius.xs))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 2.dp),
-    ) {
-        Text(
-            text = label,
-            color = if (active) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-            fontSize = 14.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-        )
-        Spacer(Modifier.height(8.dp))
-        Box(
-            modifier = Modifier
-                .width(if (active) 36.dp else 0.dp)
-                .height(2.5.dp)
-                .clip(CircleShape)
-                .background(VigilPalette.Volt),
-        )
     }
 }
 

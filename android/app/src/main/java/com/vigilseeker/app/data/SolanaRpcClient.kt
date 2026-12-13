@@ -13,6 +13,7 @@ import java.math.BigDecimal
 import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import kotlin.math.abs
 
 /**
@@ -233,6 +234,198 @@ class SolanaRpcClient {
             out.write(memoBytes)
 
             return out.toByteArray()
+        }
+
+        const val ASSOCIATED_TOKEN_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        const val TOKEN_IX_TRANSFER_CHECKED: Int = 12
+        const val ATA_RENT_LAMPORTS_ESTIMATE = 2_039_280L
+
+        private val ED25519_P: BigInteger = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19))
+        private val ED25519_D: BigInteger = BigInteger.valueOf(-121665)
+            .multiply(BigInteger.valueOf(121666).modInverse(ED25519_P))
+            .mod(ED25519_P)
+        private val ED25519_EULER_EXP: BigInteger = ED25519_P.subtract(BigInteger.ONE).shiftRight(1)
+
+        internal data class TxAcct(val pubkey: String, val isSigner: Boolean, val isWritable: Boolean)
+
+        internal class TxIx(val programId: String, val accounts: List<TxAcct>, val data: ByteArray)
+
+        /**
+         * Exact RFC 8032 Ed25519 point-decompression validity test. A 32-byte value is on the curve
+         * iff x^2 = (y^2 - 1) / (d*y^2 + 1) is a quadratic residue (or zero) in GF(2^255 - 19).
+         */
+        internal fun isOnEd25519Curve(bytes32: ByteArray): Boolean {
+            if (bytes32.size != 32) return false
+            val le = bytes32.copyOf()
+            val signBit = (le[31].toInt() ushr 7) and 1
+            le[31] = (le[31].toInt() and 0x7F).toByte()
+            val be = le.reversedArray()
+            val y = BigInteger(1, be)
+            if (y >= ED25519_P) return false
+            val y2 = y.multiply(y).mod(ED25519_P)
+            val u = y2.subtract(BigInteger.ONE).mod(ED25519_P)
+            val v = ED25519_D.multiply(y2).add(BigInteger.ONE).mod(ED25519_P)
+            if (v.signum() == 0) return false
+            val ratio = u.multiply(v.modInverse(ED25519_P)).mod(ED25519_P)
+            if (ratio.signum() == 0) return signBit == 0
+            return ratio.modPow(ED25519_EULER_EXP, ED25519_P) == BigInteger.ONE
+        }
+
+        internal fun findProgramAddress(seeds: List<ByteArray>, programId: ByteArray): Pair<ByteArray, Int> {
+            val marker = "ProgramDerivedAddress".encodeToByteArray()
+            for (bump in 255 downTo 0) {
+                val md = MessageDigest.getInstance("SHA-256")
+                seeds.forEach { md.update(it) }
+                md.update(byteArrayOf(bump.toByte()))
+                md.update(programId)
+                md.update(marker)
+                val hash = md.digest()
+                if (!isOnEd25519Curve(hash)) return hash to bump
+            }
+            throw IllegalStateException("Unable to derive program address")
+        }
+
+        /** Derives the canonical Associated Token Account for [ownerBase58] and [mintBase58] under [tokenProgramBase58]. */
+        fun findAssociatedTokenAddress(
+            ownerBase58: String,
+            mintBase58: String,
+            tokenProgramBase58: String = SPL_TOKEN_PROGRAM_ID,
+        ): String {
+            val owner = Base58.decode(ownerBase58.trim())
+            val mint = Base58.decode(mintBase58.trim())
+            val tokenProgram = Base58.decode(tokenProgramBase58.trim())
+            require(owner.size == 32 && mint.size == 32 && tokenProgram.size == 32) { "Invalid ATA seed length" }
+            val ataProgram = Base58.decode(ASSOCIATED_TOKEN_PROGRAM_ID)
+            val (pda, _) = findProgramAddress(listOf(owner, tokenProgram, mint), ataProgram)
+            return Base58.encodeToString(pda)
+        }
+
+        /**
+         * Compiles an unsigned legacy transaction with strict Solana account ordering:
+         * writable signers, readonly signers, writable non-signers, readonly non-signers.
+         * Slot 0 is always [feePayer]; every required signer slot is zero-filled for the wallet to sign.
+         */
+        internal fun compileLegacyUnsignedTransaction(
+            feePayer: String,
+            recentBlockhashBase58: String,
+            instructions: List<TxIx>,
+        ): ByteArray {
+            val blockhash = Base58.decode(recentBlockhashBase58.trim())
+            require(blockhash.size == 32) { "Invalid blockhash length" }
+            val flags = LinkedHashMap<String, BooleanArray>()
+            fun touch(key: String, signer: Boolean, writable: Boolean) {
+                val cur = flags.getOrPut(key) { booleanArrayOf(false, false) }
+                cur[0] = cur[0] || signer
+                cur[1] = cur[1] || writable
+            }
+            touch(feePayer, true, true)
+            instructions.forEach { ix ->
+                ix.accounts.forEach { touch(it.pubkey, it.isSigner, it.isWritable) }
+                touch(ix.programId, false, false)
+            }
+            val keys = flags.keys.toList()
+            val signerWritable = keys.filter { flags.getValue(it)[0] && flags.getValue(it)[1] }
+            val signerReadonly = keys.filter { flags.getValue(it)[0] && !flags.getValue(it)[1] }
+            val plainWritable = keys.filter { !flags.getValue(it)[0] && flags.getValue(it)[1] }
+            val plainReadonly = keys.filter { !flags.getValue(it)[0] && !flags.getValue(it)[1] }
+            val ordered = signerWritable + signerReadonly + plainWritable + plainReadonly
+            check(ordered.first() == feePayer) { "Fee payer must be account 0" }
+            val indexOf = HashMap<String, Int>(ordered.size)
+            ordered.forEachIndexed { i, k -> indexOf[k] = i }
+            val numSigners = signerWritable.size + signerReadonly.size
+
+            val out = ByteArrayOutputStream()
+            writeCompactU16(out, numSigners)
+            repeat(numSigners) { out.write(ByteArray(64)) }
+            out.write(numSigners)
+            out.write(signerReadonly.size)
+            out.write(plainReadonly.size)
+            writeCompactU16(out, ordered.size)
+            ordered.forEach { k ->
+                val decoded = Base58.decode(k)
+                require(decoded.size == 32) { "Invalid account key: $k" }
+                out.write(decoded)
+            }
+            out.write(blockhash)
+            writeCompactU16(out, instructions.size)
+            instructions.forEach { ix ->
+                out.write(indexOf.getValue(ix.programId))
+                writeCompactU16(out, ix.accounts.size)
+                ix.accounts.forEach { out.write(indexOf.getValue(it.pubkey)) }
+                writeCompactU16(out, ix.data.size)
+                out.write(ix.data)
+            }
+            val serialized = out.toByteArray()
+            check(serialized.size <= SOLANA_MAX_PACKET_BYTES) {
+                "Transaction exceeds Solana 1232-byte limit (${serialized.size} bytes)"
+            }
+            return serialized
+        }
+
+        /**
+         * Builds an unsigned legacy transfer of an SPL or Token-2022 asset using `TransferChecked` (opcode 12),
+         * optionally preceded by `AssociatedTokenProgram::CreateIdempotent` so first-time recipients can receive.
+         * [mintBase58] must be the exact on-chain mint (Devnet mirror mint on Devnet).
+         */
+        fun buildSplTokenTransferTransaction(
+            senderBase58: String,
+            recipientOwnerBase58: String,
+            mintBase58: String,
+            sourceTokenAccountBase58: String,
+            tokenProgramBase58: String,
+            rawAmount: BigInteger,
+            decimals: Int,
+            createRecipientAta: Boolean,
+            recentBlockhashBase58: String,
+            memoText: String? = null,
+        ): ByteArray {
+            require(rawAmount.signum() > 0) { "Transfer amount must be positive" }
+            require(rawAmount.bitLength() <= 64) { "Amount exceeds u64" }
+            require(decimals in 0..255) { "Invalid token decimals" }
+            require(tokenProgramBase58 == SPL_TOKEN_PROGRAM_ID || tokenProgramBase58 == TOKEN_2022_PROGRAM_ID) {
+                "Unsupported token program"
+            }
+            val recipientAta = findAssociatedTokenAddress(recipientOwnerBase58, mintBase58, tokenProgramBase58)
+            val ixs = ArrayList<TxIx>(3)
+            if (createRecipientAta) {
+                ixs += TxIx(
+                    programId = ASSOCIATED_TOKEN_PROGRAM_ID,
+                    accounts = listOf(
+                        TxAcct(senderBase58, isSigner = true, isWritable = true),
+                        TxAcct(recipientAta, isSigner = false, isWritable = true),
+                        TxAcct(recipientOwnerBase58, isSigner = false, isWritable = false),
+                        TxAcct(mintBase58, isSigner = false, isWritable = false),
+                        TxAcct(SYSTEM_PROGRAM_ID, isSigner = false, isWritable = false),
+                        TxAcct(tokenProgramBase58, isSigner = false, isWritable = false),
+                    ),
+                    data = byteArrayOf(1),
+                )
+            }
+            val data = ByteArray(10)
+            data[0] = TOKEN_IX_TRANSFER_CHECKED.toByte()
+            val amountLe = rawAmount.toByteArray().reversedArray()
+            for (i in 0 until 8) {
+                data[1 + i] = if (i < amountLe.size) amountLe[i] else 0
+            }
+            data[9] = decimals.toByte()
+            ixs += TxIx(
+                programId = tokenProgramBase58,
+                accounts = listOf(
+                    TxAcct(sourceTokenAccountBase58, isSigner = false, isWritable = true),
+                    TxAcct(mintBase58, isSigner = false, isWritable = false),
+                    TxAcct(recipientAta, isSigner = false, isWritable = true),
+                    TxAcct(senderBase58, isSigner = true, isWritable = false),
+                ),
+                data = data,
+            )
+            if (!memoText.isNullOrBlank()) {
+                ixs += TxIx(
+                    programId = MEMO_PROGRAM_ID,
+                    accounts = listOf(TxAcct(senderBase58, isSigner = true, isWritable = false)),
+                    data = memoText.encodeToByteArray(),
+                )
+            }
+            return compileLegacyUnsignedTransaction(senderBase58, recentBlockhashBase58, ixs)
         }
 
         internal fun writeCompactU16(out: ByteArrayOutputStream, value: Int) {
@@ -558,6 +751,75 @@ class SolanaRpcClient {
             }
             return serialized
         }
+    }
+
+    data class SenderSplAccount(
+        val tokenAccount: String,
+        val onChainMint: String,
+        val canonicalMint: String,
+        val tokenProgramId: String,
+        val decimals: Int,
+        val rawAmount: BigInteger,
+    ) {
+        val uiAmount: Double
+            get() = BigDecimal(rawAmount).movePointLeft(decimals.coerceIn(0, 30)).toDouble()
+    }
+
+    /**
+     * Finds the sender's funded token account for [targetMint] across SPL Token and Token-2022.
+     * On Devnet the target is a canonical Mainnet mint, so each on-chain mint is first decoded through
+     * its VIGIL Devnet Mirror mapping before matching.
+     */
+    suspend fun resolveSenderSplAccount(
+        owner: String,
+        targetMint: String,
+        rpcUrl: String,
+        isDevnet: Boolean,
+    ): SenderSplAccount? = withContext(Dispatchers.IO) {
+        val candidates = ArrayList<SenderSplAccount>()
+        val rawRows = ArrayList<Triple<String, String, JSONObject>>()
+        for (programId in listOf(SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID)) {
+            val filter = JSONObject().put("programId", programId)
+            val cfg = JSONObject().put("encoding", "jsonParsed")
+            val res = rpcPost(rpcUrl, "getTokenAccountsByOwner", JSONArray().put(owner.trim()).put(filter).put(cfg))
+            val value = res.optJSONObject("result")?.optJSONArray("value") ?: continue
+            for (i in 0 until value.length()) {
+                val wrapper = value.optJSONObject(i) ?: continue
+                val info = wrapper.optJSONObject("account")?.optJSONObject("data")
+                    ?.optJSONObject("parsed")?.optJSONObject("info") ?: continue
+                rawRows += Triple(wrapper.optString("pubkey"), programId, info)
+            }
+        }
+        val mirrorMap = if (isDevnet) {
+            resolveDevnetMirrorMints(rawRows.map { it.third.optString("mint") }, rpcUrl)
+        } else {
+            emptyMap()
+        }
+        for ((pubkey, programId, info) in rawRows) {
+            if (!info.optString("state", "initialized").equals("initialized", ignoreCase = true)) continue
+            val onChainMint = info.optString("mint").trim()
+            val canonical = mirrorMap[onChainMint] ?: onChainMint
+            if (canonical != targetMint && onChainMint != targetMint) continue
+            val tokenAmount = info.optJSONObject("tokenAmount") ?: continue
+            val raw = tokenAmount.optString("amount", "0").toBigIntegerOrNull() ?: BigInteger.ZERO
+            if (raw.signum() <= 0) continue
+            candidates += SenderSplAccount(
+                tokenAccount = pubkey,
+                onChainMint = onChainMint,
+                canonicalMint = canonical,
+                tokenProgramId = programId,
+                decimals = tokenAmount.optInt("decimals", 0),
+                rawAmount = raw,
+            )
+        }
+        candidates.maxByOrNull { it.rawAmount }
+    }
+
+    suspend fun accountExists(address: String, rpcUrl: String): Boolean = withContext(Dispatchers.IO) {
+        val cfg = JSONObject().put("encoding", "base64").put("commitment", "confirmed")
+        val res = rpcPost(rpcUrl, "getAccountInfo", JSONArray().put(address.trim()).put(cfg))
+        val value = res.optJSONObject("result")?.opt("value")
+        value != null && value != JSONObject.NULL
     }
 
     suspend fun getSolBalance(address: String, rpcUrl: String = DEVNET_RPC): Double =

@@ -810,3 +810,106 @@ data class CachedWalletWidgetSnapshot(
     val holdings: List<WidgetTokenEntry>,
     val updatedAtMs: Long,
 )
+
+/**
+ * Full-screen pushed navigation routes replacing cramped, nested ModalBottomSheet popups.
+ */
+enum class VigilSubScreen {
+    SETTINGS_HUB,
+    SETTINGS_SECURITY,
+    SETTINGS_DISPLAY,
+    SETTINGS_ADDRESS_BOOK,
+    SETTINGS_WIDGET_ALERTS,
+    SETTINGS_NETWORK,
+    SETTINGS_ABOUT,
+    PIN_SETUP,
+    WIDGET_CONFIG,
+    WATCHED_WALLETS,
+    ADD_WATCHED_WALLET,
+    SET_ALERT,
+    SET_EXIT_PLAN,
+    SEND_FLOW,
+    RECEIVE_FLOW,
+}
+
+enum class PinSetupMode {
+    CREATE,
+    CHANGE,
+    DISABLE,
+}
+
+enum class AutoLockTimeout(val millis: Long, val label: String) {
+    IMMEDIATELY(0L, "Immediately"),
+    SECONDS_30(30_000L, "After 30 seconds"),
+    MINUTE_1(60_000L, "After 1 minute"),
+    MINUTES_5(300_000L, "After 5 minutes");
+
+    companion object {
+        fun fromMillis(ms: Long): AutoLockTimeout =
+            entries.firstOrNull { it.millis == ms } ?: SECONDS_30
+    }
+}
+
+enum class DisplayCurrency(
+    val code: String,
+    val symbol: String,
+    val fullName: String,
+    val zeroDecimal: Boolean = false,
+) {
+    USD("USD", "$", "US Dollar"),
+    IDR("IDR", "Rp ", "Indonesian Rupiah", zeroDecimal = true),
+    EUR("EUR", "€", "Euro"),
+    SGD("SGD", "S$", "Singapore Dollar"),
+    JPY("JPY", "¥", "Japanese Yen", zeroDecimal = true),
+    GBP("GBP", "£", "British Pound");
+
+    companion object {
+        fun fromCode(raw: String?): DisplayCurrency =
+            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: USD
+    }
+}
+
+@Immutable
+data class AddressBookContact(
+    val id: String,
+    val name: String,
+    val addressOrDomain: String,
+    val resolvedAddress: String? = null,
+    val note: String = "",
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val lastUsedAtMs: Long = 0L,
+)
+
+@Immutable
+data class SendAssetOption(
+    val mint: String,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String?,
+    val balance: Double,
+    val priceUsd: Double,
+    val isNativeSol: Boolean,
+) {
+    val valueUsd: Double
+        get() = balance * priceUsd
+}
+
+@Immutable
+data class SendTransferReceipt(
+    val assetSymbol: String,
+    val assetName: String,
+    val assetImageUrl: String?,
+    val isNativeSol: Boolean,
+    val tokenAmount: Double,
+    val fiatFormatted: String,
+    val recipientLabel: String,
+    val recipientAddress: String,
+    val memo: String,
+    val feeSummary: String,
+    val cluster: String,
+    val signatureBase58: String,
+    val explorerUrl: String,
+    val status: String,
+    val isConfirmed: Boolean,
+)
+

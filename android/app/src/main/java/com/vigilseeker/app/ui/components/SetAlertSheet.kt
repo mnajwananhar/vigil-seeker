@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,14 +26,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,7 +71,6 @@ import java.util.Locale
  * - Clean borderless tonal threshold well with live delta %, presets, segmented frequency,
  *   plain-English sentence, inline validation, and imePadding().
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SetAlertSheet(
     state: VigilUiState,
@@ -93,7 +91,6 @@ fun SetAlertSheet(
 ) {
     val ctx = LocalContext.current
     val editTarget = state.alertSheetEditTarget
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var selectedToken by remember(editTarget?.id, state.alertSheetPresetToken?.tokenAddress) {
         mutableStateOf(
@@ -135,60 +132,25 @@ fun SetAlertSheet(
     val parsedThreshold = thresholdText.trim().replace(",", ".").toDoubleOrNull()
     val isPriceMode = condition == GuardCondition.PRICE_BELOW || condition == GuardCondition.PRICE_ABOVE
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = VigilPalette.Canvas,
-        dragHandle = null,
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = VigilPalette.Canvas,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp),
         ) {
-            // Subtle Drag Handle
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(VigilPalette.BorderSubtle),
+            VigilSubScreenHeader(
+                title = if (editTarget != null) "Edit price alert" else "New price alert",
+                subtitle = "Live CoinGecko price, liquidity, and sell-spike monitoring",
+                onBack = onDismiss,
             )
-
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = if (editTarget != null) "Edit alert" else "New alert",
-                    color = VigilPalette.InkPrimary,
-                    fontFamily = VigilFonts.Display,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
-                )
-                Surface(
-                    onClick = onDismiss,
-                    shape = CircleShape,
-                    color = VigilPalette.SurfaceMid,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = "Close",
-                            tint = VigilPalette.InkSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
 
             // Borderless Selected Token Bar
             Surface(
@@ -379,7 +341,7 @@ fun SetAlertSheet(
                 )
             }
 
-            // Underlined Editorial Condition Tabs (matches Markets & Token Detail language)
+            // Smooth Spring-Sliding Editorial Condition Tabs
             val conditionTabs = listOf(
                 GuardCondition.PRICE_BELOW to "Below",
                 GuardCondition.PRICE_ABOVE to "Above",
@@ -387,44 +349,16 @@ fun SetAlertSheet(
                 GuardCondition.LIQUIDITY_DROP to "Liquidity",
                 GuardCondition.WHALE_SELL_SPIKE to "Whale",
             )
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    conditionTabs.forEach { (mode, label) ->
-                        val active = condition == mode
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clickable {
-                                    HapticEngine.pulseTick(ctx)
-                                    condition = mode
-                                    validationError = null
-                                }
-                                .padding(top = 4.dp),
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-                                fontSize = 14.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(bottom = 8.dp),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(if (active) 28.dp else 0.dp)
-                                    .height(2.5.dp)
-                                    .clip(CircleShape)
-                                    .background(if (active) VigilPalette.Volt else VigilPalette.Canvas),
-                            )
-                        }
-                    }
-                }
-                HorizontalDivider(thickness = 0.5.dp, color = VigilPalette.Hairline)
-            }
+            val selectedCondIndex = conditionTabs.indexOfFirst { it.first == condition }.coerceAtLeast(0)
+            VigilEditorialTabs(
+                tabs = conditionTabs.map { it.second },
+                selectedIndex = selectedCondIndex,
+                onSelect = { idx ->
+                    condition = conditionTabs[idx].first
+                    validationError = null
+                },
+                spacing = 18.dp,
+            )
 
             // Borderless Tonal Target Input Well
             val fieldLabel = when (condition) {

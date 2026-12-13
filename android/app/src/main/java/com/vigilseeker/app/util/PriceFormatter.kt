@@ -1,5 +1,6 @@
 package com.vigilseeker.app.util
 
+import com.vigilseeker.app.data.DisplayCurrency
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -17,6 +18,9 @@ import kotlin.math.abs
  * - Local device timezone & human relative timestamps (never raw UTC strings)
  */
 object PriceFormatter {
+    const val MASKED_BALANCE = "••••••"
+    const val MASKED_SHORT = "••••"
+
     private val SUBSCRIPT_DIGITS = charArrayOf('₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉')
 
     private fun toSubscript(n: Int): String =
@@ -24,6 +28,82 @@ object PriceFormatter {
             val idx = ch - '0'
             if (idx in 0..9) SUBSCRIPT_DIGITS[idx] else ch
         }.joinToString("")
+
+    private fun formatSubCentWithPrefix(prefix: String, value: Double): String {
+        val plain = BigDecimal.valueOf(value)
+            .setScale(12, RoundingMode.HALF_UP)
+            .toPlainString()
+        val dotIdx = plain.indexOf('.')
+        if (dotIdx < 0) return "${prefix}0"
+        val frac = plain.substring(dotIdx + 1)
+        var leadingZeros = 0
+        while (leadingZeros < frac.length && frac[leadingZeros] == '0') {
+            leadingZeros++
+        }
+        val sig = frac.drop(leadingZeros).take(4).trimEnd('0').ifEmpty { "0" }
+        return if (leadingZeros >= 4) {
+            "${prefix}0.0${toSubscript(leadingZeros)}$sig"
+        } else {
+            "${prefix}0.${frac.take(leadingZeros + 3)}"
+        }
+    }
+
+    fun formatDisplayPrice(
+        usdPrice: Double,
+        currency: DisplayCurrency = DisplayCurrency.USD,
+        usdToFiatRate: Double = 1.0,
+        masked: Boolean = false,
+    ): String {
+        if (masked) return MASKED_BALANCE
+        if (currency == DisplayCurrency.USD) return formatUsdPrice(usdPrice)
+        val safeRate = if (usdToFiatRate.isFinite() && usdToFiatRate > 0.0) usdToFiatRate else 1.0
+        val value = usdPrice * safeRate
+        if (!value.isFinite() || value <= 0.0) {
+            return if (currency.zeroDecimal) "${currency.symbol}0" else "${currency.symbol}0.00"
+        }
+        val p = currency.symbol
+        return if (currency.zeroDecimal) {
+            when {
+                value >= 10.0 -> {
+                    val locale = if (currency == DisplayCurrency.IDR) Locale("id", "ID") else Locale.JAPAN
+                    "$p${NumberFormat.getIntegerInstance(locale).format(value.toLong())}"
+                }
+                value >= 0.1 -> String.format(Locale.US, "%s%.2f", p, value)
+                value >= 0.001 -> String.format(Locale.US, "%s%.4f", p, value)
+                else -> formatSubCentWithPrefix(p, value)
+            }
+        } else {
+            when {
+                value >= 1_000.0 -> String.format(Locale.US, "%s%,.2f", p, value)
+                value >= 1.0 -> String.format(Locale.US, "%s%.2f", p, value)
+                value >= 0.01 -> String.format(Locale.US, "%s%.4f", p, value)
+                value >= 0.0001 -> String.format(Locale.US, "%s%.6f", p, value)
+                else -> formatSubCentWithPrefix(p, value)
+            }
+        }
+    }
+
+    fun formatCompactDisplay(
+        usdValue: Double,
+        currency: DisplayCurrency = DisplayCurrency.USD,
+        usdToFiatRate: Double = 1.0,
+        masked: Boolean = false,
+    ): String {
+        if (masked) return MASKED_SHORT
+        if (currency == DisplayCurrency.USD) return formatCompactUsd(usdValue)
+        val safeRate = if (usdToFiatRate.isFinite() && usdToFiatRate > 0.0) usdToFiatRate else 1.0
+        val value = usdValue * safeRate
+        val p = currency.symbol
+        if (!value.isFinite() || value <= 0.0) return "${p}0"
+        return when {
+            value >= 1_000_000_000_000.0 -> String.format(Locale.US, "%s%.2fT", p, value / 1_000_000_000_000.0)
+            value >= 1_000_000_000.0 -> String.format(Locale.US, "%s%.2fB", p, value / 1_000_000_000.0)
+            value >= 1_000_000.0 -> String.format(Locale.US, "%s%.2fM", p, value / 1_000_000.0)
+            value >= 1_000.0 -> String.format(Locale.US, "%s%.1fK", p, value / 1_000.0)
+            currency.zeroDecimal -> String.format(Locale.US, "%s%.0f", p, value)
+            else -> String.format(Locale.US, "%s%.2f", p, value)
+        }
+    }
 
     fun formatUsdPrice(price: Double): String {
         if (!price.isFinite() || price <= 0.0) return "$0.00"

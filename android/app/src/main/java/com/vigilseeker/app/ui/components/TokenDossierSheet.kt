@@ -69,6 +69,7 @@ import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilViewModel
 import com.vigilseeker.app.data.ChartTimeframe
 import com.vigilseeker.app.data.CryptoNewsArticle
+import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.data.ExitPlan
 import com.vigilseeker.app.data.LivePriceTick
 import com.vigilseeker.app.data.OhlcvPoint
@@ -122,6 +123,8 @@ fun TokenDossierSheet(
     activeExitPlan: ExitPlan? = null,
     watchedAddressesLower: Set<String> = emptySet(),
     ownWalletAddressLower: String? = null,
+    displayCurrency: DisplayCurrency = DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
     isLoading: Boolean,
     error: String?,
     detectedAsWallet: Boolean,
@@ -460,7 +463,11 @@ fun TokenDossierSheet(
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (scrubbedPoint != null) {
                                     Text(
-                                        text = PriceFormatter.formatUsdPrice(scrubbedPoint!!.closeUsd),
+                                        text = PriceFormatter.formatDisplayPrice(
+                                            scrubbedPoint!!.closeUsd,
+                                            displayCurrency,
+                                            usdToFiatRate,
+                                        ),
                                         color = VigilPalette.InkPrimary,
                                         style = MaterialTheme.typography.displayMedium,
                                     )
@@ -476,6 +483,8 @@ fun TokenDossierSheet(
                                         liveTick = liveTick,
                                         fontSizeSp = 32f,
                                         fontWeight = FontWeight.Bold,
+                                        currency = displayCurrency,
+                                        usdToFiatRate = usdToFiatRate,
                                     )
                                     val isUp = change24h >= 0.0
                                     val deltaTone = if (isUp) VigilPalette.Safe else VigilPalette.Danger
@@ -512,7 +521,7 @@ fun TokenDossierSheet(
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(text = "Market cap", color = VigilPalette.InkMuted, fontSize = 11.sp)
                                     Text(
-                                        text = PriceFormatter.formatCompactUsd(fdvUsd),
+                                        text = PriceFormatter.formatCompactDisplay(fdvUsd, displayCurrency, usdToFiatRate),
                                         color = VigilPalette.InkPrimary,
                                         fontFamily = VigilFonts.Display,
                                         fontWeight = FontWeight.Bold,
@@ -737,43 +746,14 @@ fun TokenDossierSheet(
                             }
                         }
 
-                        // 6. Clean Underlined Editorial Sub-Tabs (Safety | Holders | Trades) — Birdeye / Jupiter craft
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                            ) {
-                                DossierSubTab.entries.forEach { tab ->
-                                    val active = subTab == tab
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(VigilRadius.xs))
-                                            .clickable {
-                                                HapticEngine.pulseTick(ctx)
-                                                subTab = tab
-                                            }
-                                            .padding(vertical = 6.dp),
-                                    ) {
-                                        Text(
-                                            text = tab.label,
-                                            color = if (active) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        )
-                                        Spacer(Modifier.height(6.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .width(if (active) 28.dp else 0.dp)
-                                                .height(2.5.dp)
-                                                .clip(CircleShape)
-                                                .background(VigilPalette.Volt),
-                                        )
-                                    }
-                                }
-                            }
-                            HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
-                        }
+                        // 6. Smooth Spring-Sliding Editorial Sub-Tabs (Safety | Holders | Trades | News)
+                        VigilEditorialTabs(
+                            tabs = DossierSubTab.entries.map { it.label },
+                            selectedIndex = DossierSubTab.entries.indexOf(subTab).coerceAtLeast(0),
+                            onSelect = { idx -> subTab = DossierSubTab.entries[idx] },
+                            scrollable = false,
+                            spacing = 24.dp,
+                        )
 
                         // 7. Sub-Tab Content
                         when (subTab) {

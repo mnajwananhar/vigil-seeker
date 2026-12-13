@@ -76,6 +76,7 @@ import com.vigilseeker.app.MarketSort
 import com.vigilseeker.app.R
 import com.vigilseeker.app.RiskFilter
 import com.vigilseeker.app.VigilUiState
+import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.data.FeedTab
 import com.vigilseeker.app.data.LivePriceTick
 import com.vigilseeker.app.data.NewsScope
@@ -88,6 +89,7 @@ import com.vigilseeker.app.ui.components.CoinGeckoFooter
 import com.vigilseeker.app.ui.components.NewsCompactArticle
 import com.vigilseeker.app.ui.components.NewsLeadArticle
 import com.vigilseeker.app.ui.components.NewsSkeletonRow
+import com.vigilseeker.app.ui.components.VigilEditorialTabs
 import com.vigilseeker.app.ui.components.VigilLivePriceText
 import com.vigilseeker.app.ui.components.VigilSkeletonBox
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
@@ -443,7 +445,7 @@ fun PulseScreen(
 
         Spacer(Modifier.height(6.dp))
 
-        // 3. Single Underlined Editorial Feed Tab Strip (ZERO pill-box soup!)
+        // 3. Single Underlined Editorial Feed Tab Strip with Spring-Gliding Indicator
         val tabLabels = listOf(
             FeedTab.TRENDING to "Trending",
             FeedTab.TOP_VOLUME to "Volume",
@@ -452,47 +454,14 @@ fun PulseScreen(
             FeedTab.NEWS to "News",
             FeedTab.WATCHLIST to "Watchlist",
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            tabLabels.forEach { (tab, label) ->
-                val active = state.activeFeedTab == tab && state.searchResults == null
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(VigilRadius.xs))
-                        .clickable {
-                            HapticEngine.pulseTick(ctx)
-                            onSelectFeedTab(tab)
-                        }
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = label,
-                        color = if (active) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-                        fontFamily = VigilFonts.Body,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(if (active) 24.dp else 0.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(VigilPalette.Volt),
-                    )
-                }
-            }
-        }
-        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+        val selectedFeedIdx = tabLabels.indexOfFirst { it.first == state.activeFeedTab }.coerceAtLeast(0)
+        VigilEditorialTabs(
+            tabs = tabLabels.map { it.second },
+            selectedIndex = selectedFeedIdx,
+            onSelect = { idx -> onSelectFeedTab(tabLabels[idx].first) },
+            spacing = 20.dp,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
 
         // 4. Compact Utility Sub-Row — News Scope OR Filter / Timeframe + "MCap / Price" switcher
         Row(
@@ -831,6 +800,8 @@ fun PulseScreen(
                                 TokenizedStockRow(
                                     stock = stock,
                                     showPriceMode = showPriceMode,
+                                    currency = state.displayCurrency,
+                                    usdToFiatRate = state.usdToDisplayRate,
                                     onToggleMetric = toggleMetricMode,
                                     onClick = { onInspectStock(stock) },
                                 )
@@ -877,6 +848,8 @@ fun PulseScreen(
                                 pool = pool,
                                 liveTick = liveTick,
                                 showPriceMode = showPriceMode,
+                                currency = state.displayCurrency,
+                                usdToFiatRate = state.usdToDisplayRate,
                                 onToggleMetric = toggleMetricMode,
                                 onClick = { onSelectPool(pool) },
                             )
@@ -974,6 +947,8 @@ private fun MarketPoolRow(
     pool: PoolRadarItem,
     liveTick: LivePriceTick?,
     showPriceMode: Boolean,
+    currency: DisplayCurrency,
+    usdToFiatRate: Double,
     onToggleMetric: () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -1075,10 +1050,12 @@ private fun MarketPoolRow(
                             liveTick = liveTick,
                             fontSizeSp = 15f,
                             fontWeight = FontWeight.Bold,
+                            currency = currency,
+                            usdToFiatRate = usdToFiatRate,
                         )
                     } else {
                         Text(
-                            text = PriceFormatter.formatCompactUsd(pool.fdvUsd),
+                            text = PriceFormatter.formatCompactDisplay(pool.fdvUsd, currency, usdToFiatRate),
                             color = VigilPalette.InkPrimary,
                             fontFamily = VigilFonts.Body,
                             fontWeight = FontWeight.Bold,
@@ -1117,6 +1094,8 @@ private fun MarketPoolRow(
 private fun TokenizedStockRow(
     stock: TokenizedStockItem,
     showPriceMode: Boolean,
+    currency: DisplayCurrency,
+    usdToFiatRate: Double,
     onToggleMetric: () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -1215,9 +1194,9 @@ private fun TokenizedStockRow(
             ) {
                 Text(
                     text = if (showPriceMode || !hasMcap) {
-                        PriceFormatter.formatUsdPrice(stock.priceUsd)
+                        PriceFormatter.formatDisplayPrice(stock.priceUsd, currency, usdToFiatRate)
                     } else {
-                        PriceFormatter.formatCompactUsd(stock.marketCapUsd)
+                        PriceFormatter.formatCompactDisplay(stock.marketCapUsd, currency, usdToFiatRate)
                     },
                     color = VigilPalette.InkPrimary,
                     fontFamily = VigilFonts.Body,
