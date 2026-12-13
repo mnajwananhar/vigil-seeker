@@ -9,6 +9,8 @@ import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.abs
@@ -20,15 +22,49 @@ import kotlin.math.abs
  */
 class SolanaRpcClient {
 
+    data class CleanupTokenMeta(
+        val symbol: String,
+        val name: String,
+        val priceUsd: Double,
+        val imageUrl: String? = null,
+    )
+
+    internal data class RawParsedTokenAccount(
+        val tokenAccountAddress: String,
+        val programId: String,
+        val lamports: Long,
+        val mint: String,
+        val owner: String,
+        val state: String,
+        val closeAuthority: String?,
+        val rawAmount: String,
+        val decimals: Int,
+        val uiAmount: Double,
+        val delegateAddress: String?,
+        val delegatedRawAmount: String,
+        val delegatedUiAmount: Double,
+        val hasNonZeroWithheldFee: Boolean = false,
+        val hasConfidentialTransferExtension: Boolean = false,
+        val isNonTransferableExtension: Boolean = false,
+    )
+
     companion object {
         const val DEVNET_RPC = "https://api.devnet.solana.com"
         const val MAINNET_RPC = "https://api.mainnet-beta.solana.com"
+        const val PUBLICNODE_MAINNET_RPC = "https://solana-rpc.publicnode.com"
+        val MAINNET_RPCS_FAST = listOf(PUBLICNODE_MAINNET_RPC, MAINNET_RPC)
+        val MAINNET_RPCS_ARCHIVAL = listOf(MAINNET_RPC, PUBLICNODE_MAINNET_RPC)
         const val SYSTEM_PROGRAM_ID = "11111111111111111111111111111111"
         const val MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
         const val SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         const val TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
         const val SGT_GROUP_ADDRESS = "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te"
         const val NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112"
+        const val MAX_CLEANUP_BATCH = 12
+        const val TOKEN_IX_REVOKE: Int = 5
+        const val TOKEN_IX_CLOSE_ACCOUNT: Int = 9
+        private const val SOLANA_MAX_PACKET_BYTES = 1232
+        private val UNLIMITED_RAW_THRESHOLD = BigInteger("1000000000000000000")
 
         private val KNOWN_PROGRAMS = mapOf(
             "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4" to "Jupiter",
@@ -213,6 +249,315 @@ class SolanaRpcClient {
                 }
             }
         }
+
+        private fun isValid32BytePubkey(base58: String): Boolean =
+            runCatching { Base58.decode(base58.trim()).size == 32 }.getOrDefault(false)
+
+        /**
+         * Pure deterministic evaluator classifying raw SPL / Token-2022 accounts into:
+         * 1. Zero-balance, safely closable rent accounts ([EmptyTokenAccountItem])
+         * 2. Active third-party spending approvals ([TokenDelegateApprovalItem])
+         */
+        internal fun evaluateCleanupCandidates(
+            walletAddress: String,
+            network: String,
+            rawAccounts: List<RawParsedTokenAccount>,
+            knownMeta: Map<String, CleanupTokenMeta> = emptyMap(),
+            scannedAtMs: Long = System.currentTimeMillis(),
+        ): WalletCleanupReport {
+            val cleanWallet = walletAddress.trim()
+            val emptyMapByAcct = LinkedHashMap<String, EmptyTokenAccountItem>()
+            val approvalMapByAcct = LinkedHashMap<String, TokenDelegateApprovalItem>()
+
+            for (acct in rawAccounts) {
+                val acctAddr = acct.tokenAccountAddress.trim()
+                val mint = acct.mint.trim()
+                val prog = acct.programId.trim()
+                if (prog != SPL_TOKEN_PROGRAM_ID && prog != TOKEN_2022_PROGRAM_ID) continue
+                if (acct.owner.trim() != cleanWallet) continue
+                if (acctAddr == cleanWallet) continue
+                if (!isValid32BytePubkey(acctAddr) || !isValid32BytePubkey(mint)) continue
+
+                val meta = knownMeta[mint] ?: run {
+                    val knownSym = KNOWN_MINT_SYMBOLS[mint]
+                    val fallbackPrice = if (knownSym in setOf("USDC", "USDT", "PYUSD", "USDS")) 1.0 else 0.0
+                    CleanupTokenMeta(
+                        symbol = knownSym ?: mint.take(4).uppercase(),
+                        name = knownSym ?: "SPL Token (${mint.take(4)}...${mint.takeLast(4)})",
+                        priceUsd = fallbackPrice,
+                        imageUrl = null,
+                    )
+                }
+
+                val isInitialized = acct.state.equals("initialized", ignoreCase = true)
+                val isFrozen = acct.state.equals("frozen", ignoreCase = true)
+                val closeAuth = acct.closeAuthority?.trim()?.takeIf { it.isNotBlank() }
+                val canOwnerClose = closeAuth == null || closeAuth == cleanWallet
+                val hasSafeExtensions = !acct.hasNonZeroWithheldFee &&
+                    !acct.hasConfidentialTransferExtension &&
+                    !acct.isNonTransferableExtension
+
+                if (isInitialized &&
+                    acct.rawAmount.trim() == "0" &&
+                    acct.lamports > 0L &&
+                    canOwnerClose &&
+                    hasSafeExtensions
+                ) {
+                    emptyMapByAcct[acctAddr] = EmptyTokenAccountItem(
+                        tokenAccountAddress = acctAddr,
+                        mint = mint,
+                        programId = prog,
+                        lamports = acct.lamports,
+                        symbol = meta.symbol,
+                        name = meta.name,
+                        imageUrl = meta.imageUrl,
+                    )
+                }
+
+                val delegate = acct.delegateAddress?.trim()?.takeIf { it.isNotBlank() }
+                val delegatedBig = acct.delegatedRawAmount.trim().toBigIntegerOrNull()
+                if (delegate != null &&
+                    delegate != cleanWallet &&
+                    isValid32BytePubkey(delegate) &&
+                    delegatedBig != null &&
+                    delegatedBig > BigInteger.ZERO
+                ) {
+                    val safeDecimals = acct.decimals.coerceIn(0, 18)
+                    val exactDelegatedUi = runCatching {
+                        BigDecimal(delegatedBig).movePointLeft(safeDecimals).toDouble()
+                    }.getOrDefault(acct.delegatedUiAmount)
+                    val delegatedUi = if (exactDelegatedUi.isFinite() && exactDelegatedUi > 0.0) {
+                        exactDelegatedUi
+                    } else {
+                        acct.delegatedUiAmount.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                    }
+                    val isUnlimited = delegatedBig >= UNLIMITED_RAW_THRESHOLD || delegatedUi >= 1_000_000_000.0
+                    val heldUi = runCatching {
+                        acct.rawAmount.trim().toBigIntegerOrNull()?.let { rawHeld ->
+                            BigDecimal(rawHeld).movePointLeft(safeDecimals).toDouble()
+                        }
+                    }.getOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+                        ?: (acct.uiAmount.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0)
+
+                    val safePrice = meta.priceUsd.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                    val exposedTokensNow = minOf(delegatedUi, heldUi)
+                    val exposedNowUsd = exposedTokensNow * safePrice
+
+                    approvalMapByAcct[acctAddr] = TokenDelegateApprovalItem(
+                        tokenAccountAddress = acctAddr,
+                        mint = mint,
+                        programId = prog,
+                        delegateAddress = delegate,
+                        delegatedRawAmount = delegatedBig.toString(),
+                        delegatedUiAmount = delegatedUi,
+                        isUnlimitedAllowance = isUnlimited,
+                        heldUiBalance = heldUi,
+                        priceUsd = safePrice,
+                        exposedNowUsd = exposedNowUsd,
+                        symbol = meta.symbol,
+                        name = meta.name,
+                        imageUrl = meta.imageUrl,
+                        isFrozen = isFrozen,
+                    )
+                }
+            }
+
+            val emptyList = emptyMapByAcct.values.sortedWith(
+                compareByDescending<EmptyTokenAccountItem> { it.lamports }.thenBy { it.symbol },
+            )
+            val approvalList = approvalMapByAcct.values.sortedWith(
+                compareByDescending<TokenDelegateApprovalItem> { it.exposedNowUsd }
+                    .thenByDescending { it.heldUiBalance }
+                    .thenBy { it.symbol },
+            )
+
+            return WalletCleanupReport(
+                walletAddress = cleanWallet,
+                network = if (network.equals("devnet", ignoreCase = true)) "devnet" else "mainnet",
+                emptyAccounts = emptyList,
+                activeApprovals = approvalList,
+                totalReclaimableLamports = emptyList.sumOf { it.lamports },
+                totalExposedNowUsd = approvalList.sumOf { it.exposedNowUsd },
+                scannedAtMs = scannedAtMs,
+            )
+        }
+
+        /**
+         * Builds an unsigned legacy Solana transaction executing 1..[MAX_CLEANUP_BATCH]
+         * `TokenInstruction::CloseAccount` (opcode `9`) instructions across SPL Token and/or Token-2022.
+         * 100% of reclaimed rent lamports are sent directly to [feePayerBase58] (0% platform fee).
+         */
+        fun buildCloseEmptyAccountsTransaction(
+            feePayerBase58: String,
+            accounts: List<EmptyTokenAccountItem>,
+            recentBlockhashBase58: String,
+        ): ByteArray {
+            val cleanFeePayer = feePayerBase58.trim()
+            val feePayer = Base58.decode(cleanFeePayer)
+            val blockhash = Base58.decode(recentBlockhashBase58.trim())
+            require(feePayer.size == 32 && blockhash.size == 32) {
+                "Invalid fee payer public key or recent blockhash length"
+            }
+
+            val batch = accounts
+                .filter {
+                    val addr = it.tokenAccountAddress.trim()
+                    val prog = it.programId.trim()
+                    addr != cleanFeePayer &&
+                        (prog == SPL_TOKEN_PROGRAM_ID || prog == TOKEN_2022_PROGRAM_ID)
+                }
+                .distinctBy { it.tokenAccountAddress.trim() }
+                .take(MAX_CLEANUP_BATCH)
+            require(batch.isNotEmpty()) { "Select at least one empty token account to close" }
+
+            val accountBytesList = batch.map { item ->
+                val decoded = Base58.decode(item.tokenAccountAddress.trim())
+                require(decoded.size == 32) { "Invalid token account public key: ${item.tokenAccountAddress}" }
+                decoded
+            }
+
+            val usedProgramIds = listOf(SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID)
+                .filter { pid -> batch.any { it.programId.trim() == pid } }
+            val programBytesList = usedProgramIds.map { pid ->
+                val decoded = Base58.decode(pid)
+                require(decoded.size == 32) { "Invalid token program ID: $pid" }
+                decoded
+            }
+
+            // Strict Solana Message account ordering:
+            // [0] = feePayer (writable signer)
+            // [1..K] = token accounts to close (writable non-signers)
+            // [K+1..K+P] = SPL Token / Token-2022 program IDs (readonly non-signers)
+            val keys = ArrayList<ByteArray>(1 + accountBytesList.size + programBytesList.size)
+            keys += feePayer
+            keys.addAll(accountBytesList)
+            val programIndexById = HashMap<String, Int>(usedProgramIds.size)
+            usedProgramIds.forEachIndexed { idx, pid ->
+                programIndexById[pid] = keys.size
+                keys += programBytesList[idx]
+            }
+
+            val out = ByteArrayOutputStream()
+            // 1. Signature section (1 empty 64-byte slot for wallet signer)
+            writeCompactU16(out, 1)
+            out.write(ByteArray(64))
+
+            // 2. Message header: [numRequiredSignatures=1, numReadonlySigned=0, numReadonlyUnsigned=P]
+            out.write(1)
+            out.write(0)
+            out.write(usedProgramIds.size)
+
+            // 3. Account keys
+            writeCompactU16(out, keys.size)
+            keys.forEach { out.write(it) }
+
+            // 4. Recent blockhash
+            out.write(blockhash)
+
+            // 5. Compiled CloseAccount instructions: accounts = [accountToClose, destination=0, owner=0], data = [9]
+            writeCompactU16(out, batch.size)
+            batch.forEachIndexed { idx, item ->
+                val tokenAcctIdx = 1 + idx
+                val progIdx = programIndexById.getValue(item.programId.trim())
+                out.write(progIdx)
+                writeCompactU16(out, 3)
+                out.write(tokenAcctIdx)
+                out.write(0)
+                out.write(0)
+                writeCompactU16(out, 1)
+                out.write(TOKEN_IX_CLOSE_ACCOUNT)
+            }
+
+            val serialized = out.toByteArray()
+            check(serialized.size <= SOLANA_MAX_PACKET_BYTES) {
+                "CloseAccount transaction exceeds Solana 1232-byte limit (${serialized.size} bytes)"
+            }
+            return serialized
+        }
+
+        /**
+         * Builds an unsigned legacy Solana transaction executing 1..[MAX_CLEANUP_BATCH]
+         * `TokenInstruction::Revoke` (opcode `5`) instructions across SPL Token and/or Token-2022.
+         */
+        fun buildRevokeApprovalsTransaction(
+            feePayerBase58: String,
+            approvals: List<TokenDelegateApprovalItem>,
+            recentBlockhashBase58: String,
+        ): ByteArray {
+            val cleanFeePayer = feePayerBase58.trim()
+            val feePayer = Base58.decode(cleanFeePayer)
+            val blockhash = Base58.decode(recentBlockhashBase58.trim())
+            require(feePayer.size == 32 && blockhash.size == 32) {
+                "Invalid fee payer public key or recent blockhash length"
+            }
+
+            val batch = approvals
+                .filter {
+                    val addr = it.tokenAccountAddress.trim()
+                    val prog = it.programId.trim()
+                    !it.isFrozen &&
+                        addr != cleanFeePayer &&
+                        (prog == SPL_TOKEN_PROGRAM_ID || prog == TOKEN_2022_PROGRAM_ID)
+                }
+                .distinctBy { it.tokenAccountAddress.trim() }
+                .take(MAX_CLEANUP_BATCH)
+            require(batch.isNotEmpty()) { "Select at least one active token approval to revoke" }
+
+            val accountBytesList = batch.map { item ->
+                val decoded = Base58.decode(item.tokenAccountAddress.trim())
+                require(decoded.size == 32) { "Invalid token account public key: ${item.tokenAccountAddress}" }
+                decoded
+            }
+
+            val usedProgramIds = listOf(SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID)
+                .filter { pid -> batch.any { it.programId.trim() == pid } }
+            val programBytesList = usedProgramIds.map { pid ->
+                val decoded = Base58.decode(pid)
+                require(decoded.size == 32) { "Invalid token program ID: $pid" }
+                decoded
+            }
+
+            val keys = ArrayList<ByteArray>(1 + accountBytesList.size + programBytesList.size)
+            keys += feePayer
+            keys.addAll(accountBytesList)
+            val programIndexById = HashMap<String, Int>(usedProgramIds.size)
+            usedProgramIds.forEachIndexed { idx, pid ->
+                programIndexById[pid] = keys.size
+                keys += programBytesList[idx]
+            }
+
+            val out = ByteArrayOutputStream()
+            writeCompactU16(out, 1)
+            out.write(ByteArray(64))
+
+            out.write(1)
+            out.write(0)
+            out.write(usedProgramIds.size)
+
+            writeCompactU16(out, keys.size)
+            keys.forEach { out.write(it) }
+
+            out.write(blockhash)
+
+            // Compiled Revoke instructions: accounts = [sourceTokenAccount, owner=0], data = [5]
+            writeCompactU16(out, batch.size)
+            batch.forEachIndexed { idx, item ->
+                val tokenAcctIdx = 1 + idx
+                val progIdx = programIndexById.getValue(item.programId.trim())
+                out.write(progIdx)
+                writeCompactU16(out, 2)
+                out.write(tokenAcctIdx)
+                out.write(0)
+                writeCompactU16(out, 1)
+                out.write(TOKEN_IX_REVOKE)
+            }
+
+            val serialized = out.toByteArray()
+            check(serialized.size <= SOLANA_MAX_PACKET_BYTES) {
+                "Revoke transaction exceeds Solana 1232-byte limit (${serialized.size} bytes)"
+            }
+            return serialized
+        }
     }
 
     suspend fun getSolBalance(address: String, rpcUrl: String = DEVNET_RPC): Double =
@@ -221,6 +566,70 @@ class SolanaRpcClient {
             val lamports = res.optJSONObject("result")?.optLong("value", 0L) ?: 0L
             lamports.toDouble() / 1_000_000_000.0
         }
+
+    suspend fun getLamportsBalance(address: String, rpcUrl: String = DEVNET_RPC): Long =
+        withContext(Dispatchers.IO) {
+            if (address.isBlank()) return@withContext 0L
+            runCatching {
+                val res = rpcPost(rpcUrl, "getBalance", JSONArray().put(address.trim()))
+                res.optJSONObject("result")?.optLong("value", 0L) ?: 0L
+            }.getOrDefault(0L)
+        }
+
+    suspend fun isSplMintInitialized(mintAddress: String, rpcUrl: String = DEVNET_RPC): Boolean =
+        withContext(Dispatchers.IO) {
+            if (mintAddress.isBlank()) return@withContext false
+            runCatching {
+                val cfg = JSONObject().put("encoding", "jsonParsed").put("commitment", "confirmed")
+                val res = rpcPost(rpcUrl, "getAccountInfo", JSONArray().put(mintAddress.trim()).put(cfg))
+                val value = res.optJSONObject("result")?.optJSONObject("value") ?: return@runCatching false
+                val owner = value.optString("owner", "")
+                val isInit = value.optJSONObject("data")
+                    ?.optJSONObject("parsed")
+                    ?.optJSONObject("info")
+                    ?.optBoolean("isInitialized", false) ?: false
+                owner == SPL_TOKEN_PROGRAM_ID && isInit
+            }.getOrDefault(false)
+        }
+
+    /**
+     * Resolves on-chain VIGIL Devnet Mirror SPL Mints back to their canonical 32-byte Mainnet mints
+     * stored inside `freezeAuthority` directly from the phone's device IP on [rpcUrl].
+     */
+    suspend fun resolveDevnetMirrorMints(
+        devnetMints: Collection<String>,
+        rpcUrl: String = DEVNET_RPC,
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        val unique = devnetMints
+            .map { it.trim() }
+            .filter { it.length in 32..44 && it != NATIVE_SOL_MINT }
+            .distinct()
+        if (unique.isEmpty()) return@withContext emptyMap()
+        val resolved = LinkedHashMap<String, String>()
+        for (chunk in unique.chunked(50)) {
+            runCatching {
+                val keysArr = JSONArray()
+                chunk.forEach { keysArr.put(it) }
+                val cfg = JSONObject().put("encoding", "jsonParsed").put("commitment", "confirmed")
+                val res = rpcPost(rpcUrl, "getMultipleAccounts", JSONArray().put(keysArr).put(cfg))
+                val valArr = res.optJSONObject("result")?.optJSONArray("value") ?: return@runCatching
+                for (i in 0 until minOf(chunk.size, valArr.length())) {
+                    val acc = valArr.optJSONObject(i) ?: continue
+                    if (acc.optString("owner") != SPL_TOKEN_PROGRAM_ID) continue
+                    val parsed = acc.optJSONObject("data")?.optJSONObject("parsed") ?: continue
+                    if (parsed.optString("type") != "mint") continue
+                    val info = parsed.optJSONObject("info") ?: continue
+                    if (!info.optBoolean("isInitialized", false)) continue
+                    val freezeAuth = info.optString("freezeAuthority").trim()
+                    val mintAuth = info.optString("mintAuthority").trim()
+                    if (mintAuth.length in 32..44 && freezeAuth.length in 32..44) {
+                        resolved[chunk[i]] = freezeAuth
+                    }
+                }
+            }
+        }
+        resolved
+    }
 
     /**
      * Distinguishes a standard Solana wallet address (System Program owned or unfunded wallet)
@@ -276,6 +685,120 @@ class SolanaRpcClient {
             }
         }
         balances
+    }
+
+    /**
+     * Scans all SPL Token and Token-2022 accounts owned by [address] on [rpcUrl] to detect:
+     * 1. Zero-balance empty token accounts whose rent-exempt SOL deposit can be safely reclaimed.
+     * 2. Active third-party `delegate` token approvals that can transfer tokens from the wallet.
+     */
+    suspend fun scanWalletCleanup(
+        address: String,
+        rpcUrl: String = MAINNET_RPC,
+        network: String = "mainnet",
+        knownMeta: Map<String, CleanupTokenMeta> = emptyMap(),
+    ): WalletCleanupReport = withContext(Dispatchers.IO) {
+        val cleanAddr = address.trim()
+        val parsedRaw = ArrayList<RawParsedTokenAccount>()
+
+        for (programId in listOf(SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID)) {
+            val filter = JSONObject().put("programId", programId)
+            val cfg = JSONObject().put("encoding", "jsonParsed")
+            val params = JSONArray().put(cleanAddr).put(filter).put(cfg)
+            val res = rpcPost(rpcUrl, "getTokenAccountsByOwner", params)
+            if (res.has("error") && !res.isNull("error")) {
+                val errMsg = res.optJSONObject("error")?.optString("message") ?: "Solana RPC error"
+                throw IllegalStateException(errMsg)
+            }
+            val accounts = res.optJSONObject("result")?.optJSONArray("value") ?: JSONArray()
+            for (i in 0 until accounts.length()) {
+                val wrapper = accounts.optJSONObject(i) ?: continue
+                val pubkey = wrapper.optString("pubkey").trim()
+                val acctObj = wrapper.optJSONObject("account") ?: continue
+                val lamports = acctObj.optLong("lamports", 0L)
+                val info = acctObj.optJSONObject("data")
+                    ?.optJSONObject("parsed")
+                    ?.optJSONObject("info") ?: continue
+
+                val mint = info.optString("mint").trim()
+                val owner = info.optString("owner").trim()
+                val state = info.optString("state", "initialized").trim()
+                val closeAuth = if (info.has("closeAuthority") && !info.isNull("closeAuthority")) {
+                    info.optString("closeAuthority").trim().takeIf { it.isNotBlank() && it != "null" }
+                } else {
+                    null
+                }
+
+                val tokenAmount = info.optJSONObject("tokenAmount") ?: continue
+                val rawAmount = tokenAmount.optString("amount", "0").trim()
+                val decimals = tokenAmount.optInt("decimals", 0)
+                val uiAmount = tokenAmount.optString("uiAmountString").toDoubleOrNull()
+                    ?: tokenAmount.optDouble("uiAmount", 0.0)
+
+                val delegateAddr = if (info.has("delegate") && !info.isNull("delegate")) {
+                    info.optString("delegate").trim().takeIf { it.isNotBlank() && it != "null" }
+                } else {
+                    null
+                }
+                val delegatedObj = info.optJSONObject("delegatedAmount")
+                val delegatedRaw = delegatedObj?.optString("amount", "0")?.trim() ?: "0"
+                val delegatedUi = delegatedObj?.optString("uiAmountString")?.toDoubleOrNull()
+                    ?: delegatedObj?.optDouble("uiAmount", 0.0)
+                    ?: 0.0
+
+                var hasWithheldFee = false
+                var hasConfidentialExt = false
+                var isNonTransferable = false
+                val extensions = info.optJSONArray("extensions")
+                if (extensions != null) {
+                    for (j in 0 until extensions.length()) {
+                        val ext = extensions.optJSONObject(j) ?: continue
+                        when (ext.optString("extension")) {
+                            "transferFeeAmount" -> {
+                                val withheld = ext.optJSONObject("state")
+                                    ?.optString("withheldAmount", "0")
+                                    ?.trim() ?: "0"
+                                if (withheld != "0" && (withheld.toBigIntegerOrNull() ?: BigInteger.ZERO) > BigInteger.ZERO) {
+                                    hasWithheldFee = true
+                                }
+                            }
+                            "confidentialTransferAccount" -> {
+                                hasConfidentialExt = true
+                            }
+                            "nonTransferableAccount", "nonTransferable" -> {
+                                isNonTransferable = true
+                            }
+                        }
+                    }
+                }
+
+                parsedRaw += RawParsedTokenAccount(
+                    tokenAccountAddress = pubkey,
+                    programId = programId,
+                    lamports = lamports,
+                    mint = mint,
+                    owner = owner,
+                    state = state,
+                    closeAuthority = closeAuth,
+                    rawAmount = rawAmount,
+                    decimals = decimals,
+                    uiAmount = if (uiAmount.isFinite()) uiAmount else 0.0,
+                    delegateAddress = delegateAddr,
+                    delegatedRawAmount = delegatedRaw,
+                    delegatedUiAmount = if (delegatedUi.isFinite()) delegatedUi else 0.0,
+                    hasNonZeroWithheldFee = hasWithheldFee,
+                    hasConfidentialTransferExtension = hasConfidentialExt,
+                    isNonTransferableExtension = isNonTransferable,
+                )
+            }
+        }
+
+        evaluateCleanupCandidates(
+            walletAddress = cleanAddr,
+            network = network,
+            rawAccounts = parsedRaw,
+            knownMeta = knownMeta,
+        )
     }
 
     suspend fun getLatestBlockhash(rpcUrl: String = DEVNET_RPC): String =
@@ -412,7 +935,7 @@ class SolanaRpcClient {
         if (!before.isNullOrBlank() && before.trim().length >= 60) {
             sigCfg.put("before", before.trim())
         }
-        val sigRes = rpcPost(rpcUrl, "getSignaturesForAddress", JSONArray().put(cleanAddr).put(sigCfg))
+        val sigRes = rpcPost(rpcUrl, "getSignaturesForAddress", JSONArray().put(cleanAddr).put(sigCfg), preferArchival = true)
         val sigArr = sigRes.optJSONArray("result") ?: JSONArray()
         if (sigArr.length() == 0) {
             return@withContext WalletHistoryPage(
@@ -472,7 +995,7 @@ class SolanaRpcClient {
                 )
             }
             runCatching {
-                val respArr = rpcBatchPost(rpcUrl, batchReq)
+                val respArr = rpcBatchPost(rpcUrl, batchReq, preferArchival = true)
                 for (i in 0 until respArr.length()) {
                     val entry = respArr.optJSONObject(i) ?: continue
                     val id = entry.optInt("id", -1)
@@ -484,13 +1007,34 @@ class SolanaRpcClient {
             }
         }
 
+        val devnetHistoryMirrorMap: Map<String, String> = if (network == "devnet") {
+            val txMints = HashSet<String>()
+            for (tx in txMap.values) {
+                val m = tx.optJSONObject("meta") ?: continue
+                for (field in listOf("preTokenBalances", "postTokenBalances")) {
+                    val arr = m.optJSONArray(field) ?: continue
+                    for (i in 0 until arr.length()) {
+                        val mintStr = arr.optJSONObject(i)?.optString("mint")?.trim().orEmpty()
+                        if (mintStr.length in 32..44 && mintStr != NATIVE_SOL_MINT) txMints += mintStr
+                    }
+                }
+            }
+            resolveDevnetMirrorMints(txMints, rpcUrl)
+        } else {
+            emptyMap()
+        }
+
         fun shortAddr(a: String): String =
             if (a.length <= 12) a else "${a.take(4)}...${a.takeLast(4)}"
 
+        fun canonicalMintOf(mint: String): String = devnetHistoryMirrorMap[mint] ?: mint
+
         fun resolveMeta(mint: String): Triple<String, Double, String?> {
             if (mint == NATIVE_SOL_MINT) return Triple("SOL", solPriceUsd, solImageUrl)
+            val canonical = canonicalMintOf(mint)
+            knownTokens[canonical]?.let { return it }
             knownTokens[mint]?.let { return it }
-            val sym = KNOWN_MINT_SYMBOLS[mint] ?: mint.take(4).uppercase()
+            val sym = KNOWN_MINT_SYMBOLS[canonical] ?: canonical.take(4).uppercase()
             val price = if (sym == "USDC" || sym == "USDT" || sym == "PYUSD" || sym == "USDS") 1.0 else 0.0
             return Triple(sym, price, null)
         }
@@ -577,13 +1121,21 @@ class SolanaRpcClient {
                 legs += NATIVE_SOL_MINT to solDelta
             }
 
+            val nonDexProtocols = setOf("Memo", "Solana Stake", "Solana Vote", "Compute")
             var protocol: String? = null
+            var fallbackNonDexProtocol: String? = null
             for (pk in pubkeys) {
-                val pName = KNOWN_PROGRAMS[pk]
-                if (pName != null && pName != "Compute") {
+                val pName = KNOWN_PROGRAMS[pk] ?: continue
+                if (pName == "Compute") continue
+                if (pName !in nonDexProtocols) {
                     protocol = pName
                     break
+                } else if (fallbackNonDexProtocol == null) {
+                    fallbackNonDexProtocol = pName
                 }
+            }
+            if (protocol == null) {
+                protocol = fallbackNonDexProtocol
             }
 
             var counterparty: String? = null
@@ -638,18 +1190,18 @@ class SolanaRpcClient {
                     val sp = outflows.first()
                     val recMeta = resolveMeta(rec.first)
                     val spMeta = resolveMeta(sp.first)
-                    primaryMint = rec.first
+                    primaryMint = canonicalMintOf(rec.first)
                     primaryDelta = rec.second
-                    secondaryMint = sp.first
+                    secondaryMint = canonicalMintOf(sp.first)
                     secondaryDelta = sp.second
                     title = "Swapped ${spMeta.first} to ${recMeta.first}"
-                    subtitle = protocol ?: "Solana DEX"
+                    subtitle = protocol ?: if (network == "devnet") "VIGIL Devnet Pool" else "Solana DEX"
                 }
                 inflows.isNotEmpty() -> {
                     kind = WalletTxKind.RECEIVE
                     val rec = inflows.first()
                     val recMeta = resolveMeta(rec.first)
-                    primaryMint = rec.first
+                    primaryMint = canonicalMintOf(rec.first)
                     primaryDelta = rec.second
                     title = "Received ${recMeta.first}"
                     subtitle = counterparty?.let { "From ${shortAddr(it)}" } ?: protocol ?: "Solana transfer"
@@ -658,7 +1210,7 @@ class SolanaRpcClient {
                     kind = WalletTxKind.SEND
                     val sp = outflows.first()
                     val spMeta = resolveMeta(sp.first)
-                    primaryMint = sp.first
+                    primaryMint = canonicalMintOf(sp.first)
                     primaryDelta = sp.second
                     title = "Sent ${spMeta.first}"
                     subtitle = counterparty?.let { "To ${shortAddr(it)}" } ?: protocol ?: "Solana transfer"
@@ -712,7 +1264,29 @@ class SolanaRpcClient {
         )
     }
 
-    private fun rpcBatchPost(rpcUrl: String, batchPayload: JSONArray): JSONArray {
+    private fun rpcEndpointsFor(rpcUrl: String, preferArchival: Boolean): List<String> = when {
+        rpcUrl == DEVNET_RPC -> listOf(DEVNET_RPC)
+        rpcUrl == MAINNET_RPC || rpcUrl == PUBLICNODE_MAINNET_RPC ->
+            if (preferArchival) MAINNET_RPCS_ARCHIVAL else MAINNET_RPCS_FAST
+        else -> listOf(rpcUrl, PUBLICNODE_MAINNET_RPC, MAINNET_RPC).distinct()
+    }
+
+    private fun rpcBatchPost(
+        rpcUrl: String,
+        batchPayload: JSONArray,
+        preferArchival: Boolean = false,
+    ): JSONArray {
+        val endpoints = rpcEndpointsFor(rpcUrl, preferArchival)
+        var lastError: Throwable? = null
+        for (endpoint in endpoints) {
+            val res = runCatching { rpcBatchPostSingle(endpoint, batchPayload) }
+            if (res.isSuccess) return res.getOrThrow()
+            lastError = res.exceptionOrNull()
+        }
+        throw (lastError as? Exception) ?: IllegalStateException("Solana RPC batch request failed")
+    }
+
+    private fun rpcBatchPostSingle(rpcUrl: String, batchPayload: JSONArray): JSONArray {
         val conn = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -736,7 +1310,23 @@ class SolanaRpcClient {
         }
     }
 
-    private fun rpcPost(rpcUrl: String, method: String, params: JSONArray): JSONObject {
+    private fun rpcPost(
+        rpcUrl: String,
+        method: String,
+        params: JSONArray,
+        preferArchival: Boolean = false,
+    ): JSONObject {
+        val endpoints = rpcEndpointsFor(rpcUrl, preferArchival)
+        var lastError: Throwable? = null
+        for (endpoint in endpoints) {
+            val res = runCatching { rpcPostSingle(endpoint, method, params) }
+            if (res.isSuccess) return res.getOrThrow()
+            lastError = res.exceptionOrNull()
+        }
+        throw (lastError as? Exception) ?: IllegalStateException("Solana RPC $method failed")
+    }
+
+    private fun rpcPostSingle(rpcUrl: String, method: String, params: JSONArray): JSONObject {
         val payload = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", 1)

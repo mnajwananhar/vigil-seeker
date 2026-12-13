@@ -75,12 +75,12 @@ fun WalletInspectorSheet(
     state: VigilUiState,
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit,
-    onInspectSampleWhale: () -> Unit,
     onAddressChange: (String) -> Unit,
     onRunCheck: (String) -> Unit,
     onRefreshHistory: () -> Unit,
     onLoadMoreHistory: () -> Unit,
     onInspectHoldingMint: (String) -> Unit,
+    onWatchWallet: (String) -> Unit,
     onSendToWallet: (String) -> Unit,
     onCopyFeedback: (String) -> Unit,
 ) {
@@ -151,20 +151,6 @@ fun WalletInspectorSheet(
                             text = "Holdings and history",
                             color = VigilPalette.InkMuted,
                             fontSize = 13.sp,
-                        )
-                        Text(
-                            text = "Try sample whale",
-                            color = VigilPalette.Volt,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    HapticEngine.pulseTick(ctx)
-                                    keyboard?.hide()
-                                    onInspectSampleWhale()
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
                         )
                     }
 
@@ -327,15 +313,22 @@ fun WalletInspectorSheet(
                                 Spacer(Modifier.height(2.dp))
                                 Surface(
                                     onClick = {
+                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
                                         HapticEngine.pulseTick(ctx)
                                         keyboard?.hide()
-                                        onInspectSampleWhale()
+                                        if (clip.isNotBlank()) {
+                                            onAddressChange(clip)
+                                            onRunCheck(clip)
+                                        } else {
+                                            onCopyFeedback("Copy a Solana address or .skr domain first")
+                                        }
                                     },
                                     shape = RoundedCornerShape(12.dp),
                                     color = VigilPalette.SurfaceMid,
                                 ) {
                                     Text(
-                                        text = "Inspect sample whale",
+                                        text = "Paste address to scan",
                                         color = VigilPalette.Volt,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -397,33 +390,72 @@ fun WalletInspectorSheet(
                                         )
                                     }
 
-                                    Spacer(Modifier.width(10.dp))
+                                    Spacer(Modifier.width(8.dp))
 
-                                    Surface(
-                                        onClick = {
-                                            HapticEngine.pulseTick(ctx)
-                                            onSendToWallet(xray.address)
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = VigilPalette.VoltContainer,
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    val isOwnInspected = !state.walletAddress.isNullOrBlank() &&
+                                        xray.address.equals(state.walletAddress, ignoreCase = true)
+                                    val isWatched = state.watchedWallets.any {
+                                        it.address.equals(xray.address, ignoreCase = true)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (!isOwnInspected) {
+                                            Surface(
+                                                onClick = {
+                                                    HapticEngine.pulseTick(ctx)
+                                                    onWatchWallet(xray.address)
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (isWatched) VigilPalette.SafeSurface else VigilPalette.SurfaceMid,
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                ) {
+                                                    Icon(
+                                                        painter = painterResource(
+                                                            if (isWatched) R.drawable.ic_check_circle else R.drawable.ic_bell_ping,
+                                                        ),
+                                                        contentDescription = null,
+                                                        tint = if (isWatched) VigilPalette.Safe else VigilPalette.InkPrimary,
+                                                        modifier = Modifier.size(13.dp),
+                                                    )
+                                                    Text(
+                                                        text = if (isWatched) "Watching" else "Watch",
+                                                        color = if (isWatched) VigilPalette.Safe else VigilPalette.InkPrimary,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Surface(
+                                            onClick = {
+                                                HapticEngine.pulseTick(ctx)
+                                                onSendToWallet(xray.address)
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = VigilPalette.VoltContainer,
                                         ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_send),
-                                                contentDescription = null,
-                                                tint = VigilPalette.Volt,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                text = "Send SOL",
-                                                color = VigilPalette.Volt,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_send),
+                                                    contentDescription = null,
+                                                    tint = VigilPalette.Volt,
+                                                    modifier = Modifier.size(13.dp),
+                                                )
+                                                Text(
+                                                    text = "Send",
+                                                    color = VigilPalette.Volt,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
                                         }
                                     }
                                 }

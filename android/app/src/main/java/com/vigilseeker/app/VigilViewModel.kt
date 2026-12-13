@@ -6,8 +6,8 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
@@ -19,13 +19,15 @@ import com.solanamobile.seekerconnect.SeekerConnect
 import com.solanamobile.seekerconnect.SeekerConnectConfig
 import com.solanamobile.seekerconnect.SeekerConnectException
 import com.solanamobile.seekerconnect.SeekerSignInPayload
-import com.solanamobile.seekerconnect.android.MwaSeekerLink
 import com.solanamobile.seekerconnect.android.SharedPreferencesAuthorizationCache
 import com.solanamobile.seekerconnect.compose.SeekerConnectDialogState
 import com.vigilseeker.app.data.ActivityReceipt
 import com.vigilseeker.app.data.ChartTimeframe
 import com.vigilseeker.app.data.CryptoNewsArticle
 import com.vigilseeker.app.data.DataSourceMode
+import com.vigilseeker.app.data.EmptyTokenAccountItem
+import com.vigilseeker.app.data.ExitPlan
+import com.vigilseeker.app.data.ExitTriggerKind
 import com.vigilseeker.app.data.FeedTab
 import com.vigilseeker.app.data.FxRatesBundle
 import com.vigilseeker.app.data.GuardAlert
@@ -35,23 +37,34 @@ import com.vigilseeker.app.data.JupiterQuoteResult
 import com.vigilseeker.app.data.LivePriceTick
 import com.vigilseeker.app.data.MarketOverview
 import com.vigilseeker.app.data.NewsScope
+import com.vigilseeker.app.data.OwnWalletGuardCursor
 import com.vigilseeker.app.data.PoolRadarItem
 import com.vigilseeker.app.data.PriceStreamState
+import com.vigilseeker.app.data.ResilientSeekerLink
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.SgtVerification
 import com.vigilseeker.app.data.SolanaPayDraft
 import com.vigilseeker.app.data.SolanaRpcClient
 import com.vigilseeker.app.data.SwapReceiptState
 import com.vigilseeker.app.data.TokenAuditResult
+import com.vigilseeker.app.data.TokenDelegateApprovalItem
+import com.vigilseeker.app.data.TokenLiquiditySnapshot
 import com.vigilseeker.app.data.TokenizedStockItem
 import com.vigilseeker.app.data.TrendingDuration
+import com.vigilseeker.app.data.UnifiedClusterAuthorizationCache
 import com.vigilseeker.app.data.VigilApiClient
 import com.vigilseeker.app.data.VigilPriceStreamClient
 import com.vigilseeker.app.data.VigilTab
+import com.vigilseeker.app.data.WalletCleanupReport
 import com.vigilseeker.app.data.WalletHistoryItem
+import com.vigilseeker.app.data.WalletWatchMode
 import com.vigilseeker.app.data.WalletXrayResult
-import com.vigilseeker.app.service.VigilShakeGuardService
+import com.vigilseeker.app.data.WatchedWallet
+import com.vigilseeker.app.data.WatchedWalletEvent
+import com.vigilseeker.app.data.WidgetDisplayMode
+import com.vigilseeker.app.data.WidgetTokenEntry
 import com.vigilseeker.app.util.AlertEvaluator
+import com.vigilseeker.app.util.ExitPlanEvaluator
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.NetworkMonitor
 import com.vigilseeker.app.util.NotificationHelper
@@ -59,6 +72,7 @@ import com.vigilseeker.app.util.ParsedSolanaTarget
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaInputParser
 import com.vigilseeker.app.util.SolanaMath
+import com.vigilseeker.app.util.WalletWatchEvaluator
 import com.vigilseeker.app.widget.VigilHomeWidgetProvider
 import com.vigilseeker.app.worker.AlertMonitorWorker
 import kotlinx.coroutines.CancellationException
@@ -135,15 +149,24 @@ data class VigilUiState(
     val isOnline: Boolean = true,
     val showSettingsSheet: Boolean = false,
     val showWidgetPreviewSheet: Boolean = false,
-    val shakeAuditEnabled: Boolean = false,
-    val hasOverlayPermission: Boolean = false,
+    val widgetMode: WidgetDisplayMode = WidgetDisplayMode.AUTO,
+    val widgetWatchMints: List<String> = emptyList(),
+    val widgetWatchEntries: List<WidgetTokenEntry> = emptyList(),
+    val widgetHasCustomPins: Boolean = false,
+    val widgetSearchResults: List<PoolRadarItem> = emptyList(),
+    val isSearchingWidgetTokens: Boolean = false,
     val solanaCluster: String = "mainnet",
     // Top-layer Feedback & Confirmation Dialogs
     val snackbar: SnackbarMessage? = null,
     val confirmDeleteAlert: GuardAlert? = null,
+    val confirmDeleteExitPlan: ExitPlan? = null,
+    val confirmDeleteWatchedWallet: WatchedWallet? = null,
     val confirmDisconnectWallet: Boolean = false,
     val confirmSwitchCluster: String? = null,
     val confirmHoneypotSwap: Boolean = false,
+    val confirmReclaimRent: Boolean = false,
+    val confirmRevokeApproval: TokenDelegateApprovalItem? = null,
+    val confirmRevokeAllApprovals: Boolean = false,
     // Markets & Paginated Feeds
     val activeFeedTab: FeedTab = FeedTab.TRENDING,
     val trendingDuration: TrendingDuration = TrendingDuration.H24,
@@ -189,6 +212,7 @@ data class VigilUiState(
     val showBuySheet: Boolean = false,
     val swapIsBuy: Boolean = true,
     val buySolInput: String = "0.1",
+    val activeSellExitBanner: String? = null,
     val swapSlippageBps: Int = 100, // 1.0% default
     val jupiterQuote: JupiterQuoteResult? = null,
     val quoteSecondsLeft: Int = 8,
@@ -197,10 +221,20 @@ data class VigilUiState(
     val txInFlight: Boolean = false,
     val swapProgressLabel: String? = null,
     val swapReceipt: SwapReceiptState? = null,
-    // Set / Edit Alert Sheet
+    // Set / Edit Alert, Self-Custody Exit Plan & Wallet Watch Sheets
+    val alertsActiveSection: Int = 0, // 0 = Wallet Watch, 1 = Exit Plans, 2 = Price Alerts
     val showSetAlertSheet: Boolean = false,
     val alertSheetEditTarget: GuardAlert? = null,
     val alertSheetPresetToken: AlertTokenPreset? = null,
+    val showExitPlanSheet: Boolean = false,
+    val exitPlanEditTarget: ExitPlan? = null,
+    val exitPlanPresetToken: AlertTokenPreset? = null,
+    val showAddWatchWalletSheet: Boolean = false,
+    val watchWalletEditTarget: WatchedWallet? = null,
+    val watchWalletPrefillAddress: String? = null,
+    val watchWalletPrefillLabel: String? = null,
+    val isSavingWatchedWallet: Boolean = false,
+    val watchWalletInputError: String? = null,
     val alertSearchResults: List<PoolRadarItem> = emptyList(),
     val isSearchingAlertTokens: Boolean = false,
     // Scan, Unified Pay & Receive Sheets + Multi-Fiat FX
@@ -220,10 +254,16 @@ data class VigilUiState(
     val isRequestingAirdrop: Boolean = false,
     val airdropStatusMessage: String? = null,
     val airdropStatusIsError: Boolean = false,
-    // Auto-Scanned Connected Wallet Protection & On-Chain History
+    // Auto-Scanned Connected Wallet Protection, Wallet Cleanup & On-Chain History
     val ownWalletXray: WalletXrayResult? = null,
     val isScanningOwnWallet: Boolean = false,
     val ownWalletError: String? = null,
+    val walletCleanupReport: WalletCleanupReport? = null,
+    val isScanningCleanup: Boolean = false,
+    val cleanupError: String? = null,
+    val showWalletCleanupSheet: Boolean = false,
+    val cleanupActiveSection: Int = 0, // 0 = Locked rent, 1 = Approvals
+    val selectedEmptyAccountAddresses: Set<String> = emptySet(),
     val ownWalletHistory: List<WalletHistoryItem> = emptyList(),
     val ownHistoryNextBefore: String? = null,
     val ownHistoryHasMore: Boolean = false,
@@ -253,8 +293,14 @@ data class VigilUiState(
         previewModeEnabled = false,
     ),
     val isCheckingSgt: Boolean = false,
-    // Alerts & Settings
+    // Alerts, Self-Custody Exit Plans, Wallet Watch & Settings
     val alerts: List<GuardAlert> = emptyList(),
+    val exitPlans: List<ExitPlan> = emptyList(),
+    val watchedWallets: List<WatchedWallet> = emptyList(),
+    val walletWatchEvents: List<WatchedWalletEvent> = emptyList(),
+    val isLoadingWalletWatch: Boolean = false,
+    val walletWatchError: String? = null,
+    val selectedWatchFilterAddress: String? = null,
     val isCheckingAlertsNow: Boolean = false,
     val proxyUrl: String = VigilApiClient.DEFAULT_PROXY_URL,
 ) {
@@ -272,7 +318,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         const val SOL_MINT = "So11111111111111111111111111111111111111112"
-        const val SAMPLE_WHALE_WALLET = "86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY"
         private const val QUOTE_REFRESH_SECONDS = 8
         private const val QUOTE_STALE_MS = 25_000L
         private val KNOWN_SOLANA_COIN_IDS = mapOf(
@@ -316,13 +361,17 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     private var snackbarJob: Job? = null
     private var snackbarActionCallback: (() -> Unit)? = null
     private var lastDeletedAlert: GuardAlert? = null
+    private var lastDeletedExitPlan: ExitPlan? = null
+    private var lastDeletedWatchedWallet: WatchedWallet? = null
     private var lastRemovedWatchlistMint: String? = null
     private var dismissedClipboardValue: String? = null
-    private var pendingEnableShakeAfterOverlayPermission: Boolean = false
-    private var stickyWalletAddress: String? = null
+    private var canonicalWalletAddress: String? = store.loadConnectedWalletAddress()
+    private val recentlyBoughtMints = mutableSetOf<String>()
+    private var lastWalletWatchFetchedMs: Long = 0L
 
     private var searchJob: Job? = null
     private var alertSearchJob: Job? = null
+    private var widgetSearchJob: Job? = null
     private var auditJob: Job? = null
     private var feedJob: Job? = null
     private var newsJob: Job? = null
@@ -330,6 +379,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     private var quoteJob: Job? = null
     private var quoteCountdownJob: Job? = null
     private var authCollectorJob: Job? = null
+    private var walletWatchJob: Job? = null
+    private var walletStateJob: Job? = null
+    private var ownWalletScanJob: Job? = null
+    private var ownHistoryJob: Job? = null
+    private var cleanupScanJob: Job? = null
+    private var ownGuardSeedJob: Job? = null
 
     private fun buildSeekerConnect(cluster: String): SeekerConnect<ComponentActivity> {
         val app = getApplication<Application>()
@@ -343,8 +398,8 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 ),
                 chain = chainId,
             ),
-            MwaSeekerLink(app),
-            SharedPreferencesAuthorizationCache(app, "vigil_auth_v3_$cluster"),
+            ResilientSeekerLink(app),
+            UnifiedClusterAuthorizationCache(app, cluster, store),
             dialogs,
         )
     }
@@ -360,14 +415,18 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         run {
             val savedCluster = store.loadSolanaCluster()
             val savedProxy = store.loadProxyUrl()
-            val canOverlay = Settings.canDrawOverlays(application)
-            val savedShake = store.loadShakeAuditEnabled() && canOverlay
+            val savedWallet = store.loadConnectedWalletAddress()
             val cached = store.loadCachedRadarJson()?.let { apiClient.parseCachedRadar(it) }
             val initialTrending = cached?.pools.orEmpty()
+            val initialWidgetMints = store.resolveEffectiveWidgetWatchMints()
+            val initialCatalog = store.loadWidgetTokenCatalog()
             VigilUiState(
                 solanaCluster = savedCluster,
-                shakeAuditEnabled = savedShake,
-                hasOverlayPermission = canOverlay,
+                walletAddress = savedWallet,
+                widgetMode = store.loadWidgetMode(),
+                widgetWatchMints = initialWidgetMints,
+                widgetWatchEntries = initialWidgetMints.mapNotNull { initialCatalog[it] },
+                widgetHasCustomPins = store.hasCustomWidgetMints(),
                 isOnline = networkMonitor.isOnline.value,
                 isLoadingRadar = initialTrending.isEmpty(),
                 market = cached?.market ?: MarketOverview(),
@@ -380,10 +439,13 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 watchlistMints = store.loadWatchlistMints(),
                 dataSourceMode = cached?.sourceMode ?: DataSourceMode.OFFLINE,
                 alerts = store.loadAlerts(),
+                exitPlans = store.loadExitPlans(),
+                watchedWallets = store.loadWatchedWallets(),
+                walletWatchEvents = store.loadCachedWatchEvents(),
                 activityReceipts = store.loadActivityReceipts(),
                 proxyUrl = savedProxy,
                 sgt = SgtVerification(
-                    address = "",
+                    address = savedWallet.orEmpty(),
                     hasOnChainSgt = false,
                     sgtMint = null,
                     isSeekerHardware = isSeekerHardware,
@@ -401,10 +463,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         priceStream.setProxyUrl(_uiState.value.proxyUrl)
         bindSeekerAuthFlow()
         observeNetworkConnectivity()
-        observeShakeServiceState()
-        if (_uiState.value.shakeAuditEnabled) {
-            VigilShakeGuardService.start(application)
-        }
+        observeLiveTicksForExitPlans()
 
         viewModelScope.launch {
             refreshWalletAvailability()
@@ -412,6 +471,9 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         }
         refreshRadar(fromPull = false)
         loadFxRates()
+        if (_uiState.value.watchedWallets.isNotEmpty()) {
+            refreshWalletWatchFeed(showSpinner = _uiState.value.walletWatchEvents.isEmpty(), notifyNew = false)
+        }
     }
 
     // ---- App Lifecycle Hooks (Battery & WebSocket Hygiene) ----
@@ -442,86 +504,20 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             .launchIn(viewModelScope)
     }
 
-    private fun observeShakeServiceState() {
-        VigilShakeGuardService.isRunning
-            .onEach { running ->
-                val canOverlay = Settings.canDrawOverlays(getApplication())
-                val persisted = store.loadShakeAuditEnabled()
-                _uiState.update {
-                    it.copy(
-                        hasOverlayPermission = canOverlay,
-                        shakeAuditEnabled = (running || persisted) && canOverlay,
-                    )
-                }
+    private fun observeLiveTicksForExitPlans() {
+        priceStream.livePrices
+            .onEach { ticks ->
+                if (ticks.isEmpty()) return@onEach
+                val activePlans = _uiState.value.exitPlans.filter { it.active && !it.isTriggered }
+                if (activePlans.isEmpty()) return@onEach
+                val priceMap = ticks.mapValues { it.value.priceUsd to it.value.change24h }
+                evaluateExitPlans(
+                    pools = _uiState.value.activePools,
+                    batchPrices = priceMap,
+                    snapshots = emptyMap(),
+                )
             }
             .launchIn(viewModelScope)
-    }
-
-    /**
-     * Toggles system-wide Shake-to-Audit.
-     * Returns true if applied immediately, or false if the Activity should launch
-     * Android's "Display over other apps" permission screen first.
-     */
-    fun setShakeAuditEnabled(enabled: Boolean): Boolean {
-        val app = getApplication<Application>()
-        if (!enabled) {
-            pendingEnableShakeAfterOverlayPermission = false
-            store.saveShakeAuditEnabled(false)
-            VigilShakeGuardService.stop(app)
-            HapticEngine.pulseTick(app)
-            _uiState.update { it.copy(shakeAuditEnabled = false) }
-            showSnackbar("Shake to audit turned off")
-            return true
-        }
-        val canOverlay = Settings.canDrawOverlays(app)
-        if (!canOverlay) {
-            pendingEnableShakeAfterOverlayPermission = true
-            _uiState.update { it.copy(hasOverlayPermission = false) }
-            return false
-        }
-        pendingEnableShakeAfterOverlayPermission = false
-        val started = VigilShakeGuardService.start(app)
-        store.saveShakeAuditEnabled(started)
-        _uiState.update { it.copy(shakeAuditEnabled = started, hasOverlayPermission = true) }
-        if (started) {
-            HapticEngine.pulseConfirm(app)
-            showSnackbar("Shake to audit active in Telegram, X, and all apps")
-        } else {
-            showSnackbar("Could not start Shake to audit right now", isError = true)
-        }
-        return true
-    }
-
-    fun syncShakeAuditRuntimeState() {
-        val app = getApplication<Application>()
-        val canOverlay = Settings.canDrawOverlays(app)
-        if (pendingEnableShakeAfterOverlayPermission) {
-            pendingEnableShakeAfterOverlayPermission = false
-            if (canOverlay) {
-                setShakeAuditEnabled(true)
-            } else {
-                _uiState.update { it.copy(hasOverlayPermission = false, shakeAuditEnabled = false) }
-                showSnackbar("Allow Display over other apps to use Shake to audit", isError = true)
-            }
-            return
-        }
-        val persisted = store.loadShakeAuditEnabled()
-        if (persisted && canOverlay) {
-            if (!VigilShakeGuardService.isRunning.value) {
-                VigilShakeGuardService.start(app)
-            } else {
-                VigilShakeGuardService.ensureListening(app)
-            }
-        } else if (persisted && !canOverlay) {
-            store.saveShakeAuditEnabled(false)
-            VigilShakeGuardService.stop(app)
-        }
-        _uiState.update {
-            it.copy(
-                hasOverlayPermission = canOverlay,
-                shakeAuditEnabled = store.loadShakeAuditEnabled() && canOverlay,
-            )
-        }
     }
 
     private fun refreshWalletAvailability() {
@@ -619,16 +615,34 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         openMint: String?,
         openSwapMint: String?,
         openWallet: String? = null,
+        openSellMint: String? = null,
+        sellPercent: Int = 100,
     ) {
         when (openTab?.uppercase(Locale.US)) {
             "SCAN" -> selectTab(VigilTab.SCAN)
-            "ALERTS" -> selectTab(VigilTab.ALERTS)
+            "ALERTS", "WALLET_WATCH" -> {
+                selectTab(VigilTab.ALERTS)
+                selectAlertsSection(0)
+            }
+            "EXIT_PLANS" -> {
+                selectTab(VigilTab.ALERTS)
+                selectAlertsSection(1)
+            }
             "WALLET", "VAULT" -> selectTab(VigilTab.VAULT)
             "MARKETS", "PULSE" -> selectTab(VigilTab.PULSE)
+            "WIDGET_CONFIG" -> openWidgetPreviewSheet()
         }
         if (!openWallet.isNullOrBlank()) {
             _uiState.update { it.copy(showWalletInspectorSheet = true, xrayInputAddress = openWallet) }
             scanWalletXray(openWallet)
+            return
+        }
+        if (!openSellMint.isNullOrBlank() && SolanaMath.isValidBase58Address(openSellMint)) {
+            openSellSheet(
+                mint = openSellMint,
+                sellPercent = sellPercent,
+                bannerLabel = "Exit plan: selling ${sellPercent.coerceIn(10, 100)}% to SOL",
+            )
             return
         }
         if (!openSwapMint.isNullOrBlank() && SolanaMath.isValidBase58Address(openSwapMint)) {
@@ -648,11 +662,18 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         authCollectorJob?.cancel()
         authCollectorJob = seekerConnect.authorization
             .onEach { auth ->
-                val authAddr = auth?.accounts?.firstOrNull()?.address
-                if (authAddr != null) {
-                    stickyWalletAddress = authAddr
+                val authAddr = auth?.accounts?.firstOrNull()?.address?.trim()?.takeIf { it.isNotEmpty() }
+                if (authAddr != null && !store.hasExplicitlyDisconnectedWallet()) {
+                    if (UnifiedClusterAuthorizationCache.explicitConnectInProgress || canonicalWalletAddress == null) {
+                        canonicalWalletAddress = authAddr
+                        store.saveConnectedWalletAddress(authAddr)
+                        purgeOwnWalletFromWatchState(authAddr)
+                    }
                 }
-                val effectiveAddr = authAddr ?: stickyWalletAddress
+                val effectiveAddr = canonicalWalletAddress ?: store.loadConnectedWalletAddress()
+                if (effectiveAddr != null) {
+                    canonicalWalletAddress = effectiveAddr
+                }
                 val prevAddr = _uiState.value.walletAddress
                 _uiState.update { state ->
                     state.copy(
@@ -661,18 +682,31 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (effectiveAddr != null) {
+                    seedOwnWalletGuardBaselineQuietly(effectiveAddr, _uiState.value.solanaCluster)
                     if (effectiveAddr != prevAddr || _uiState.value.ownWalletXray == null) {
                         refreshWalletState(effectiveAddr)
                         scanOwnWalletProtection(effectiveAddr)
+                        scanOwnWalletCleanup(effectiveAddr)
                         loadOwnWalletHistory(address = effectiveAddr, loadMore = false)
+                    } else if (_uiState.value.walletCleanupReport == null && !_uiState.value.isScanningCleanup) {
+                        scanOwnWalletCleanup(effectiveAddr)
                     }
                 } else {
+                    cancelClusterScopedJobs()
                     _uiState.update {
                         it.copy(
                             solBalanceCluster = null,
                             walletSkrDomain = null,
                             ownWalletXray = null,
                             ownWalletError = null,
+                            walletCleanupReport = null,
+                            isScanningCleanup = false,
+                            cleanupError = null,
+                            showWalletCleanupSheet = false,
+                            selectedEmptyAccountAddresses = emptySet(),
+                            confirmReclaimRent = false,
+                            confirmRevokeApproval = null,
+                            confirmRevokeAllApprovals = false,
                             ownWalletHistory = emptyList(),
                             ownHistoryNextBefore = null,
                             ownHistoryHasMore = false,
@@ -682,6 +716,77 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             .launchIn(viewModelScope)
+    }
+
+    private fun cancelClusterScopedJobs() {
+        walletStateJob?.cancel()
+        ownWalletScanJob?.cancel()
+        ownHistoryJob?.cancel()
+        cleanupScanJob?.cancel()
+        ownGuardSeedJob?.cancel()
+    }
+
+    private fun purgeOwnWalletFromWatchState(ownAddress: String) {
+        val currentWatched = _uiState.value.watchedWallets
+        if (currentWatched.none { it.isOwnWallet || it.address.equals(ownAddress, ignoreCase = true) }) return
+        val filteredWatched = currentWatched.filterNot {
+            it.isOwnWallet || it.address.equals(ownAddress, ignoreCase = true)
+        }
+        val filteredEvents = _uiState.value.walletWatchEvents.filterNot {
+            it.isOwnWallet || it.walletAddress.equals(ownAddress, ignoreCase = true)
+        }
+        store.saveWatchedWallets(filteredWatched)
+        store.saveCachedWatchEvents(filteredEvents)
+        _uiState.update {
+            it.copy(
+                watchedWallets = filteredWatched,
+                walletWatchEvents = filteredEvents,
+                selectedWatchFilterAddress = it.selectedWatchFilterAddress?.takeUnless { sel ->
+                    sel.equals(ownAddress, ignoreCase = true)
+                },
+            )
+        }
+    }
+
+    private fun seedOwnWalletGuardBaselineQuietly(address: String, @Suppress("UNUSED_PARAMETER") cluster: String) {
+        val existing = store.loadOwnWalletGuardCursor(address, "mainnet")
+        if (existing.baselineSeeded) return
+        ownGuardSeedJob?.cancel()
+        ownGuardSeedJob = viewModelScope.launch {
+            val probe = WatchedWallet(
+                id = "own_guard_$address",
+                address = address,
+                label = "Connected wallet",
+                mode = WalletWatchMode.ALL_MOVES,
+                minUsd = 0.0,
+                isOwnWallet = true,
+                active = true,
+                notifyEnabled = true,
+            )
+            val feed = runCatching {
+                apiClient.fetchWalletWatchFeed(
+                    proxyBaseUrl = _uiState.value.proxyUrl,
+                    wallets = listOf(probe),
+                    network = "mainnet",
+                    limitPerWallet = 5,
+                )
+            }.getOrNull() ?: return@launch
+            val cursor = feed.cursors.firstOrNull { it.address.equals(address, ignoreCase = true) }
+            val latestTs = maxOf(
+                cursor?.latestBlockTimeMs ?: 0L,
+                feed.events.maxOfOrNull { it.blockTimeMs } ?: 0L,
+                System.currentTimeMillis(),
+            )
+            store.saveOwnWalletGuardCursor(
+                OwnWalletGuardCursor(
+                    address = address,
+                    cluster = "mainnet",
+                    baselineSeeded = true,
+                    lastNotifiedSignature = cursor?.latestSignature,
+                    lastNotifiedBlockTimeMs = latestTs,
+                ),
+            )
+        }
     }
 
     fun requestClusterSwitch(cluster: String) {
@@ -703,19 +808,36 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     private fun applySolanaCluster(clean: String) {
         store.saveSolanaCluster(clean)
         HapticEngine.pulseTick(getApplication())
-        val keepWallet = _uiState.value.walletAddress ?: stickyWalletAddress
-        stickyWalletAddress = keepWallet
+        val keepWallet = canonicalWalletAddress ?: _uiState.value.walletAddress ?: store.loadConnectedWalletAddress()
+        canonicalWalletAddress = keepWallet
+        if (keepWallet != null) {
+            store.saveConnectedWalletAddress(keepWallet)
+        }
+        cancelClusterScopedJobs()
+        stopQuoteLoop()
         _uiState.update {
             it.copy(
                 solanaCluster = clean,
                 walletAddress = keepWallet,
                 solBalanceCluster = null,
+                isScanningOwnWallet = keepWallet != null,
                 ownWalletXray = null,
                 ownWalletError = null,
+                walletCleanupReport = null,
+                isScanningCleanup = keepWallet != null,
+                cleanupError = null,
+                selectedEmptyAccountAddresses = emptySet(),
+                confirmReclaimRent = false,
+                confirmRevokeApproval = null,
+                confirmRevokeAllApprovals = false,
                 ownWalletHistory = emptyList(),
                 ownHistoryNextBefore = null,
                 ownHistoryHasMore = false,
+                isLoadingOwnHistory = keepWallet != null,
+                isLoadingMoreOwnHistory = false,
                 ownHistoryError = null,
+                jupiterQuote = null,
+                quoteError = null,
                 airdropStatusMessage = null,
                 airdropStatusIsError = false,
             )
@@ -726,9 +848,23 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             refreshWalletAvailability()
             seekerConnect.restore()
             if (keepWallet != null) {
+                seedOwnWalletGuardBaselineQuietly(keepWallet, clean)
                 refreshWalletState(keepWallet)
                 scanOwnWalletProtection(keepWallet)
+                scanOwnWalletCleanup(keepWallet)
                 loadOwnWalletHistory(address = keepWallet, loadMore = false)
+            }
+            VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = true)
+            if (_uiState.value.showBuySheet) {
+                val activeMint = _uiState.value.tokenAudit?.tokenAddress ?: _uiState.value.selectedPool?.tokenAddress
+                if (!activeMint.isNullOrBlank()) {
+                    requestSwapQuote(
+                        tokenMint = activeMint,
+                        isBuy = _uiState.value.swapIsBuy,
+                        amountStr = _uiState.value.buySolInput,
+                        slippageBps = _uiState.value.swapSlippageBps,
+                    )
+                }
             }
         }
         showSnackbar(if (clean == "mainnet") "Switched to Solana Mainnet" else "Switched to Solana Devnet")
@@ -741,6 +877,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeTab = tab) }
         if (tab == VigilTab.SCAN && _uiState.value.fxRates.tokens.isEmpty()) {
             loadFxRates()
+        }
+        if (tab == VigilTab.ALERTS &&
+            _uiState.value.watchedWallets.isNotEmpty() &&
+            System.currentTimeMillis() - lastWalletWatchFetchedMs > 25_000L
+        ) {
+            refreshWalletWatchFeed(showSpinner = _uiState.value.walletWatchEvents.isEmpty(), notifyNew = false)
         }
     }
 
@@ -755,11 +897,222 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openWidgetPreviewSheet() {
         HapticEngine.pulseTick(getApplication())
-        _uiState.update { it.copy(showSettingsSheet = false, showWidgetPreviewSheet = true) }
+        val watchMints = store.resolveEffectiveWidgetWatchMints()
+        val catalog = store.loadWidgetTokenCatalog()
+        _uiState.update {
+            it.copy(
+                showSettingsSheet = false,
+                showWidgetPreviewSheet = true,
+                widgetMode = store.loadWidgetMode(),
+                widgetWatchMints = watchMints,
+                widgetWatchEntries = watchMints.mapNotNull { m -> catalog[m] },
+                widgetHasCustomPins = store.hasCustomWidgetMints(),
+                widgetSearchResults = emptyList(),
+                isSearchingWidgetTokens = false,
+            )
+        }
+        refreshWidgetWatchEntries()
     }
 
     fun dismissWidgetPreviewSheet() {
-        _uiState.update { it.copy(showWidgetPreviewSheet = false) }
+        widgetSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                showWidgetPreviewSheet = false,
+                widgetSearchResults = emptyList(),
+                isSearchingWidgetTokens = false,
+            )
+        }
+    }
+
+    fun setWidgetDisplayMode(mode: WidgetDisplayMode) {
+        HapticEngine.pulseTick(getApplication())
+        store.saveWidgetMode(mode)
+        _uiState.update { it.copy(widgetMode = mode) }
+        if (mode == WidgetDisplayMode.WATCHLIST) {
+            refreshWidgetWatchEntries()
+        }
+        VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = true)
+    }
+
+    fun addWidgetWatchToken(
+        mint: String,
+        symbol: String,
+        name: String,
+        imageUrl: String?,
+        priceUsd: Double,
+        change24hPct: Double,
+    ) {
+        val clean = mint.trim()
+        if (!SolanaMath.isValidBase58Address(clean)) return
+        val current = store.resolveEffectiveWidgetWatchMints().toMutableList()
+        if (current.any { it.equals(clean, ignoreCase = true) }) {
+            showSnackbar("$symbol is already on your widget")
+            return
+        }
+        if (current.size >= 4) {
+            showSnackbar("Widget holds up to 4 tokens. Remove one first.", isError = true)
+            return
+        }
+        HapticEngine.pulseTick(getApplication())
+        store.saveWidgetTokenCatalog(
+            listOf(
+                WidgetTokenEntry(
+                    mint = clean,
+                    symbol = symbol.ifBlank { clean.take(4).uppercase() },
+                    name = name.ifBlank { symbol },
+                    imageUrl = imageUrl,
+                    priceUsd = priceUsd,
+                    change24hPct = change24hPct,
+                ),
+            ),
+        )
+        current += clean
+        store.saveWidgetCustomMints(current)
+        val catalog = store.loadWidgetTokenCatalog()
+        _uiState.update {
+            it.copy(
+                widgetWatchMints = current,
+                widgetWatchEntries = current.mapNotNull { m -> catalog[m] },
+                widgetHasCustomPins = true,
+                widgetSearchResults = emptyList(),
+                isSearchingWidgetTokens = false,
+            )
+        }
+        refreshWidgetWatchEntries()
+        VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = true)
+    }
+
+    fun removeWidgetWatchToken(mint: String) {
+        val clean = mint.trim()
+        val next = store.resolveEffectiveWidgetWatchMints()
+            .filterNot { it.equals(clean, ignoreCase = true) }
+        HapticEngine.pulseTick(getApplication())
+        store.saveWidgetCustomMints(next)
+        val catalog = store.loadWidgetTokenCatalog()
+        _uiState.update {
+            it.copy(
+                widgetWatchMints = next,
+                widgetWatchEntries = next.mapNotNull { m -> catalog[m] },
+                widgetHasCustomPins = true,
+            )
+        }
+        VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = false)
+    }
+
+    fun moveWidgetWatchTokenUp(mint: String) {
+        val clean = mint.trim()
+        val list = store.resolveEffectiveWidgetWatchMints().toMutableList()
+        val idx = list.indexOfFirst { it.equals(clean, ignoreCase = true) }
+        if (idx <= 0) return
+        HapticEngine.pulseTick(getApplication())
+        val tmp = list[idx - 1]
+        list[idx - 1] = list[idx]
+        list[idx] = tmp
+        store.saveWidgetCustomMints(list)
+        val catalog = store.loadWidgetTokenCatalog()
+        _uiState.update {
+            it.copy(
+                widgetWatchMints = list,
+                widgetWatchEntries = list.mapNotNull { m -> catalog[m] },
+                widgetHasCustomPins = true,
+            )
+        }
+        VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = false)
+    }
+
+    fun resetWidgetWatchToAuto() {
+        HapticEngine.pulseTick(getApplication())
+        store.clearWidgetCustomMints()
+        val autoMints = store.resolveEffectiveWidgetWatchMints()
+        val catalog = store.loadWidgetTokenCatalog()
+        _uiState.update {
+            it.copy(
+                widgetWatchMints = autoMints,
+                widgetWatchEntries = autoMints.mapNotNull { m -> catalog[m] },
+                widgetHasCustomPins = false,
+            )
+        }
+        refreshWidgetWatchEntries()
+        VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = true)
+    }
+
+    fun searchTokensForWidget(query: String) {
+        widgetSearchJob?.cancel()
+        val q = query.trim()
+        if (q.length < 2) {
+            _uiState.update { it.copy(widgetSearchResults = emptyList(), isSearchingWidgetTokens = false) }
+            return
+        }
+        widgetSearchJob = viewModelScope.launch {
+            delay(260L)
+            _uiState.update { it.copy(isSearchingWidgetTokens = true) }
+            runCatching { apiClient.searchPools(_uiState.value.proxyUrl, q) }
+                .onSuccess { pools ->
+                    _uiState.update {
+                        it.copy(
+                            widgetSearchResults = pools.distinctBy { p -> p.tokenAddress }.take(10),
+                            isSearchingWidgetTokens = false,
+                        )
+                    }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(isSearchingWidgetTokens = false) }
+                }
+        }
+    }
+
+    fun syncHomeWidgetNow() {
+        HapticEngine.pulseConfirm(getApplication())
+        VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = true)
+        showSnackbar("Home screen widget synced")
+    }
+
+    private fun refreshWidgetWatchEntries() {
+        val mints = store.resolveEffectiveWidgetWatchMints()
+        if (mints.isEmpty()) {
+            _uiState.update { it.copy(widgetWatchMints = emptyList(), widgetWatchEntries = emptyList()) }
+            return
+        }
+        viewModelScope.launch {
+            val snaps = runCatching {
+                apiClient.fetchMultiTokenSnapshots(_uiState.value.proxyUrl, mints, "mainnet")
+            }.getOrDefault(emptyMap())
+            val catalogBefore = store.loadWidgetTokenCatalog()
+            if (snaps.isNotEmpty()) {
+                val fresh = snaps.values.map { s ->
+                    val prev = catalogBefore[s.mint]
+                    WidgetTokenEntry(
+                        mint = s.mint,
+                        symbol = s.symbol ?: prev?.symbol ?: s.mint.take(4).uppercase(),
+                        name = s.name ?: prev?.name ?: s.symbol ?: "Solana Token",
+                        imageUrl = s.imageUrl ?: prev?.imageUrl,
+                        priceUsd = s.priceUsd,
+                        change24hPct = s.priceChange24h,
+                    )
+                }
+                store.saveWidgetTokenCatalog(fresh)
+            }
+            val catalogAfter = store.loadWidgetTokenCatalog()
+            val latestMints = store.resolveEffectiveWidgetWatchMints()
+            val entries = latestMints.map { m ->
+                catalogAfter[m] ?: WidgetTokenEntry(
+                    mint = m,
+                    symbol = if (m == "So11111111111111111111111111111111111111112") "SOL" else m.take(4).uppercase(),
+                    name = if (m == "So11111111111111111111111111111111111111112") "Solana" else m.take(6),
+                    imageUrl = null,
+                    priceUsd = if (m == "So11111111111111111111111111111111111111112") _uiState.value.market.solPriceUsd else 0.0,
+                    change24hPct = if (m == "So11111111111111111111111111111111111111112") _uiState.value.market.solChange24h else 0.0,
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    widgetWatchMints = latestMints,
+                    widgetWatchEntries = entries,
+                    widgetHasCustomPins = store.hasCustomWidgetMints(),
+                )
+            }
+        }
     }
 
     // ---- Paginated Markets, Watchlist & Realtime Subscription ----
@@ -979,6 +1332,10 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         refreshWatchlistPools()
         syncSubscribedMints()
         if (wasStarred) {
+            if (!store.hasCustomWidgetMints()) {
+                refreshWidgetWatchEntries()
+                VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = true)
+            }
             lastRemovedWatchlistMint = clean
             showSnackbar(
                 text = "Removed $symbol from Watchlist",
@@ -990,9 +1347,17 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(watchlistMints = restored) }
                     refreshWatchlistPools()
                     syncSubscribedMints()
+                    if (!store.hasCustomWidgetMints()) {
+                        refreshWidgetWatchEntries()
+                        VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = true)
+                    }
                 },
             )
         } else {
+            if (!store.hasCustomWidgetMints()) {
+                refreshWidgetWatchEntries()
+                VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = true)
+            }
             showSnackbar("Added $symbol to Watchlist")
         }
     }
@@ -1104,6 +1469,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             add(SOL_MINT)
             state.activeAuditMint?.let { add(it) }
             state.watchlistMints.forEach { add(it) }
+            state.exitPlans.forEach { add(it.tokenAddress) }
             state.alerts.filter { it.active }.forEach { add(it.tokenAddress) }
             state.activePools.take(24).forEach { add(it.tokenAddress) }
             state.ownWalletXray?.holdings?.take(10)?.forEach { add(it.mint) }
@@ -1232,6 +1598,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                     syncSubscribedMints()
                     VigilHomeWidgetProvider.updateFromApp(getApplication(), bundle.market, bundle.pools)
                     evaluateGuards(bundle.market, bundle.pools)
+                    evaluateExitPlans(bundle.pools)
                     val activeTab = _uiState.value.activeFeedTab
                     if (activeTab == FeedTab.NEWS) {
                         loadNewsFeed(loadMore = false)
@@ -1407,6 +1774,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 showBuySheet = true,
                 swapIsBuy = true,
                 buySolInput = "0.1",
+                activeSellExitBanner = null,
                 jupiterQuote = null,
                 quoteError = null,
                 quoteSecondsLeft = QUOTE_REFRESH_SECONDS,
@@ -1418,11 +1786,56 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         requestSwapQuote(mint, isBuy = true, amountStr = "0.1", slippageBps = _uiState.value.swapSlippageBps)
     }
 
+    /**
+     * Opens Swap Sheet pre-flipped into SELL mode (TOKEN -> SOL) with the exact Exit Plan
+     * sell percentage pre-filled from the user's connected wallet balance.
+     */
+    fun openSellSheet(
+        mint: String,
+        sellPercent: Int = 100,
+        bannerLabel: String? = null,
+    ) {
+        val cleanMint = mint.trim()
+        if (!SolanaMath.isValidBase58Address(cleanMint) || cleanMint == SOL_MINT) return
+        HapticEngine.pulseTick(getApplication())
+        if (_uiState.value.activeAuditMint != cleanMint) {
+            openTokenAudit(cleanMint)
+        }
+        val cleanPct = sellPercent.coerceIn(10, 100)
+        val held = connectedTokenBalance(cleanMint)
+        val sellAmountStr = if (held != null && held > 0.0) {
+            val rawAmt = BigDecimal.valueOf(held)
+                .multiply(BigDecimal.valueOf(cleanPct / 100.0))
+                .setScale(4, RoundingMode.DOWN)
+                .stripTrailingZeros()
+                .toPlainString()
+            if (rawAmt == "0") "10" else rawAmt
+        } else {
+            "10"
+        }
+        _uiState.update {
+            it.copy(
+                showBuySheet = true,
+                swapIsBuy = false,
+                buySolInput = sellAmountStr,
+                activeSellExitBanner = bannerLabel ?: "Exit plan: selling $cleanPct% to SOL",
+                jupiterQuote = null,
+                quoteError = null,
+                quoteSecondsLeft = QUOTE_REFRESH_SECONDS,
+                swapReceipt = null,
+                swapProgressLabel = null,
+                confirmHoneypotSwap = false,
+            )
+        }
+        requestSwapQuote(cleanMint, isBuy = false, amountStr = sellAmountStr, slippageBps = _uiState.value.swapSlippageBps)
+    }
+
     fun dismissBuySheet() {
         stopQuoteLoop()
         _uiState.update {
             it.copy(
                 showBuySheet = false,
+                activeSellExitBanner = null,
                 isFetchingQuote = false,
                 quoteError = null,
                 swapReceipt = null,
@@ -1444,6 +1857,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 swapIsBuy = nextBuy,
                 buySolInput = defaultInput,
+                activeSellExitBanner = null,
                 jupiterQuote = null,
                 quoteError = null,
             )
@@ -1553,10 +1967,19 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         rawAmt: String,
         slippageBps: Int,
     ) {
+        val targetCluster = _uiState.value.solanaCluster
         _uiState.update { it.copy(isFetchingQuote = true, quoteError = null) }
         runCatching {
-            apiClient.fetchJupiterQuoteRaw(_uiState.value.proxyUrl, inputMint, outputMint, rawAmt, slippageBps)
+            apiClient.fetchJupiterQuoteRaw(
+                proxyBaseUrl = _uiState.value.proxyUrl,
+                inputMint = inputMint,
+                outputMint = outputMint,
+                rawAmount = rawAmt,
+                slippageBps = slippageBps,
+                cluster = targetCluster,
+            )
         }.onSuccess { quote ->
+            if (_uiState.value.solanaCluster != targetCluster) return@onSuccess
             _uiState.update {
                 it.copy(
                     jupiterQuote = quote,
@@ -1567,11 +1990,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             }
         }.onFailure { err ->
             if (err is CancellationException) throw err
+            if (_uiState.value.solanaCluster != targetCluster) return@onFailure
             _uiState.update {
                 it.copy(
                     isFetchingQuote = false,
                     jupiterQuote = null,
-                    quoteError = "No active Jupiter route for this amount (${err.message?.take(55)})",
+                    quoteError = "No active swap route for this amount right now",
                 )
             }
         }
@@ -1617,6 +2041,23 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
+        if (!state.swapIsBuy) {
+            val mint = state.tokenAudit?.tokenAddress ?: state.selectedPool?.tokenAddress ?: return
+            val sym = state.tokenAudit?.symbol ?: state.selectedPool?.symbol ?: "token"
+            val held = connectedTokenBalance(mint) ?: 0.0
+            if (held <= 0.0 || bd.toDouble() > held + 1e-6) {
+                showSnackbar(
+                    "Insufficient $sym balance (${PriceFormatter.formatTokenQty(held)} $sym available)",
+                    isError = true,
+                )
+                return
+            }
+            val solBal = state.solBalanceCluster ?: 0.0
+            if (solBal < 0.00001) {
+                showSnackbar("Need at least 0.00001 SOL to pay the Solana network fee", isError = true)
+                return
+            }
+        }
         // Risk-calibrated inverted-safety guard for suspected honeypot / >=25% exit loss
         if (state.swapIsBuy && isCurrentTokenHighExitDanger()) {
             HapticEngine.pulseForRisk(getApplication(), RiskLevel.CRITICAL)
@@ -1650,20 +2091,22 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 txInFlight = true,
                 isWalletBusy = true,
-                swapProgressLabel = "Building Jupiter transaction...",
+                swapProgressLabel = if (state.solanaCluster == "mainnet") {
+                    "Building Jupiter transaction..."
+                } else {
+                    "Building Devnet swap transaction..."
+                },
             )
         }
         try {
             val isMainnet = state.solanaCluster == "mainnet"
-            val txBytes: ByteArray = if (isMainnet) {
-                val built = apiClient.buildJupiterSwapTx(state.proxyUrl, quote.rawQuoteJson, wallet)
-                Base64.decode(built.swapTransactionBase64, Base64.DEFAULT)
-            } else {
-                val blockhash = rpcClient.getLatestBlockhash(SolanaRpcClient.DEVNET_RPC)
-                val side = if (isBuy) "BUY" else "SELL"
-                val memo = "VIGIL:$side|${state.buySolInput}|$symbol|OUT:${quote.outAmountRaw}|RISK:$riskLevel"
-                SolanaRpcClient.buildMemoTransaction(wallet, blockhash, memo)
-            }
+            val built = apiClient.buildJupiterSwapTx(
+                proxyBaseUrl = state.proxyUrl,
+                rawQuoteJson = quote.rawQuoteJson,
+                userPublicKey = wallet,
+                cluster = state.solanaCluster,
+            )
+            val txBytes: ByteArray = Base64.decode(built.swapTransactionBase64, Base64.DEFAULT)
 
             _uiState.update { it.copy(swapProgressLabel = "Approve in your wallet...") }
             val sigBytes = signAndSendWithAuthRecovery(host, txBytes)
@@ -1683,6 +2126,19 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             val routeText = quote.routeLabels.take(2).joinToString(" -> ").ifBlank { "Jupiter" }
 
             // Show dedicated Post-Swap Receipt immediately while polling on-chain confirmation
+            val tokenMintForReceipt = state.tokenAudit?.tokenAddress ?: state.selectedPool?.tokenAddress
+            if (isBuy && !tokenMintForReceipt.isNullOrBlank()) {
+                recentlyBoughtMints += tokenMintForReceipt
+            }
+            val tokenNameForReceipt = state.tokenAudit?.name ?: state.selectedPool?.name ?: symbol
+            val tokenImgForReceipt = state.tokenAudit?.imageUrl ?: state.selectedPool?.imageUrl
+            val entryPriceForReceipt = state.tokenAudit?.priceUsd?.takeIf { it > 0.0 }
+                ?: state.selectedPool?.priceUsd?.takeIf { it > 0.0 }
+                ?: livePrices.value[tokenMintForReceipt.orEmpty()]?.priceUsd
+                ?: 0.0
+            val liqForReceipt = state.tokenAudit?.totalLiquidityUsd?.takeIf { it > 0.0 }
+                ?: state.selectedPool?.liquidityUsd
+                ?: 0.0
             val pendingReceipt = SwapReceiptState(
                 isBuy = isBuy,
                 inputLabel = inHuman,
@@ -1694,6 +2150,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 explorerUrl = solscanUrl,
                 status = "Confirming on Solana...",
                 isConfirmed = false,
+                tokenAddress = tokenMintForReceipt,
+                tokenSymbol = symbol,
+                tokenName = tokenNameForReceipt,
+                tokenImageUrl = tokenImgForReceipt,
+                entryPriceUsd = entryPriceForReceipt,
+                baselineLiquidityUsd = liqForReceipt,
             )
             _uiState.update {
                 it.copy(
@@ -1708,9 +2170,9 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             val activityId = "tx_${System.currentTimeMillis()}"
             val initialActivity = ActivityReceipt(
                 id = activityId,
-                type = if (isMainnet) "SWAP" else "ORDER",
+                type = "SWAP",
                 title = if (isBuy) "Swapped SOL -> $symbol" else "Swapped $symbol -> SOL",
-                subtitle = if (isMainnet) "Jupiter ($routeText)" else "Devnet quote signed",
+                subtitle = if (isMainnet) "Jupiter ($routeText)" else routeText,
                 amountSummary = "$inHuman -> $outHuman",
                 feeSummary = "~0.000005 SOL",
                 signatureBase58 = sigBase58,
@@ -1718,6 +2180,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 cluster = state.solanaCluster,
                 status = "Submitted",
                 timestampMs = System.currentTimeMillis(),
+                walletAddress = wallet,
             )
             prependActivityReceipt(initialActivity)
 
@@ -1739,15 +2202,20 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             updateActivityReceiptStatus(activityId, finalStatus)
             refreshWalletState(wallet)
             scanOwnWalletProtection(wallet)
+            scanOwnWalletCleanup(wallet)
             loadOwnWalletHistory(loadMore = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeekerConnectException) {
             handleSeekerException(e, isTransaction = true)
         } catch (e: Exception) {
+            val detail = e.message?.trim()?.takeIf { it.isNotBlank() && it.length <= 96 }
             showSnackbar(
-                if (state.solanaCluster == "mainnet") "Swap failed: check SOL balance or liquidity"
-                else "Devnet tx failed: request test SOL in Settings",
+                detail ?: if (state.solanaCluster == "mainnet") {
+                    "Swap failed: check SOL balance or liquidity"
+                } else {
+                    "Devnet swap failed: request test SOL in Settings"
+                },
                 isError = true,
             )
         } finally {
@@ -1759,17 +2227,42 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         host: ComponentActivity,
         txBytes: ByteArray,
     ): ByteArray {
-        val hadWallet = _uiState.value.walletAddress != null
+        val expectedWallet = canonicalWalletAddress ?: _uiState.value.walletAddress
+        val hadWallet = expectedWallet != null
+        UnifiedClusterAuthorizationCache.clearRejectedAccountMismatch()
+        val cachedClusterAddr = seekerConnect.authorization.value?.accounts?.firstOrNull()?.address
+        if (expectedWallet != null && cachedClusterAddr != null && !cachedClusterAddr.equals(expectedWallet, ignoreCase = false)) {
+            store.clearClusterAuthCache(getApplication(), _uiState.value.solanaCluster)
+            seekerConnect.restore()
+        }
         val startedAt = System.currentTimeMillis()
         return try {
-            seekerConnect.signAndSendTransactions(host, listOf(txBytes)).single()
+            Log.i("VIGIL_MWA", "signAndSendTransactions bytes=${txBytes.size} hadWallet=$hadWallet")
+            val sig = seekerConnect.signAndSendTransactions(host, listOf(txBytes)).single()
+            val mismatch = UnifiedClusterAuthorizationCache.consumeRejectedAccountMismatch()
+            if (mismatch != null && expectedWallet != null && !mismatch.equals(expectedWallet, ignoreCase = false)) {
+                store.clearClusterAuthCache(getApplication(), _uiState.value.solanaCluster)
+                seekerConnect.restore()
+            }
+            sig
         } catch (e: SeekerConnectException) {
+            val mismatch = UnifiedClusterAuthorizationCache.consumeRejectedAccountMismatch()
+            if (mismatch != null && expectedWallet != null) {
+                store.clearClusterAuthCache(getApplication(), _uiState.value.solanaCluster)
+                seekerConnect.restore()
+                throw IllegalStateException(
+                    "Wallet app is active on ${PriceFormatter.shortAddress(mismatch, 4, 4)}. Switch to ${PriceFormatter.shortAddress(expectedWallet, 4, 4)} or reconnect in Settings.",
+                )
+            }
+            val elapsed = System.currentTimeMillis() - startedAt
+            Log.w("VIGIL_MWA", "signAndSend error code=${e.code} elapsedMs=$elapsed msg=${e.message}", e)
             val isStaleAuth = hadWallet &&
                 e.code == SeekerConnectException.Code.AUTHORIZATION_DECLINED &&
-                (System.currentTimeMillis() - startedAt) < 1_800L
+                elapsed < 5_000L
             if (isStaleAuth) {
-                // Phantom silently rejected an expired auth_token; SeekerConnect cleared it,
-                // so retry once cleanly to open a fresh approval prompt instead of disconnecting.
+                // Wallet rejected an expired auth_token; SeekerConnect cleared it,
+                // so retry once cleanly to open a fresh approval prompt instead of failing.
+                Log.i("VIGIL_MWA", "Retrying signAndSendTransactions after stale auth clearance")
                 seekerConnect.signAndSendTransactions(host, listOf(txBytes)).single()
             } else {
                 throw e
@@ -1778,10 +2271,30 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleSeekerException(e: SeekerConnectException, isTransaction: Boolean) {
+        val mismatch = UnifiedClusterAuthorizationCache.consumeRejectedAccountMismatch()
+        val expected = canonicalWalletAddress ?: _uiState.value.walletAddress
+        if (mismatch != null && expected != null && !mismatch.equals(expected, ignoreCase = false)) {
+            showSnackbar(
+                "Wallet app is on ${PriceFormatter.shortAddress(mismatch, 4, 4)}. Switch to ${PriceFormatter.shortAddress(expected, 4, 4)} or reconnect in Settings.",
+                isError = true,
+            )
+            return
+        }
         val codeName = e.code.toString().uppercase(Locale.US)
+        Log.e("VIGIL_MWA", "SeekerConnectException code=$codeName isTx=$isTransaction msg=${e.message}", e)
         when {
             codeName.contains("CANCEL") -> {
                 // Per Seeker Connect spec: CANCELLED is normal user intent, stays silent.
+            }
+            codeName.contains("ASSOCIATION_FAILED") -> {
+                showSnackbar(
+                    if (isTransaction) {
+                        "Could not connect to your wallet app. Unlock Phantom or Solflare and try again."
+                    } else {
+                        "Wallet connection timed out. Open Phantom or Solflare and retry."
+                    },
+                    isError = true,
+                )
             }
             codeName.contains("SESSION_CLOSED") && isTransaction -> {
                 showSnackbar("Wallet closed early. Check Solscan before retrying.")
@@ -1799,7 +2312,9 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun prependActivityReceipt(receipt: ActivityReceipt) {
-        val next = (listOf(receipt) + _uiState.value.activityReceipts).take(30)
+        val activeWallet = canonicalWalletAddress ?: _uiState.value.walletAddress.orEmpty()
+        val stamped = if (receipt.walletAddress.isNotBlank()) receipt else receipt.copy(walletAddress = activeWallet)
+        val next = (listOf(stamped) + _uiState.value.activityReceipts).take(30)
         store.saveActivityReceipts(next)
         _uiState.update { it.copy(activityReceipts = next) }
     }
@@ -2077,19 +2592,522 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Wallet Cleanup: Native SOL Rent Reclaimer & SPL Approval Revoker ----
+
+    private fun buildCleanupKnownMetaMap(): Map<String, SolanaRpcClient.CleanupTokenMeta> {
+        val state = _uiState.value
+        val ticks = livePrices.value
+        val map = HashMap<String, SolanaRpcClient.CleanupTokenMeta>()
+        state.feedStates.values.forEach { tab ->
+            tab.items.forEach { p ->
+                if (p.tokenAddress.isNotBlank()) {
+                    val liveP = ticks[p.tokenAddress]?.priceUsd?.takeIf { it > 0.0 } ?: p.priceUsd
+                    map[p.tokenAddress] = SolanaRpcClient.CleanupTokenMeta(
+                        symbol = p.symbol.uppercase(Locale.US),
+                        name = p.name,
+                        priceUsd = liveP,
+                        imageUrl = p.imageUrl,
+                    )
+                }
+            }
+            tab.stocks.forEach { s ->
+                val m = s.tokenAddress
+                if (!m.isNullOrBlank()) {
+                    val liveP = ticks[m]?.priceUsd?.takeIf { it > 0.0 } ?: s.priceUsd
+                    map[m] = SolanaRpcClient.CleanupTokenMeta(
+                        symbol = s.symbol.uppercase(Locale.US),
+                        name = s.name,
+                        priceUsd = liveP,
+                        imageUrl = s.imageUrl,
+                    )
+                }
+            }
+        }
+        state.ownWalletXray?.holdings?.forEach { h ->
+            if (h.mint.isNotBlank()) {
+                val liveP = ticks[h.mint]?.priceUsd?.takeIf { it > 0.0 } ?: h.priceUsd
+                map[h.mint] = SolanaRpcClient.CleanupTokenMeta(
+                    symbol = h.symbol.uppercase(Locale.US),
+                    name = h.name,
+                    priceUsd = liveP,
+                    imageUrl = h.imageUrl,
+                )
+            }
+        }
+        val solPrice = ticks[SOL_MINT]?.priceUsd?.takeIf { it > 0.0 } ?: state.market.solPriceUsd
+        map[SOL_MINT] = SolanaRpcClient.CleanupTokenMeta(
+            symbol = "SOL",
+            name = "Wrapped SOL",
+            priceUsd = solPrice,
+            imageUrl = state.market.solImageUrl,
+        )
+        return map
+    }
+
+    fun scanOwnWalletCleanup(address: String = _uiState.value.walletAddress.orEmpty()) {
+        val clean = address.trim()
+        if (!SolanaMath.isValidBase58Address(clean)) return
+        val cluster = _uiState.value.solanaCluster
+        val rpcUrl = if (cluster == "mainnet") SolanaRpcClient.MAINNET_RPC else SolanaRpcClient.DEVNET_RPC
+        cleanupScanJob?.cancel()
+        cleanupScanJob = viewModelScope.launch {
+            _uiState.update { it.copy(isScanningCleanup = true, cleanupError = null) }
+            runCatching {
+                val knownMeta = buildCleanupKnownMetaMap()
+                val baseReport = rpcClient.scanWalletCleanup(
+                    address = clean,
+                    rpcUrl = rpcUrl,
+                    network = cluster,
+                    knownMeta = knownMeta,
+                )
+
+                // Enrich unknown mints on Mainnet with CoinGecko Pro symbol, name, logo & priceUsd
+                val mintsToEnrich = buildList {
+                    baseReport.activeApprovals.forEach { a ->
+                        if (a.priceUsd <= 0.0 || a.imageUrl == null) add(a.mint)
+                    }
+                    baseReport.emptyAccounts.forEach { e ->
+                        if (e.imageUrl == null) add(e.mint)
+                    }
+                }.distinct().take(30)
+
+                val devnetMirrorMap = if (cluster == "devnet" && mintsToEnrich.isNotEmpty()) {
+                    runCatching {
+                        rpcClient.resolveDevnetMirrorMints(mintsToEnrich, SolanaRpcClient.DEVNET_RPC)
+                    }.getOrDefault(emptyMap())
+                } else {
+                    emptyMap()
+                }
+                val lookupMints = mintsToEnrich.map { devnetMirrorMap[it] ?: it }.distinct()
+
+                val rawSnapshots = if (lookupMints.isNotEmpty()) {
+                    runCatching {
+                        apiClient.fetchMultiTokenSnapshots(
+                            proxyBaseUrl = _uiState.value.proxyUrl,
+                            mints = lookupMints,
+                            network = "mainnet",
+                        )
+                    }.getOrDefault(emptyMap())
+                } else {
+                    emptyMap()
+                }
+                val snapshots = if (devnetMirrorMap.isEmpty()) {
+                    rawSnapshots
+                } else {
+                    buildMap {
+                        putAll(rawSnapshots)
+                        for ((devnetMint, mainnetMint) in devnetMirrorMap) {
+                            rawSnapshots[mainnetMint]?.let { put(devnetMint, it) }
+                        }
+                    }
+                }
+
+                if (snapshots.isEmpty()) {
+                    baseReport
+                } else {
+                    val enrichedEmpty = baseReport.emptyAccounts.map { item ->
+                        val snap = snapshots[item.mint] ?: return@map item
+                        item.copy(
+                            symbol = snap.symbol?.uppercase(Locale.US) ?: item.symbol,
+                            name = snap.name ?: item.name,
+                            imageUrl = snap.imageUrl ?: item.imageUrl,
+                        )
+                    }
+                    val enrichedApprovals = baseReport.activeApprovals.map { item ->
+                        val snap = snapshots[item.mint] ?: return@map item
+                        val resolvedPrice = snap.priceUsd.takeIf { it > 0.0 } ?: item.priceUsd
+                        val exposedUsd = minOf(item.delegatedUiAmount, item.heldUiBalance) * resolvedPrice
+                        item.copy(
+                            symbol = snap.symbol?.uppercase(Locale.US) ?: item.symbol,
+                            name = snap.name ?: item.name,
+                            imageUrl = snap.imageUrl ?: item.imageUrl,
+                            priceUsd = resolvedPrice,
+                            exposedNowUsd = exposedUsd,
+                        )
+                    }.sortedWith(
+                        compareByDescending<TokenDelegateApprovalItem> { it.exposedNowUsd }
+                            .thenByDescending { it.heldUiBalance }
+                            .thenBy { it.symbol },
+                    )
+                    baseReport.copy(
+                        emptyAccounts = enrichedEmpty,
+                        activeApprovals = enrichedApprovals,
+                        totalExposedNowUsd = enrichedApprovals.sumOf { it.exposedNowUsd },
+                    )
+                }
+            }.onSuccess { report ->
+                if (_uiState.value.walletAddress != clean || _uiState.value.solanaCluster != cluster) {
+                    return@onSuccess
+                }
+                _uiState.update { prev ->
+                    val availableIds = report.emptyAccounts.map { it.tokenAccountAddress }.toSet()
+                    val retainedSelection = prev.selectedEmptyAccountAddresses.intersect(availableIds)
+                    val nextSelection = if (retainedSelection.isNotEmpty()) {
+                        retainedSelection.take(SolanaRpcClient.MAX_CLEANUP_BATCH).toSet()
+                    } else {
+                        report.emptyAccounts
+                            .take(SolanaRpcClient.MAX_CLEANUP_BATCH)
+                            .map { it.tokenAccountAddress }
+                            .toSet()
+                    }
+                    prev.copy(
+                        walletCleanupReport = report,
+                        isScanningCleanup = false,
+                        cleanupError = null,
+                        selectedEmptyAccountAddresses = nextSelection,
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                if (_uiState.value.walletAddress != clean || _uiState.value.solanaCluster != cluster) {
+                    return@onFailure
+                }
+                _uiState.update {
+                    it.copy(
+                        isScanningCleanup = false,
+                        cleanupError = "Could not scan token accounts right now",
+                    )
+                }
+            }
+        }
+    }
+
+    fun openWalletCleanupSheet(preferApprovals: Boolean = false) {
+        val state = _uiState.value
+        if (state.walletAddress == null) {
+            showSnackbar("Connect your wallet first to scan accounts")
+            return
+        }
+        HapticEngine.pulseTick(getApplication())
+        val report = state.walletCleanupReport
+        val defaultTab = when {
+            preferApprovals -> 1
+            report != null && report.emptyAccounts.isEmpty() && report.activeApprovals.isNotEmpty() -> 1
+            else -> 0
+        }
+        _uiState.update {
+            it.copy(
+                showWalletCleanupSheet = true,
+                cleanupActiveSection = defaultTab,
+            )
+        }
+        if (report == null && !state.isScanningCleanup) {
+            scanOwnWalletCleanup(state.walletAddress)
+        }
+    }
+
+    fun dismissWalletCleanupSheet() {
+        _uiState.update { it.copy(showWalletCleanupSheet = false) }
+    }
+
+    fun selectCleanupSection(section: Int) {
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(cleanupActiveSection = section.coerceIn(0, 1)) }
+    }
+
+    fun toggleEmptyAccountSelection(tokenAccountAddress: String) {
+        val current = _uiState.value.selectedEmptyAccountAddresses
+        if (tokenAccountAddress in current) {
+            HapticEngine.pulseTick(getApplication())
+            _uiState.update { it.copy(selectedEmptyAccountAddresses = current - tokenAccountAddress) }
+        } else {
+            if (current.size >= SolanaRpcClient.MAX_CLEANUP_BATCH) {
+                showSnackbar("Up to ${SolanaRpcClient.MAX_CLEANUP_BATCH} accounts can be closed per Solana transaction")
+                return
+            }
+            HapticEngine.pulseTick(getApplication())
+            _uiState.update { it.copy(selectedEmptyAccountAddresses = current + tokenAccountAddress) }
+        }
+    }
+
+    fun toggleSelectBatchEmptyAccounts() {
+        val report = _uiState.value.walletCleanupReport ?: return
+        val topBatch = report.emptyAccounts
+            .take(SolanaRpcClient.MAX_CLEANUP_BATCH)
+            .map { it.tokenAccountAddress }
+            .toSet()
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { prev ->
+            val next = if (prev.selectedEmptyAccountAddresses == topBatch && topBatch.isNotEmpty()) {
+                emptySet()
+            } else {
+                topBatch
+            }
+            prev.copy(selectedEmptyAccountAddresses = next)
+        }
+    }
+
+    fun requestReclaimSelectedRent() {
+        val state = _uiState.value
+        if (state.txInFlight) return
+        if (state.walletAddress == null) {
+            showSnackbar("Connect your wallet first", isError = true)
+            return
+        }
+        val report = state.walletCleanupReport ?: return
+        val selected = report.emptyAccounts.filter { it.tokenAccountAddress in state.selectedEmptyAccountAddresses }
+        if (selected.isEmpty()) {
+            showSnackbar("Select at least one empty account to close")
+            return
+        }
+        val solBal = state.solBalanceCluster
+        if (solBal != null && solBal < 0.00001) {
+            showSnackbar("Need at least 0.00001 SOL to pay the Solana network fee", isError = true)
+            return
+        }
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(confirmReclaimRent = true) }
+    }
+
+    fun dismissReclaimRentDialog() {
+        _uiState.update { it.copy(confirmReclaimRent = false) }
+    }
+
+    fun requestRevokeSingleApproval(item: TokenDelegateApprovalItem) {
+        val state = _uiState.value
+        if (state.txInFlight) return
+        if (item.isFrozen) {
+            showSnackbar("This token account is frozen by its issuer and cannot be modified", isError = true)
+            return
+        }
+        val solBal = state.solBalanceCluster
+        if (solBal != null && solBal < 0.00001) {
+            showSnackbar("Need at least 0.00001 SOL to pay the Solana network fee", isError = true)
+            return
+        }
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(confirmRevokeApproval = item) }
+    }
+
+    fun dismissRevokeApprovalDialog() {
+        _uiState.update { it.copy(confirmRevokeApproval = null) }
+    }
+
+    fun requestRevokeAllApprovals() {
+        val state = _uiState.value
+        if (state.txInFlight) return
+        val revocable = state.walletCleanupReport?.revocableApprovals.orEmpty()
+        if (revocable.isEmpty()) return
+        val solBal = state.solBalanceCluster
+        if (solBal != null && solBal < 0.00001) {
+            showSnackbar("Need at least 0.00001 SOL to pay the Solana network fee", isError = true)
+            return
+        }
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(confirmRevokeAllApprovals = true) }
+    }
+
+    fun dismissRevokeAllApprovalsDialog() {
+        _uiState.update { it.copy(confirmRevokeAllApprovals = false) }
+    }
+
+    fun executeReclaimSolRent(host: ComponentActivity) = host.lifecycleScope.launch {
+        val state = _uiState.value
+        _uiState.update { it.copy(confirmReclaimRent = false) }
+        if (state.txInFlight) return@launch
+        val wallet = state.walletAddress ?: return@launch
+        val report = state.walletCleanupReport ?: return@launch
+        val batch = report.emptyAccounts
+            .filter { it.tokenAccountAddress in state.selectedEmptyAccountAddresses }
+            .take(SolanaRpcClient.MAX_CLEANUP_BATCH)
+        if (batch.isEmpty()) return@launch
+
+        _uiState.update { it.copy(txInFlight = true, isWalletBusy = true) }
+        try {
+            // Allow AlertDialog window to fully finish dismissing so MWA intent launcher keeps focus
+            delay(150L)
+            val isMainnet = state.solanaCluster == "mainnet"
+            val rpcUrl = if (isMainnet) SolanaRpcClient.MAINNET_RPC else SolanaRpcClient.DEVNET_RPC
+            val blockhash = rpcClient.getLatestBlockhash(rpcUrl)
+            val txBytes = SolanaRpcClient.buildCloseEmptyAccountsTransaction(
+                feePayerBase58 = wallet,
+                accounts = batch,
+                recentBlockhashBase58 = blockhash,
+            )
+            Log.i("VIGIL_MWA", "Claim rent built tx=${txBytes.size}B accounts=${batch.size} blockhash=${blockhash.take(8)}")
+            val sigBytes = signAndSendWithAuthRecovery(host, txBytes)
+            val sigBase58 = Base58.encodeToString(sigBytes)
+            HapticEngine.pulseConfirm(getApplication())
+
+            val reclaimedLamports = batch.sumOf { it.lamports }
+            val reclaimedSol = reclaimedLamports.toDouble() / 1_000_000_000.0
+            val formattedSol = String.format(Locale.US, "%.4f", reclaimedSol)
+            val clusterParam = if (isMainnet) "" else "?cluster=devnet"
+            val solscanUrl = "https://solscan.io/tx/$sigBase58$clusterParam"
+            val closedSymbols = batch.map { it.symbol }.distinct().take(3).joinToString(", ")
+
+            val activityId = "rent_${System.currentTimeMillis()}"
+            prependActivityReceipt(
+                ActivityReceipt(
+                    id = activityId,
+                    type = "RENT_CLAIM",
+                    title = "Claimed SOL rent (${batch.size} ${if (batch.size == 1) "account" else "accounts"})",
+                    subtitle = closedSymbols.ifBlank { "Closed empty token accounts" },
+                    amountSummary = "+$formattedSol SOL",
+                    feeSummary = "~0.000005 SOL",
+                    signatureBase58 = sigBase58,
+                    explorerUrl = solscanUrl,
+                    cluster = state.solanaCluster,
+                    status = "Submitted",
+                    timestampMs = System.currentTimeMillis(),
+                ),
+            )
+            showSnackbar("Claiming +$formattedSol SOL on Solana...")
+
+            val conf = rpcClient.pollSignatureConfirmation(sigBase58, rpcUrl, timeoutMs = 25_000L)
+            val finalStatus = when (conf) {
+                SolanaRpcClient.TxConfirmation.CONFIRMED -> "Confirmed"
+                SolanaRpcClient.TxConfirmation.FAILED -> "Failed on-chain"
+                SolanaRpcClient.TxConfirmation.SUBMITTED_PENDING -> "Submitted"
+            }
+            updateActivityReceiptStatus(activityId, finalStatus)
+            if (conf == SolanaRpcClient.TxConfirmation.FAILED) {
+                showSnackbar("Rent claim failed on-chain", isError = true)
+            } else {
+                showSnackbar("Reclaimed +$formattedSol SOL directly to your wallet")
+            }
+            refreshWalletState(wallet)
+            scanOwnWalletCleanup(wallet)
+            scanOwnWalletProtection(wallet)
+            loadOwnWalletHistory(loadMore = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SeekerConnectException) {
+            handleSeekerException(e, isTransaction = true)
+        } catch (e: Exception) {
+            Log.e("VIGIL_MWA", "Claim rent failed msg=${e.message}", e)
+            val shortReason = e.message?.trim()?.take(48)?.takeIf { it.isNotBlank() }
+            showSnackbar(
+                if (shortReason != null) "Claim rent error: $shortReason"
+                else "Could not reclaim rent right now",
+                isError = true,
+            )
+        } finally {
+            _uiState.update { it.copy(txInFlight = false, isWalletBusy = false) }
+        }
+    }
+
+    fun executeRevokeApprovals(
+        host: ComponentActivity,
+        singleTarget: TokenDelegateApprovalItem? = null,
+    ) = host.lifecycleScope.launch {
+        val state = _uiState.value
+        val resolvedSingle = singleTarget ?: state.confirmRevokeApproval
+        _uiState.update {
+            it.copy(
+                confirmRevokeApproval = null,
+                confirmRevokeAllApprovals = false,
+            )
+        }
+        if (state.txInFlight) return@launch
+        val wallet = state.walletAddress ?: return@launch
+        val report = state.walletCleanupReport ?: return@launch
+        val batch = if (resolvedSingle != null) {
+            listOf(resolvedSingle).filterNot { it.isFrozen }
+        } else {
+            report.revocableApprovals.take(SolanaRpcClient.MAX_CLEANUP_BATCH)
+        }
+        if (batch.isEmpty()) return@launch
+
+        _uiState.update { it.copy(txInFlight = true, isWalletBusy = true) }
+        try {
+            delay(150L)
+            val isMainnet = state.solanaCluster == "mainnet"
+            val rpcUrl = if (isMainnet) SolanaRpcClient.MAINNET_RPC else SolanaRpcClient.DEVNET_RPC
+            val blockhash = rpcClient.getLatestBlockhash(rpcUrl)
+            val txBytes = SolanaRpcClient.buildRevokeApprovalsTransaction(
+                feePayerBase58 = wallet,
+                approvals = batch,
+                recentBlockhashBase58 = blockhash,
+            )
+            Log.i("VIGIL_MWA", "Revoke approvals built tx=${txBytes.size}B count=${batch.size}")
+            val sigBytes = signAndSendWithAuthRecovery(host, txBytes)
+            val sigBase58 = Base58.encodeToString(sigBytes)
+            HapticEngine.pulseConfirm(getApplication())
+
+            val clusterParam = if (isMainnet) "" else "?cluster=devnet"
+            val solscanUrl = "https://solscan.io/tx/$sigBase58$clusterParam"
+            val titleText = if (batch.size == 1) {
+                "Revoked ${batch.first().symbol} approval"
+            } else {
+                "Revoked ${batch.size} token approvals"
+            }
+            val subText = batch.map { it.symbol }.distinct().take(3).joinToString(", ")
+
+            val activityId = "revoke_${System.currentTimeMillis()}"
+            prependActivityReceipt(
+                ActivityReceipt(
+                    id = activityId,
+                    type = "REVOKE",
+                    title = titleText,
+                    subtitle = subText,
+                    amountSummary = "Delegate access removed",
+                    feeSummary = "~0.000005 SOL",
+                    signatureBase58 = sigBase58,
+                    explorerUrl = solscanUrl,
+                    cluster = state.solanaCluster,
+                    status = "Submitted",
+                    timestampMs = System.currentTimeMillis(),
+                ),
+            )
+            showSnackbar("Revoking delegate access on Solana...")
+
+            val conf = rpcClient.pollSignatureConfirmation(sigBase58, rpcUrl, timeoutMs = 25_000L)
+            val finalStatus = when (conf) {
+                SolanaRpcClient.TxConfirmation.CONFIRMED -> "Confirmed"
+                SolanaRpcClient.TxConfirmation.FAILED -> "Failed on-chain"
+                SolanaRpcClient.TxConfirmation.SUBMITTED_PENDING -> "Submitted"
+            }
+            updateActivityReceiptStatus(activityId, finalStatus)
+            if (conf == SolanaRpcClient.TxConfirmation.FAILED) {
+                showSnackbar("Approval revoke failed on-chain", isError = true)
+            } else {
+                showSnackbar(titleText)
+            }
+            refreshWalletState(wallet)
+            scanOwnWalletCleanup(wallet)
+            loadOwnWalletHistory(loadMore = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SeekerConnectException) {
+            handleSeekerException(e, isTransaction = true)
+        } catch (e: Exception) {
+            Log.e("VIGIL_MWA", "Revoke approval failed msg=${e.message}", e)
+            showSnackbar("Could not revoke approval right now", isError = true)
+        } finally {
+            _uiState.update { it.copy(txInFlight = false, isWalletBusy = false) }
+        }
+    }
+
     // ---- Connected Wallet Auto-Scan & External Wallet Lookup ----
 
     fun scanOwnWalletProtection(address: String = _uiState.value.walletAddress.orEmpty()) {
         val clean = address.trim()
         if (!SolanaMath.isValidBase58Address(clean)) return
-        viewModelScope.launch {
+        val targetCluster = _uiState.value.solanaCluster
+        ownWalletScanJob?.cancel()
+        ownWalletScanJob = viewModelScope.launch {
             _uiState.update { it.copy(isScanningOwnWallet = true, ownWalletError = null) }
-            runCatching { apiClient.scanWalletXray(_uiState.value.proxyUrl, clean, _uiState.value.solanaCluster) }
+            runCatching { apiClient.scanWalletXray(_uiState.value.proxyUrl, clean, targetCluster) }
                 .onSuccess { res ->
+                    if (_uiState.value.walletAddress != clean || _uiState.value.solanaCluster != targetCluster) {
+                        return@onSuccess
+                    }
                     _uiState.update { it.copy(ownWalletXray = res, isScanningOwnWallet = false, ownWalletError = null) }
+                    VigilHomeWidgetProvider.syncOwnWalletToWidget(
+                        context = getApplication(),
+                        address = clean,
+                        cluster = targetCluster,
+                        skrDomain = _uiState.value.walletSkrDomain,
+                        xray = res,
+                    )
                     syncSubscribedMints()
                 }
                 .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    if (_uiState.value.walletAddress != clean || _uiState.value.solanaCluster != targetCluster) {
+                        return@onFailure
+                    }
                     _uiState.update {
                         it.copy(
                             isScanningOwnWallet = false,
@@ -2098,11 +3116,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
         }
-    }
-
-    fun inspectSampleWhaleWallet() {
-        _uiState.update { it.copy(showWalletInspectorSheet = true, xrayInputAddress = SAMPLE_WHALE_WALLET) }
-        scanWalletXray(SAMPLE_WHALE_WALLET)
     }
 
     fun updateXrayInput(address: String) {
@@ -2291,11 +3304,15 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         val clean = address.trim()
         if (!SolanaMath.isValidBase58Address(clean)) return
         val current = _uiState.value
+        val targetCluster = current.solanaCluster
         if (loadMore && (current.isLoadingMoreOwnHistory || !current.ownHistoryHasMore || current.ownHistoryNextBefore.isNullOrBlank())) {
             return
         }
         val beforeCursor = if (loadMore) current.ownHistoryNextBefore else null
-        viewModelScope.launch {
+        if (!loadMore) {
+            ownHistoryJob?.cancel()
+        }
+        ownHistoryJob = viewModelScope.launch {
             _uiState.update {
                 if (loadMore) it.copy(isLoadingMoreOwnHistory = true, ownHistoryError = null)
                 else it.copy(isLoadingOwnHistory = true, ownHistoryError = null)
@@ -2303,11 +3320,14 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 fetchMergedArchivalHistoryPage(
                     address = clean,
-                    network = _uiState.value.solanaCluster,
+                    network = targetCluster,
                     limit = 20,
                     before = beforeCursor,
                 )
             }.onSuccess { page ->
+                if (_uiState.value.walletAddress != clean || _uiState.value.solanaCluster != targetCluster) {
+                    return@onSuccess
+                }
                 _uiState.update { state ->
                     val merged = if (loadMore) {
                         val seen = state.ownWalletHistory.map { it.signature }.toHashSet()
@@ -2324,7 +3344,11 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                         ownHistoryError = null,
                     )
                 }
-            }.onFailure {
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                if (_uiState.value.walletAddress != clean || _uiState.value.solanaCluster != targetCluster) {
+                    return@onFailure
+                }
                 _uiState.update {
                     it.copy(
                         isLoadingOwnHistory = false,
@@ -2393,8 +3417,31 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     fun connectWallet(host: ComponentActivity) = host.lifecycleScope.launch {
         refreshWalletAvailability()
         _uiState.update { it.copy(isWalletBusy = true) }
+        UnifiedClusterAuthorizationCache.explicitConnectInProgress = true
+        UnifiedClusterAuthorizationCache.clearRejectedAccountMismatch()
         try {
             seekerConnect.connect(host)
+            val connectedAddr = seekerConnect.authorization.value
+                ?.accounts
+                ?.firstOrNull()
+                ?.address
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            if (connectedAddr != null) {
+                canonicalWalletAddress = connectedAddr
+                store.saveConnectedWalletAddress(connectedAddr)
+                purgeOwnWalletFromWatchState(connectedAddr)
+                _uiState.update {
+                    it.copy(
+                        walletAddress = connectedAddr,
+                        sgt = it.sgt.copy(address = connectedAddr),
+                    )
+                }
+                seedOwnWalletGuardBaselineQuietly(connectedAddr, _uiState.value.solanaCluster)
+                refreshWalletState(connectedAddr)
+                scanOwnWalletProtection(connectedAddr)
+                scanOwnWalletCleanup(connectedAddr)
+            }
             HapticEngine.pulseTick(getApplication())
             showSnackbar("Wallet connected")
         } catch (e: CancellationException) {
@@ -2404,6 +3451,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) {
             showSnackbar("Could not connect wallet", isError = true)
         } finally {
+            UnifiedClusterAuthorizationCache.explicitConnectInProgress = false
             _uiState.update { it.copy(isWalletBusy = false) }
         }
     }
@@ -2417,20 +3465,35 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun confirmDisconnectWalletNow() = viewModelScope.launch {
-        stickyWalletAddress = null
+        cancelClusterScopedJobs()
+        stopQuoteLoop()
+        canonicalWalletAddress = null
         _uiState.update { it.copy(confirmDisconnectWallet = false, isWalletBusy = true) }
         runCatching { seekerConnect.disconnect() }
+        store.clearConnectedWalletSession(getApplication())
+        VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = false)
         _uiState.update {
             it.copy(
                 isWalletBusy = false,
                 walletAddress = null,
                 walletSkrDomain = null,
                 solBalanceCluster = null,
+                isScanningOwnWallet = false,
                 ownWalletXray = null,
                 ownWalletError = null,
+                walletCleanupReport = null,
+                isScanningCleanup = false,
+                cleanupError = null,
+                showWalletCleanupSheet = false,
+                selectedEmptyAccountAddresses = emptySet(),
+                confirmReclaimRent = false,
+                confirmRevokeApproval = null,
+                confirmRevokeAllApprovals = false,
                 ownWalletHistory = emptyList(),
                 ownHistoryNextBefore = null,
                 ownHistoryHasMore = false,
+                isLoadingOwnHistory = false,
+                isLoadingMoreOwnHistory = false,
                 ownHistoryError = null,
                 airdropStatusMessage = null,
                 airdropStatusIsError = false,
@@ -2441,27 +3504,33 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshWalletState(address: String = _uiState.value.walletAddress.orEmpty()) {
-        if (address.isBlank()) return
-        loadOwnWalletHistory(address = address, loadMore = false)
-        viewModelScope.launch {
+        val clean = address.trim()
+        if (clean.isBlank()) return
+        val targetCluster = _uiState.value.solanaCluster
+        loadOwnWalletHistory(address = clean, loadMore = false)
+        walletStateJob?.cancel()
+        walletStateJob = viewModelScope.launch {
             _uiState.update { it.copy(isCheckingSgt = true) }
-            val rpcUrl = if (_uiState.value.solanaCluster == "mainnet") {
+            val rpcUrl = if (targetCluster == "mainnet") {
                 SolanaRpcClient.MAINNET_RPC
             } else {
                 SolanaRpcClient.DEVNET_RPC
             }
-            val solBal = runCatching { rpcClient.getSolBalance(address, rpcUrl) }.getOrNull()
-            val (hasSgt, sgtMint) = rpcClient.checkOnChainSgt(address, SolanaRpcClient.MAINNET_RPC)
+            val solBal = runCatching { rpcClient.getSolBalance(clean, rpcUrl) }.getOrNull()
+            val (hasSgt, sgtMint) = rpcClient.checkOnChainSgt(clean, SolanaRpcClient.MAINNET_RPC)
             val skrDomain = runCatching {
-                apiClient.resolveSkrReverse(_uiState.value.proxyUrl, address)
+                apiClient.resolveSkrReverse(_uiState.value.proxyUrl, clean)
             }.getOrNull()
+            if (_uiState.value.walletAddress != clean || _uiState.value.solanaCluster != targetCluster) {
+                return@launch
+            }
             _uiState.update { state ->
                 state.copy(
                     solBalanceCluster = solBal ?: state.solBalanceCluster,
                     walletSkrDomain = skrDomain,
                     isCheckingSgt = false,
                     sgt = state.sgt.copy(
-                        address = address,
+                        address = clean,
                         hasOnChainSgt = hasSgt,
                         sgtMint = sgtMint,
                         previewModeEnabled = false,
@@ -2491,13 +3560,22 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                     airdropStatusIsError = false,
                 )
             }
-            runCatching { rpcClient.requestDevnetAirdrop(address) }
-                .onSuccess {
+            runCatching {
+                runCatching {
+                    rpcClient.requestDevnetAirdrop(address)
+                    1.0
+                }.getOrElse {
+                    val (amt, _) = apiClient.requestDevnetFaucet(_uiState.value.proxyUrl, address)
+                    amt
+                }
+            }
+                .onSuccess { receivedSol ->
+                    val labelSol = String.format(Locale.US, "%.2f", receivedSol).trimEnd('0').trimEnd('.')
                     HapticEngine.pulseConfirm(getApplication())
                     _uiState.update {
                         it.copy(
                             isRequestingAirdrop = false,
-                            airdropStatusMessage = "1 SOL requested on Devnet. Updating balance...",
+                            airdropStatusMessage = "$labelSol SOL sent on Devnet. Updating balance...",
                             airdropStatusIsError = false,
                         )
                     }
@@ -2538,8 +3616,18 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             issuedAt = now.toString(),
             expirationTime = now.plusSeconds(300L).toString(),
         )
+        UnifiedClusterAuthorizationCache.clearRejectedAccountMismatch()
         try {
             val result = seekerConnect.signIn(host, siwsPayload)
+            if (!result.address.equals(address, ignoreCase = false)) {
+                store.clearClusterAuthCache(getApplication(), cluster)
+                seekerConnect.restore()
+                showSnackbar(
+                    "Wallet app signed with ${PriceFormatter.shortAddress(result.address, 4, 4)}. Switch to ${PriceFormatter.shortAddress(address, 4, 4)} or reconnect in Settings.",
+                    isError = true,
+                )
+                return@launch
+            }
             val sigBase58 = Base58.encodeToString(result.signature)
             HapticEngine.pulseConfirm(getApplication())
             prependActivityReceipt(
@@ -2555,10 +3643,11 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                     cluster = cluster,
                     status = "Signed",
                     timestampMs = System.currentTimeMillis(),
+                    walletAddress = address,
                 ),
             )
             showSnackbar("Wallet ownership verified with Sign-In With Solana")
-            refreshWalletState(result.address)
+            refreshWalletState(address)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeekerConnectException) {
@@ -2598,6 +3687,598 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         }
         showSnackbar("Add VIGIL from your Android Widgets picker")
         return false
+    }
+
+    // ---- Self-Custody Exit Plans (TP / SL / Rug Guard -> 1-Tap Sell to SOL) ----
+
+    fun selectAlertsSection(section: Int) {
+        HapticEngine.pulseTick(getApplication())
+        val clean = section.coerceIn(0, 2)
+        _uiState.update { it.copy(alertsActiveSection = clean) }
+        if (clean == 0 &&
+            _uiState.value.watchedWallets.isNotEmpty() &&
+            System.currentTimeMillis() - lastWalletWatchFetchedMs > 25_000L
+        ) {
+            refreshWalletWatchFeed(showSpinner = _uiState.value.walletWatchEvents.isEmpty(), notifyNew = false)
+        }
+    }
+
+    fun openNewExitPlanSheet(preset: AlertTokenPreset? = null) {
+        val state = _uiState.value
+        if (state.walletAddress == null) {
+            showSnackbar("Connect your wallet first to set an exit plan")
+            return
+        }
+        val hasSplHoldings = state.ownWalletXray?.holdings
+            .orEmpty()
+            .any { !it.isNativeSol && !it.isSpamOrDust && it.balance > 0.0 && it.priceUsd > 0.0 }
+        if (preset == null && !hasSplHoldings) {
+            showSnackbar("Buy or hold an SPL token first to set an exit plan")
+            return
+        }
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update {
+            it.copy(
+                showExitPlanSheet = true,
+                exitPlanEditTarget = null,
+                exitPlanPresetToken = preset,
+                alertSearchResults = emptyList(),
+            )
+        }
+    }
+
+    fun openEditExitPlanSheet(plan: ExitPlan) {
+        HapticEngine.pulseTick(getApplication())
+        val liveP = livePrices.value[plan.tokenAddress]?.priceUsd
+            ?: findKnownPriceForMint(plan.tokenAddress)
+            ?: plan.lastObservedPriceUsd.takeIf { it > 0.0 }
+            ?: plan.entryPriceUsd
+        val preset = AlertTokenPreset(
+            symbol = plan.symbol,
+            name = plan.name,
+            tokenAddress = plan.tokenAddress,
+            currentPriceUsd = liveP,
+            liquidityUsd = plan.baselineLiquidityUsd,
+            imageUrl = plan.imageUrl,
+        )
+        _uiState.update {
+            it.copy(
+                showExitPlanSheet = true,
+                exitPlanEditTarget = plan,
+                exitPlanPresetToken = preset,
+                alertSearchResults = emptyList(),
+            )
+        }
+    }
+
+    fun dismissExitPlanSheet() {
+        alertSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                showExitPlanSheet = false,
+                exitPlanEditTarget = null,
+                exitPlanPresetToken = null,
+                alertSearchResults = emptyList(),
+                isSearchingAlertTokens = false,
+            )
+        }
+    }
+
+    fun saveExitPlan(
+        editId: String?,
+        symbol: String,
+        name: String,
+        tokenAddress: String,
+        imageUrl: String?,
+        entryPriceUsd: Double,
+        baselineLiquidityUsd: Double,
+        takeProfitPct: Double?,
+        takeProfitSellPct: Int,
+        stopLossPct: Double?,
+        rugLiquidityDropPct: Double?,
+    ) {
+        if (_uiState.value.walletAddress == null) {
+            showSnackbar("Connect your wallet first to arm an exit plan", isError = true)
+            return
+        }
+        val cleanMint = tokenAddress.trim()
+        if (!SolanaMath.isValidBase58Address(cleanMint) || cleanMint == SOL_MINT) {
+            showSnackbar("Select an SPL token held in your wallet", isError = true)
+            return
+        }
+        val heldQty = connectedTokenBalance(cleanMint) ?: 0.0
+        if (editId == null && heldQty <= 0.0 && cleanMint !in recentlyBoughtMints) {
+            showSnackbar("Exit plans only protect SPL tokens held in your wallet", isError = true)
+            return
+        }
+        val cleanSymbol = symbol.trim().uppercase(Locale.US)
+        val current = _uiState.value.exitPlans
+        val existingByMint = if (editId == null) {
+            current.firstOrNull { it.tokenAddress.equals(cleanMint, ignoreCase = true) }
+        } else null
+        val targetId = editId ?: existingByMint?.id ?: "exit_${System.currentTimeMillis()}"
+        val liveP = livePrices.value[cleanMint]?.priceUsd ?: findKnownPriceForMint(cleanMint) ?: entryPriceUsd
+        val plan = ExitPlan(
+            id = targetId,
+            tokenAddress = cleanMint,
+            symbol = cleanSymbol,
+            name = name.ifBlank { cleanSymbol },
+            imageUrl = imageUrl,
+            entryPriceUsd = entryPriceUsd,
+            baselineLiquidityUsd = baselineLiquidityUsd,
+            takeProfitPct = takeProfitPct?.takeIf { it > 0.0 },
+            takeProfitSellPct = takeProfitSellPct.coerceIn(10, 100),
+            stopLossPct = stopLossPct?.takeIf { it < 0.0 },
+            rugLiquidityDropPct = rugLiquidityDropPct?.takeIf { it > 0.0 },
+            active = true,
+            triggeredKind = null,
+            triggeredReason = null,
+            triggeredSellPct = null,
+            triggeredAtMs = null,
+            lastObservedPriceUsd = liveP,
+            lastObservedLiquidityUsd = baselineLiquidityUsd,
+            createdAtMs = System.currentTimeMillis(),
+        )
+        val updated = if (editId != null || existingByMint != null) {
+            current.map { if (it.id == targetId) plan else it }
+        } else {
+            listOf(plan) + current
+        }
+        store.saveExitPlans(updated)
+        HapticEngine.pulseConfirm(getApplication())
+        _uiState.update {
+            it.copy(
+                exitPlans = updated,
+                showExitPlanSheet = false,
+                exitPlanEditTarget = null,
+                exitPlanPresetToken = null,
+            )
+        }
+        syncSubscribedMints()
+        showSnackbar(if (editId != null) "Updated $cleanSymbol exit plan" else "Exit plan armed for $cleanSymbol")
+    }
+
+    fun toggleExitPlan(id: String) {
+        var turnedOn = false
+        var sym = ""
+        val updated = _uiState.value.exitPlans.map { p ->
+            if (p.id == id) {
+                turnedOn = !p.active
+                sym = p.symbol
+                p.copy(
+                    active = turnedOn,
+                    triggeredKind = if (turnedOn) null else p.triggeredKind,
+                    triggeredReason = if (turnedOn) null else p.triggeredReason,
+                    triggeredSellPct = if (turnedOn) null else p.triggeredSellPct,
+                )
+            } else p
+        }
+        store.saveExitPlans(updated)
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(exitPlans = updated) }
+        showSnackbar(if (turnedOn) "$sym exit plan armed" else "$sym exit plan paused")
+    }
+
+    fun requestDeleteExitPlan(plan: ExitPlan) {
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(confirmDeleteExitPlan = plan) }
+    }
+
+    fun dismissDeleteExitPlanDialog() {
+        _uiState.update { it.copy(confirmDeleteExitPlan = null) }
+    }
+
+    fun confirmDeleteExitPlanNow() {
+        val target = _uiState.value.confirmDeleteExitPlan ?: return
+        lastDeletedExitPlan = target
+        val updated = _uiState.value.exitPlans.filterNot { it.id == target.id }
+        store.saveExitPlans(updated)
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(exitPlans = updated, confirmDeleteExitPlan = null) }
+        showSnackbar(
+            text = "Removed ${target.symbol} exit plan",
+            actionLabel = "Undo",
+            onAction = {
+                val restore = lastDeletedExitPlan ?: return@showSnackbar
+                val restored = listOf(restore) + _uiState.value.exitPlans.filterNot { it.id == restore.id }
+                store.saveExitPlans(restored)
+                _uiState.update { it.copy(exitPlans = restored) }
+                showSnackbar("Restored ${restore.symbol} exit plan")
+            },
+        )
+    }
+
+    // ---- Wallet Watch & Safe Copy-Alert Lifecycle ----
+
+    fun isAddressWatched(address: String?): Boolean {
+        val clean = address?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        return _uiState.value.watchedWallets.any { it.address.equals(clean, ignoreCase = true) }
+    }
+
+    fun openAddWatchedWalletSheet(prefillAddress: String? = null, prefillLabel: String? = null) {
+        val cleanPrefill = prefillAddress?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPrefill != null &&
+            !_uiState.value.walletAddress.isNullOrBlank() &&
+            cleanPrefill.equals(_uiState.value.walletAddress, ignoreCase = true)
+        ) {
+            showSnackbar("Your connected wallet already has built-in outflow and swap alerts")
+            return
+        }
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update {
+            it.copy(
+                showAddWatchWalletSheet = true,
+                watchWalletEditTarget = null,
+                watchWalletPrefillAddress = cleanPrefill,
+                watchWalletPrefillLabel = prefillLabel?.trim()?.takeIf { s -> s.isNotEmpty() },
+                watchWalletInputError = null,
+                isSavingWatchedWallet = false,
+            )
+        }
+    }
+
+    fun openEditWatchedWalletSheet(wallet: WatchedWallet) {
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update {
+            it.copy(
+                showAddWatchWalletSheet = true,
+                watchWalletEditTarget = wallet,
+                watchWalletPrefillAddress = null,
+                watchWalletPrefillLabel = null,
+                watchWalletInputError = null,
+                isSavingWatchedWallet = false,
+            )
+        }
+    }
+
+    fun dismissAddWatchedWalletSheet() {
+        _uiState.update {
+            it.copy(
+                showAddWatchWalletSheet = false,
+                watchWalletEditTarget = null,
+                watchWalletPrefillAddress = null,
+                watchWalletPrefillLabel = null,
+                watchWalletInputError = null,
+                isSavingWatchedWallet = false,
+            )
+        }
+    }
+
+    fun clearWatchWalletInputError() {
+        if (_uiState.value.watchWalletInputError != null) {
+            _uiState.update { it.copy(watchWalletInputError = null) }
+        }
+    }
+
+    fun selectWatchFilter(address: String?) {
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(selectedWatchFilterAddress = address) }
+    }
+
+    fun saveWatchedWallet(
+        editId: String?,
+        rawAddressOrSkr: String,
+        label: String,
+        mode: WalletWatchMode,
+        minUsd: Double,
+        notifyEnabled: Boolean? = null,
+    ) {
+        val cleanInput = rawAddressOrSkr.trim()
+        if (cleanInput.isEmpty()) {
+            _uiState.update { it.copy(watchWalletInputError = "Enter a Solana wallet address or .skr name") }
+            return
+        }
+        if (_uiState.value.isSavingWatchedWallet) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingWatchedWallet = true, watchWalletInputError = null) }
+
+            val parsed = SolanaInputParser.parse(cleanInput)
+            var resolvedAddr: String? = null
+            var resolvedSkr: String? = null
+
+            when (parsed) {
+                is ParsedSolanaTarget.Address -> {
+                    resolvedAddr = parsed.base58
+                }
+                is ParsedSolanaTarget.SolanaPayUri -> {
+                    resolvedAddr = parsed.recipient
+                }
+                is ParsedSolanaTarget.SkrDomain -> {
+                    val res = runCatching {
+                        apiClient.resolveSkrForward(_uiState.value.proxyUrl, parsed.domain)
+                    }.getOrNull()
+                    if (res?.address != null && SolanaMath.isValidBase58Address(res.address)) {
+                        resolvedAddr = res.address
+                        resolvedSkr = res.domain
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isSavingWatchedWallet = false,
+                                watchWalletInputError = "Could not resolve ${parsed.domain} on Solana",
+                            )
+                        }
+                        return@launch
+                    }
+                }
+                else -> {
+                    if (SolanaMath.isValidBase58Address(cleanInput)) {
+                        resolvedAddr = cleanInput
+                    } else if (cleanInput.endsWith(".skr", ignoreCase = true)) {
+                        val res = runCatching {
+                            apiClient.resolveSkrForward(_uiState.value.proxyUrl, cleanInput.lowercase(Locale.US))
+                        }.getOrNull()
+                        if (res?.address != null && SolanaMath.isValidBase58Address(res.address)) {
+                            resolvedAddr = res.address
+                            resolvedSkr = res.domain
+                        }
+                    }
+                }
+            }
+
+            val finalAddr = resolvedAddr?.takeIf { SolanaMath.isValidBase58Address(it) }
+            if (finalAddr == null) {
+                _uiState.update {
+                    it.copy(
+                        isSavingWatchedWallet = false,
+                        watchWalletInputError = "Invalid Solana wallet address or .skr domain",
+                    )
+                }
+                return@launch
+            }
+
+            val current = _uiState.value.watchedWallets
+            val isOwn = !_uiState.value.walletAddress.isNullOrBlank() &&
+                finalAddr.equals(_uiState.value.walletAddress, ignoreCase = true)
+            if (isOwn) {
+                _uiState.update {
+                    it.copy(
+                        isSavingWatchedWallet = false,
+                        watchWalletInputError = "Your connected wallet is already protected automatically. Enter an external wallet to watch.",
+                    )
+                }
+                return@launch
+            }
+            val existingByAddr = current.firstOrNull { it.address.equals(finalAddr, ignoreCase = true) }
+
+            if (editId == null && existingByAddr != null) {
+                _uiState.update {
+                    it.copy(
+                        isSavingWatchedWallet = false,
+                        showAddWatchWalletSheet = false,
+                        watchWalletEditTarget = null,
+                        watchWalletPrefillAddress = null,
+                        watchWalletPrefillLabel = null,
+                        watchWalletInputError = null,
+                    )
+                }
+                showSnackbar("Already watching ${existingByAddr.label}")
+                return@launch
+            }
+
+            val smartDefaultLabel = when {
+                label.trim().isNotEmpty() -> label.trim()
+                !resolvedSkr.isNullOrBlank() -> resolvedSkr
+                else -> PriceFormatter.shortAddress(finalAddr, 4, 4)
+            }
+
+            val targetExisting = editId?.let { id -> current.firstOrNull { it.id == id } }
+            val saved = WatchedWallet(
+                id = targetExisting?.id ?: "watch_${System.currentTimeMillis()}",
+                address = finalAddr,
+                label = smartDefaultLabel,
+                skrDomain = resolvedSkr ?: targetExisting?.skrDomain,
+                mode = mode,
+                minUsd = minUsd.coerceAtLeast(0.0),
+                isOwnWallet = false,
+                active = targetExisting?.active ?: true,
+                notifyEnabled = notifyEnabled ?: targetExisting?.notifyEnabled ?: false,
+                baselineSeeded = targetExisting?.baselineSeeded ?: false,
+                lastNotifiedSignature = targetExisting?.lastNotifiedSignature,
+                lastNotifiedBlockTimeMs = targetExisting?.lastNotifiedBlockTimeMs ?: 0L,
+                createdAtMs = targetExisting?.createdAtMs ?: System.currentTimeMillis(),
+            )
+
+            val updated = if (targetExisting != null) {
+                current.map { if (it.id == targetExisting.id) saved else it }
+            } else {
+                listOf(saved) + current
+            }
+
+            store.saveWatchedWallets(updated)
+            HapticEngine.pulseConfirm(getApplication())
+            _uiState.update {
+                it.copy(
+                    watchedWallets = updated,
+                    isSavingWatchedWallet = false,
+                    showAddWatchWalletSheet = false,
+                    watchWalletEditTarget = null,
+                    watchWalletPrefillAddress = null,
+                    watchWalletPrefillLabel = null,
+                    watchWalletInputError = null,
+                )
+            }
+            showSnackbar(
+                if (targetExisting != null) "Updated ${saved.label}"
+                else "Watching ${saved.label}",
+            )
+            refreshWalletWatchFeed(showSpinner = true, notifyNew = false)
+        }
+    }
+
+    fun toggleWatchedWallet(id: String) {
+        var turnedOn = false
+        var label = ""
+        val updated = _uiState.value.watchedWallets.map { w ->
+            if (w.id == id) {
+                turnedOn = !w.active
+                label = w.label
+                w.copy(active = turnedOn)
+            } else w
+        }
+        store.saveWatchedWallets(updated)
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(watchedWallets = updated) }
+        showSnackbar(if (turnedOn) "Resumed watching $label" else "Paused $label")
+    }
+
+    fun toggleWatchedWalletNotify(id: String) {
+        var turnedOn = false
+        var label = ""
+        val updated = _uiState.value.watchedWallets.map { w ->
+            if (w.id == id) {
+                turnedOn = !w.notifyEnabled
+                label = w.label
+                w.copy(notifyEnabled = turnedOn)
+            } else w
+        }
+        store.saveWatchedWallets(updated)
+        if (!turnedOn) {
+            NotificationHelper.clearAllDeliveredNotifications(getApplication())
+        }
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update { it.copy(watchedWallets = updated) }
+        showSnackbar(
+            if (turnedOn) "Push notifications enabled for $label"
+            else "Muted notifications for $label (still in feed)",
+        )
+    }
+
+    fun requestDeleteWatchedWallet(wallet: WatchedWallet) {
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update {
+            it.copy(
+                confirmDeleteWatchedWallet = wallet,
+                showAddWatchWalletSheet = false,
+                watchWalletEditTarget = null,
+            )
+        }
+    }
+
+    fun dismissDeleteWatchedWalletDialog() {
+        _uiState.update { it.copy(confirmDeleteWatchedWallet = null) }
+    }
+
+    fun confirmDeleteWatchedWalletNow() {
+        val target = _uiState.value.confirmDeleteWatchedWallet ?: return
+        lastDeletedWatchedWallet = target
+        val updated = _uiState.value.watchedWallets.filterNot { it.id == target.id }
+        val filteredEvents = _uiState.value.walletWatchEvents.filterNot {
+            it.walletAddress.equals(target.address, ignoreCase = true)
+        }
+        store.saveWatchedWallets(updated)
+        store.saveCachedWatchEvents(filteredEvents)
+        HapticEngine.pulseTick(getApplication())
+        _uiState.update {
+            it.copy(
+                watchedWallets = updated,
+                walletWatchEvents = filteredEvents,
+                confirmDeleteWatchedWallet = null,
+                selectedWatchFilterAddress = it.selectedWatchFilterAddress?.takeUnless { sel ->
+                    sel.equals(target.address, ignoreCase = true)
+                },
+            )
+        }
+        showSnackbar(
+            text = "Stopped watching ${target.label}",
+            actionLabel = "Undo",
+            onAction = {
+                val restore = lastDeletedWatchedWallet ?: return@showSnackbar
+                val restored = listOf(restore) + _uiState.value.watchedWallets.filterNot { it.id == restore.id }
+                store.saveWatchedWallets(restored)
+                _uiState.update { it.copy(watchedWallets = restored) }
+                showSnackbar("Restored ${restore.label}")
+                refreshWalletWatchFeed(showSpinner = true, notifyNew = false)
+            },
+        )
+    }
+
+    fun refreshWalletWatchFeed(
+        showSpinner: Boolean = true,
+        notifyNew: Boolean = true,
+    ) {
+        val wallets = _uiState.value.watchedWallets
+        if (wallets.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    walletWatchEvents = emptyList(),
+                    isLoadingWalletWatch = false,
+                    walletWatchError = null,
+                )
+            }
+            return
+        }
+        walletWatchJob?.cancel()
+        walletWatchJob = viewModelScope.launch {
+            if (showSpinner) {
+                _uiState.update { it.copy(isLoadingWalletWatch = true, walletWatchError = null) }
+            }
+            val res = runCatching {
+                apiClient.fetchWalletWatchFeed(
+                    proxyBaseUrl = _uiState.value.proxyUrl,
+                    wallets = wallets,
+                    network = _uiState.value.solanaCluster,
+                    limitPerWallet = 12,
+                )
+            }
+            res.onSuccess { bundle ->
+                lastWalletWatchFetchedMs = System.currentTimeMillis()
+                val ownLower = _uiState.value.walletAddress?.lowercase(Locale.US)
+                val labelByAddr = _uiState.value.watchedWallets.associateBy { it.address }
+                val syncedEvents = bundle.events
+                    .filterNot { ev ->
+                        ev.isOwnWallet || (ownLower != null && ev.walletAddress.lowercase(Locale.US) == ownLower)
+                    }
+                    .map { ev ->
+                        val currentWallet = labelByAddr[ev.walletAddress]
+                        if (currentWallet != null) {
+                            ev.copy(
+                                walletLabel = currentWallet.label,
+                                isOwnWallet = false,
+                            )
+                        } else ev
+                    }
+                val outcome = WalletWatchEvaluator.evaluate(
+                    wallets = _uiState.value.watchedWallets,
+                    cursors = bundle.cursors,
+                    events = syncedEvents,
+                    connectedWalletAddress = _uiState.value.walletAddress,
+                )
+                if (notifyNew) {
+                    outcome.notifications.forEach { n ->
+                        NotificationHelper.sendWalletWatchNotification(
+                            context = getApplication(),
+                            id = n.notificationId,
+                            title = n.title,
+                            body = n.body,
+                            targetMint = n.targetMint,
+                            allowQuickBuy = n.allowQuickBuy,
+                            isOwnOutflowEmergency = n.isOwnOutflowEmergency,
+                        )
+                    }
+                }
+                store.saveWatchedWallets(outcome.updatedWallets)
+                store.saveCachedWatchEvents(syncedEvents)
+                _uiState.update {
+                    it.copy(
+                        watchedWallets = outcome.updatedWallets,
+                        walletWatchEvents = syncedEvents,
+                        isLoadingWalletWatch = false,
+                        walletWatchError = null,
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        isLoadingWalletWatch = false,
+                        walletWatchError = if (it.walletWatchEvents.isEmpty()) {
+                            "Could not load watched wallet activity right now"
+                        } else null,
+                    )
+                }
+            }
+        }
     }
 
     // ---- Set / Edit Alert Sheet & Full Guard Alert Lifecycle ----
@@ -2771,56 +4452,128 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         HapticEngine.pulseTick(getApplication())
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingAlertsNow = true) }
-            val alerts = _uiState.value.alerts.filter { it.active }
-            if (alerts.isEmpty()) {
+            val activeAlerts = _uiState.value.alerts.filter { it.active }
+            val activePlans = _uiState.value.exitPlans.filter { it.active && !it.isTriggered }
+            val activeWatches = _uiState.value.watchedWallets
+            if (activeAlerts.isEmpty() && activePlans.isEmpty() && activeWatches.isEmpty()) {
                 _uiState.update { it.copy(isCheckingAlertsNow = false) }
-                showSnackbar("No active alerts to check")
+                showSnackbar("No watched wallets, exit plans, or alerts yet")
                 return@launch
             }
-            val mints = alerts.map { it.tokenAddress }.distinct()
-            val batch = runCatching { apiClient.fetchBatchPrices(_uiState.value.proxyUrl, mints) }
-                .getOrDefault(emptyMap())
-            val allKnownPools = _uiState.value.feedStates.values.flatMap { it.items }
-            val hitCount = evaluateGuards(_uiState.value.market, allKnownPools, batch)
+            var hitWatches = 0
+            if (activeWatches.isNotEmpty()) {
+                runCatching {
+                    apiClient.fetchWalletWatchFeed(
+                        proxyBaseUrl = _uiState.value.proxyUrl,
+                        wallets = activeWatches,
+                        network = _uiState.value.solanaCluster,
+                        limitPerWallet = 12,
+                    )
+                }.onSuccess { bundle ->
+                    lastWalletWatchFetchedMs = System.currentTimeMillis()
+                    val outcome = WalletWatchEvaluator.evaluate(
+                        wallets = _uiState.value.watchedWallets,
+                        cursors = bundle.cursors,
+                        events = bundle.events,
+                        connectedWalletAddress = _uiState.value.walletAddress,
+                    )
+                    hitWatches = outcome.notifications.size
+                    outcome.notifications.forEach { n ->
+                        NotificationHelper.sendWalletWatchNotification(
+                            context = getApplication(),
+                            id = n.notificationId,
+                            title = n.title,
+                            body = n.body,
+                            targetMint = n.targetMint,
+                            allowQuickBuy = n.allowQuickBuy,
+                            isOwnOutflowEmergency = n.isOwnOutflowEmergency,
+                        )
+                    }
+                    store.saveWatchedWallets(outcome.updatedWallets)
+                    store.saveCachedWatchEvents(bundle.events)
+                    _uiState.update {
+                        it.copy(
+                            watchedWallets = outcome.updatedWallets,
+                            walletWatchEvents = bundle.events,
+                            walletWatchError = null,
+                        )
+                    }
+                }
+            }
+
+            var hitAlerts = 0
+            var hitPlans = 0
+            if (activeAlerts.isNotEmpty() || activePlans.isNotEmpty()) {
+                val mints = (activeAlerts.map { it.tokenAddress } + activePlans.map { it.tokenAddress }).distinct()
+                val planMints = activePlans.map { it.tokenAddress }.distinct()
+                val batch = runCatching { apiClient.fetchBatchPrices(_uiState.value.proxyUrl, mints) }
+                    .getOrDefault(emptyMap())
+                val snapshots = if (planMints.isNotEmpty()) {
+                    runCatching { apiClient.fetchMultiTokenSnapshots(_uiState.value.proxyUrl, planMints) }
+                        .getOrDefault(emptyMap())
+                } else emptyMap()
+                val allKnownPools = _uiState.value.feedStates.values.flatMap { it.items }
+                hitAlerts = evaluateGuards(_uiState.value.market, allKnownPools, batch)
+                hitPlans = evaluateExitPlans(allKnownPools, batch, snapshots)
+            }
             AlertMonitorWorker.runOnceNow(getApplication())
-            delay(350L)
+            delay(320L)
             _uiState.update { it.copy(isCheckingAlertsNow = false) }
+            val totalChecked = activeWatches.count { it.active } + activeAlerts.size + activePlans.size
+            val totalHits = hitWatches + hitAlerts + hitPlans
             showSnackbar(
-                if (hitCount > 0) "Checked ${alerts.size} alerts, $hitCount triggered"
-                else "Checked ${alerts.size} alerts, none triggered",
+                if (totalHits > 0) "Synced, $totalHits new triggers found"
+                else "Synced $totalChecked active monitors, all up to date",
             )
         }
     }
 
     fun testGuardNotification() {
         HapticEngine.pulseAlertPreview(getApplication())
-        val firstAlert = _uiState.value.alerts.firstOrNull { it.active }
-        val liveSol = livePrices.value[SOL_MINT]?.priceUsd ?: _uiState.value.market.solPriceUsd
-        val (title, body, mint) = if (firstAlert != null) {
-            val curPrice = livePrices.value[firstAlert.tokenAddress]?.priceUsd
-                ?: firstAlert.lastValue.takeIf { it > 0.0 }
-                ?: firstAlert.threshold
-            Triple(
-                "VIGIL Alert: ${firstAlert.symbol} ${PriceFormatter.formatUsdPrice(curPrice)}",
-                "Alert preview for ${firstAlert.symbol}. Tap Quick Swap to act right away.",
-                firstAlert.tokenAddress,
+        val firstPlan = _uiState.value.exitPlans.firstOrNull { it.active } ?: _uiState.value.exitPlans.firstOrNull()
+        val sent = if (firstPlan != null) {
+            val sellPct = firstPlan.takeProfitSellPct.coerceIn(10, 100)
+            val liveP = livePrices.value[firstPlan.tokenAddress]?.priceUsd
+                ?: findKnownPriceForMint(firstPlan.tokenAddress)
+                ?: firstPlan.entryPriceUsd
+            NotificationHelper.sendExitPlanNotification(
+                context = getApplication(),
+                id = 9001,
+                title = "Exit Plan Preview: ${firstPlan.symbol}",
+                body = "Live ${PriceFormatter.formatUsdPrice(liveP)} (entry ${PriceFormatter.formatUsdPrice(firstPlan.entryPriceUsd)}). Tap Sell $sellPct% -> SOL to test 1-tap exit.",
+                tokenMint = firstPlan.tokenAddress,
+                sellPercent = sellPct,
+                isEmergency = false,
             )
         } else {
-            Triple(
-                "VIGIL Alert: SOL ${PriceFormatter.formatUsdPrice(liveSol)}",
-                "Alert preview. Create an alert on any Solana token to watch prices in the background.",
-                "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+            val firstAlert = _uiState.value.alerts.firstOrNull { it.active }
+            val liveSol = livePrices.value[SOL_MINT]?.priceUsd ?: _uiState.value.market.solPriceUsd
+            val (title, body, mint) = if (firstAlert != null) {
+                val curPrice = livePrices.value[firstAlert.tokenAddress]?.priceUsd
+                    ?: firstAlert.lastValue.takeIf { it > 0.0 }
+                    ?: firstAlert.threshold
+                Triple(
+                    "VIGIL Alert: ${firstAlert.symbol} ${PriceFormatter.formatUsdPrice(curPrice)}",
+                    "Alert preview for ${firstAlert.symbol}. Tap Quick Swap to act right away.",
+                    firstAlert.tokenAddress,
+                )
+            } else {
+                Triple(
+                    "VIGIL Alert: SOL ${PriceFormatter.formatUsdPrice(liveSol)}",
+                    "Alert preview. Create a price alert or connect a wallet with SPL tokens to arm Exit Plans.",
+                    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+                )
+            }
+            NotificationHelper.sendGuardNotification(
+                context = getApplication(),
+                id = 9001,
+                title = title,
+                body = body,
+                tokenMint = mint,
             )
         }
-        val sent = NotificationHelper.sendGuardNotification(
-            context = getApplication(),
-            id = 9001,
-            title = title,
-            body = body,
-            tokenMint = mint,
-        )
         if (sent) {
-            showSnackbar("Alert notification preview sent")
+            showSnackbar(if (firstPlan != null) "Exit plan notification preview sent" else "Alert notification preview sent")
         } else {
             showSnackbar("Enable Notifications in Android Settings", isError = true)
         }
@@ -2906,6 +4659,74 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         }
         store.saveAlerts(updated)
         _uiState.update { it.copy(alerts = updated) }
+        return triggeredCount
+    }
+
+    private fun evaluateExitPlans(
+        pools: List<PoolRadarItem>,
+        batchPrices: Map<String, Pair<Double, Double?>> = emptyMap(),
+        snapshots: Map<String, TokenLiquiditySnapshot> = emptyMap(),
+    ): Int {
+        val current = _uiState.value.exitPlans
+        if (current.isEmpty()) return 0
+        var triggeredCount = 0
+        val ticks = livePrices.value
+        val updated = current.map { plan ->
+            if (!plan.active || plan.isTriggered) return@map plan
+            val snap = snapshots[plan.tokenAddress]
+            val pool = pools.firstOrNull { it.tokenAddress.equals(plan.tokenAddress, ignoreCase = true) }
+            val liveP = batchPrices[plan.tokenAddress]?.first
+                ?: ticks[plan.tokenAddress]?.priceUsd
+                ?: snap?.priceUsd?.takeIf { it > 0.0 }
+                ?: pool?.priceUsd?.takeIf { it > 0.0 }
+            val liveLiq = snap?.liquidityUsd?.takeIf { it > 0.0 }
+                ?: pool?.liquidityUsd?.takeIf { it > 0.0 }
+            val liveRisk = snap?.riskScore ?: pool?.riskScore
+
+            val eval = ExitPlanEvaluator.evaluate(
+                plan = plan,
+                obs = ExitPlanEvaluator.ExitObservation(
+                    priceUsd = liveP,
+                    liquidityUsd = liveLiq,
+                    riskScore = liveRisk,
+                ),
+            )
+            val obsPrice = liveP ?: plan.lastObservedPriceUsd
+            val obsLiq = liveLiq ?: plan.lastObservedLiquidityUsd
+            if (eval.triggered && eval.triggeredKind != null && eval.sellPct != null) {
+                triggeredCount++
+                NotificationHelper.sendExitPlanNotification(
+                    context = getApplication(),
+                    id = plan.id.hashCode(),
+                    title = eval.title,
+                    body = eval.reason,
+                    tokenMint = plan.tokenAddress,
+                    sellPercent = eval.sellPct,
+                    isEmergency = eval.triggeredKind != ExitTriggerKind.TAKE_PROFIT,
+                )
+                plan.copy(
+                    active = false,
+                    triggeredKind = eval.triggeredKind,
+                    triggeredReason = eval.reason,
+                    triggeredSellPct = eval.sellPct,
+                    triggeredAtMs = System.currentTimeMillis(),
+                    lastObservedPriceUsd = obsPrice,
+                    lastObservedLiquidityUsd = obsLiq,
+                )
+            } else {
+                plan.copy(
+                    lastObservedPriceUsd = obsPrice,
+                    lastObservedLiquidityUsd = obsLiq,
+                )
+            }
+        }
+        if (triggeredCount > 0) {
+            HapticEngine.pulseForRisk(getApplication(), RiskLevel.HIGH)
+        }
+        if (updated != current) {
+            store.saveExitPlans(updated)
+            _uiState.update { it.copy(exitPlans = updated) }
+        }
         return triggeredCount
     }
 }

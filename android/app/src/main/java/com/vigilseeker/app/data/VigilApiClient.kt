@@ -109,16 +109,19 @@ class VigilApiClient {
         outputMint: String,
         rawAmount: String,
         slippageBps: Int = 50,
+        cluster: String = "mainnet",
     ): JupiterQuoteResult = withContext(Dispatchers.IO) {
         val inEnc = URLEncoder.encode(inputMint.trim(), "UTF-8")
         val outEnc = URLEncoder.encode(outputMint.trim(), "UTF-8")
         val amtEnc = URLEncoder.encode(rawAmount.trim(), "UTF-8")
         val cleanSlippage = slippageBps.coerceIn(10, 1500)
+        val cleanCluster = if (cluster == "devnet") "devnet" else "mainnet"
+        val endpoint = if (cleanCluster == "devnet") "/api/v1/devnet/swap/quote" else "/api/v1/swap/quote"
         var lastErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
             runCatching {
                 val raw = httpGet(
-                    "$proxy/api/v1/swap/quote?inputMint=$inEnc&outputMint=$outEnc&amount=$amtEnc&slippageBps=$cleanSlippage",
+                    "$proxy$endpoint?inputMint=$inEnc&outputMint=$outEnc&amount=$amtEnc&slippageBps=$cleanSlippage&cluster=$cleanCluster",
                     timeoutMs = 10_000,
                 )
                 val j = JSONObject(raw)
@@ -239,19 +242,75 @@ class VigilApiClient {
         emptyMap()
     }
 
+    suspend fun fetchMultiTokenSnapshots(
+        proxyBaseUrl: String,
+        mints: List<String>,
+        network: String = "mainnet",
+    ): Map<String, TokenLiquiditySnapshot> = withContext(Dispatchers.IO) {
+        val clean = mints.map { it.trim() }.filter { it.length in 32..44 }.distinct().take(30)
+        if (clean.isEmpty()) return@withContext emptyMap()
+        val encoded = URLEncoder.encode(clean.joinToString(","), "UTF-8")
+        val cleanNet = if (network == "devnet") "devnet" else "mainnet"
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpGet("$proxy/api/v1/tokens/multi?mints=$encoded&network=$cleanNet", timeoutMs = 8_000)
+                val arr = JSONObject(raw).optJSONArray("tokens") ?: return@withContext emptyMap()
+                val out = linkedMapOf<String, TokenLiquiditySnapshot>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val m = o.optString("mint").trim()
+                    if (m.isBlank()) continue
+                    out[m] = TokenLiquiditySnapshot(
+                        mint = m,
+                        priceUsd = o.optDouble("priceUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        liquidityUsd = o.optDouble("liquidityUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        riskScore = o.optInt("riskScore", 0),
+                        symbol = o.optString("symbol").trim().takeIf { it.isNotBlank() && it != "null" },
+                        name = o.optString("name").trim().takeIf { it.isNotBlank() && it != "null" },
+                        imageUrl = cleanImageUrl(o.optString("imageUrl")),
+                        priceChange24h = o.optDouble("priceChange24h", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    )
+                }
+                return@withContext out
+            }
+        }
+        emptyMap()
+    }
+
     suspend fun buildJupiterSwapTx(
         proxyBaseUrl: String,
         rawQuoteJson: String,
         userPublicKey: String,
+        cluster: String = "mainnet",
     ): JupiterSwapTxResult = withContext(Dispatchers.IO) {
-        val payload = JSONObject()
-            .put("quoteResponse", JSONObject(rawQuoteJson))
+        val cleanCluster = if (cluster == "devnet") "devnet" else "mainnet"
+        val endpoint = if (cleanCluster == "devnet") "/api/v1/devnet/swap/build" else "/api/v1/swap/build"
+        val quoteObj = JSONObject(rawQuoteJson)
+        val payloadObj = JSONObject()
+            .put("quoteResponse", quoteObj)
             .put("userPublicKey", userPublicKey.trim())
-            .toString()
+            .put("cluster", cleanCluster)
+
+        if (cleanCluster == "devnet") {
+            val rpc = SolanaRpcClient()
+            val devnetMint = quoteObj.optString("devnetMint").trim()
+            val vaultPub = quoteObj.optString("vaultPublicKey").trim()
+            val blockhash = rpc.getLatestBlockhash(SolanaRpcClient.DEVNET_RPC)
+            val mintExists = rpc.isSplMintInitialized(devnetMint, SolanaRpcClient.DEVNET_RPC)
+            val vaultLamports = rpc.getLamportsBalance(vaultPub, SolanaRpcClient.DEVNET_RPC)
+            payloadObj.put(
+                "clientDevnetState",
+                JSONObject()
+                    .put("recentBlockhash", blockhash)
+                    .put("mintExists", mintExists)
+                    .put("vaultLamports", vaultLamports.toString()),
+            )
+        }
+        val payload = payloadObj.toString()
         var lastErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
             runCatching {
-                val raw = httpPost("$proxy/api/v1/swap/build", payload, timeoutMs = 12_000)
+                val raw = httpPost("$proxy$endpoint", payload, timeoutMs = 14_000)
                 val j = JSONObject(raw)
                 return@withContext JupiterSwapTxResult(
                     swapTransactionBase64 = j.getString("swapTransaction"),
@@ -259,7 +318,25 @@ class VigilApiClient {
                 )
             }.onFailure { lastErr = it }
         }
-        throw lastErr ?: IllegalStateException("Jupiter swap builder unavailable")
+        throw lastErr ?: IllegalStateException("Swap transaction builder unavailable")
+    }
+
+    suspend fun requestDevnetFaucet(
+        proxyBaseUrl: String,
+        address: String,
+    ): Pair<Double, String> = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("address", address.trim()).toString()
+        var lastErr: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpPost("$proxy/api/v1/devnet/faucet", payload, timeoutMs = 14_000)
+                val j = JSONObject(raw)
+                val amt = j.optDouble("amountSol", 1.0).takeIf { it > 0.0 } ?: 0.25
+                val sig = j.optString("signature", "")
+                return@withContext amt to sig
+            }.onFailure { lastErr = it }
+        }
+        throw lastErr ?: IllegalStateException("Devnet faucet unavailable")
     }
 
     suspend fun loadFeed(proxyBaseUrl: String, tab: FeedTab): FeedBundle = withContext(Dispatchers.IO) {
@@ -380,19 +457,31 @@ class VigilApiClient {
         val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
         val proxies = candidateProxies(proxyBaseUrl)
 
-        for (proxy in proxies) {
-            runCatching {
-                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 6_000 else 12_000
-                val raw = httpGet("$proxy/api/v1/wallet/$encoded/xray?network=$network", timeoutMs = timeout)
-                val parsed = parseWalletXrayResponse(JSONObject(raw), cleanAddr, network)
-                if (parsed.holdings.isNotEmpty() || parsed.solBalance > 0.0) return@withContext parsed
+        if (network != "devnet") {
+            for (proxy in proxies) {
+                runCatching {
+                    val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 6_000 else 12_000
+                    val raw = httpGet("$proxy/api/v1/wallet/$encoded/xray?network=$network", timeoutMs = timeout)
+                    val parsed = parseWalletXrayResponse(JSONObject(raw), cleanAddr, network)
+                    if (parsed.holdings.isNotEmpty() || parsed.solBalance > 0.0) return@withContext parsed
+                }
             }
         }
 
         val rpc = SolanaRpcClient()
         val rpcUrl = if (network == "devnet") SolanaRpcClient.DEVNET_RPC else SolanaRpcClient.MAINNET_RPC
         val solBal = runCatching { rpc.getSolBalance(cleanAddr, rpcUrl) }.getOrDefault(0.0)
-        val splBalances = runCatching { rpc.getSplTokenBalances(cleanAddr, rpcUrl) }.getOrDefault(emptyMap())
+        val rawSplBalances = runCatching { rpc.getSplTokenBalances(cleanAddr, rpcUrl) }.getOrDefault(emptyMap())
+        val mirrorMap = if (network == "devnet" && rawSplBalances.isNotEmpty()) {
+            runCatching { rpc.resolveDevnetMirrorMints(rawSplBalances.keys, rpcUrl) }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+        val splBalances = linkedMapOf<String, Double>()
+        for ((rawMint, bal) in rawSplBalances) {
+            val canonical = mirrorMap[rawMint] ?: rawMint
+            splBalances[canonical] = (splBalances[canonical] ?: 0.0) + bal
+        }
 
         val prioritizedMints = buildList {
             splBalances.keys.filter { it in PRIORITY_SPL_MINTS }.forEach { add(it) }
@@ -451,7 +540,7 @@ class VigilApiClient {
             val priceUsd = t.optDouble("priceUsd", 0.0)
             if (priceUsd <= 0.0) continue
             val valueUsd = balance * priceUsd
-            if (valueUsd < 0.05) continue
+            if (network != "devnet" && valueUsd < 0.05) continue
             holdings += WalletHoldingXray(
                 mint = mint,
                 symbol = t.optString("symbol", mint.take(4)),
@@ -570,6 +659,181 @@ class VigilApiClient {
         throw lastError ?: IllegalStateException("Could not load wallet history")
     }
 
+    suspend fun fetchWalletWatchFeed(
+        proxyBaseUrl: String,
+        wallets: List<WatchedWallet>,
+        network: String = "mainnet",
+        limitPerWallet: Int = 12,
+    ): WalletWatchFeedBundle = withContext(Dispatchers.IO) {
+        val uniqueWallets = wallets
+            .filter { it.address.isNotBlank() }
+            .distinctBy { it.address.trim() }
+        if (uniqueWallets.isEmpty()) {
+            return@withContext WalletWatchFeedBundle(
+                network = network,
+                cursors = emptyList(),
+                events = emptyList(),
+            )
+        }
+
+        // Chunk arbitrarily large watch lists into batches of 16 so there is no artificial wallet limit
+        val allCursors = mutableListOf<WatchedWalletCursor>()
+        val allEvents = mutableListOf<WatchedWalletEvent>()
+        val seenEventIds = hashSetOf<String>()
+        var lastChunkError: Throwable? = null
+        var anyChunkSucceeded = false
+
+        for (chunk in uniqueWallets.chunked(16)) {
+            val res = runCatching {
+                fetchWalletWatchFeedChunk(
+                    proxyBaseUrl = proxyBaseUrl,
+                    wallets = chunk,
+                    network = network,
+                    limitPerWallet = limitPerWallet,
+                )
+            }
+            if (res.isSuccess) {
+                anyChunkSucceeded = true
+                val bundle = res.getOrThrow()
+                allCursors += bundle.cursors
+                bundle.events.forEach { ev ->
+                    val dedupKey = "${ev.walletAddress}_${ev.signature}"
+                    if (seenEventIds.add(dedupKey)) {
+                        allEvents += ev
+                    }
+                }
+            } else {
+                lastChunkError = res.exceptionOrNull()
+            }
+        }
+
+        if (!anyChunkSucceeded && lastChunkError != null) {
+            throw lastChunkError
+        }
+
+        allEvents.sortByDescending { it.blockTimeMs }
+        WalletWatchFeedBundle(
+            network = if (network == "devnet") "devnet" else "mainnet",
+            cursors = allCursors,
+            events = allEvents.take(120),
+        )
+    }
+
+    private suspend fun fetchWalletWatchFeedChunk(
+        proxyBaseUrl: String,
+        wallets: List<WatchedWallet>,
+        network: String = "mainnet",
+        limitPerWallet: Int = 12,
+    ): WalletWatchFeedBundle {
+        val walletsArr = JSONArray()
+        wallets.forEach { w ->
+            walletsArr.put(
+                JSONObject()
+                    .put("address", w.address.trim())
+                    .put("label", w.label.ifBlank { JSONObject.NULL })
+                    .put("mode", w.mode.apiValue)
+                    .put("minUsd", w.minUsd)
+                    .put("isOwnWallet", w.isOwnWallet),
+            )
+        }
+        val payload = JSONObject()
+            .put("wallets", walletsArr)
+            .put("network", if (network == "devnet") "devnet" else "mainnet")
+            .put("limitPerWallet", limitPerWallet.coerceIn(6, 18))
+            .toString()
+
+        var lastError: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            val res = runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 8_000 else 22_000
+                val raw = httpPost(
+                    "$proxy/api/v1/wallets/watch-feed",
+                    jsonBody = payload,
+                    timeoutMs = timeout,
+                )
+                val root = JSONObject(raw)
+                val cursorsArr = root.optJSONArray("cursors") ?: JSONArray()
+                val cursors = buildList {
+                    for (i in 0 until cursorsArr.length()) {
+                        val c = cursorsArr.optJSONObject(i) ?: continue
+                        val addr = c.optString("address").trim()
+                        if (addr.isBlank()) continue
+                        add(
+                            WatchedWalletCursor(
+                                address = addr,
+                                latestSignature = c.optString("latestSignature").takeIf { it.isNotBlank() && it != "null" },
+                                latestBlockTimeMs = c.optLong("latestBlockTimeMs", 0L),
+                                eventCount = c.optInt("eventCount", 0),
+                            ),
+                        )
+                    }
+                }
+                val eventsArr = root.optJSONArray("events") ?: JSONArray()
+                val events = buildList {
+                    for (i in 0 until eventsArr.length()) {
+                        val o = eventsArr.optJSONObject(i) ?: continue
+                        val actionKind = runCatching {
+                            WatchedActionKind.valueOf(o.optString("actionKind", "BUY").uppercase())
+                        }.getOrDefault(WatchedActionKind.BUY)
+                        val safetyObj = o.optJSONObject("safety")
+                        val safety = safetyObj?.let { s ->
+                            WatchedTokenSafety(
+                                mint = s.optString("mint"),
+                                symbol = s.optString("symbol"),
+                                verdict = runCatching {
+                                    WatchedSafetyVerdict.valueOf(s.optString("verdict", "CAUTION").uppercase())
+                                }.getOrDefault(WatchedSafetyVerdict.CAUTION),
+                                riskLevel = runCatching {
+                                    RiskLevel.valueOf(s.optString("riskLevel", "MODERATE").uppercase())
+                                }.getOrDefault(RiskLevel.MODERATE),
+                                riskScore = s.optInt("riskScore", 0),
+                                liquidityUsd = s.optDouble("liquidityUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                marketCapUsd = s.optDouble("marketCapUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                canSell = s.optBoolean("canSell", true),
+                                roundTripLossPct = if (s.isNull("roundTripLossPct")) null else s.optDouble("roundTripLossPct").takeIf { it.isFinite() },
+                                summary = s.optString("summary"),
+                            )
+                        }
+                        add(
+                            WatchedWalletEvent(
+                                id = o.optString("id"),
+                                signature = o.optString("signature"),
+                                blockTimeMs = o.optLong("blockTimeMs", 0L),
+                                walletAddress = o.optString("walletAddress"),
+                                walletLabel = o.optString("walletLabel").takeIf { it.isNotBlank() && it != "null" },
+                                isOwnWallet = o.optBoolean("isOwnWallet", false),
+                                actionKind = actionKind,
+                                headline = o.optString("headline"),
+                                detailLine = o.optString("detailLine"),
+                                targetMint = o.optString("targetMint"),
+                                targetSymbol = o.optString("targetSymbol", "TOKEN"),
+                                targetImageUrl = o.optString("targetImageUrl").takeIf { it.isNotBlank() && it != "null" },
+                                targetAmount = o.optDouble("targetAmount", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                quoteMint = o.optString("quoteMint").takeIf { it.isNotBlank() && it != "null" },
+                                quoteSymbol = o.optString("quoteSymbol").takeIf { it.isNotBlank() && it != "null" },
+                                quoteAmount = if (o.isNull("quoteAmount")) null else o.optDouble("quoteAmount").takeIf { it.isFinite() },
+                                usdValue = if (o.isNull("usdValue")) null else o.optDouble("usdValue").takeIf { it.isFinite() },
+                                protocol = o.optString("protocol").takeIf { it.isNotBlank() && it != "null" },
+                                counterparty = o.optString("counterparty").takeIf { it.isNotBlank() && it != "null" },
+                                explorerUrl = o.optString("explorerUrl"),
+                                safety = safety,
+                                allowQuickBuy = o.optBoolean("allowQuickBuy", false),
+                            ),
+                        )
+                    }
+                }
+                WalletWatchFeedBundle(
+                    network = root.optString("network", network),
+                    cursors = cursors,
+                    events = events,
+                )
+            }
+            if (res.isSuccess) return res.getOrThrow()
+            lastError = res.exceptionOrNull()
+        }
+        throw lastError ?: IllegalStateException("Could not load watched wallet activity")
+    }
+
     suspend fun auditToken(
         proxyBaseUrl: String,
         tokenAddress: String,
@@ -674,6 +938,7 @@ class VigilApiClient {
             ?: pools.sumOf { it.volume24hUsd }
         val price = attr.optString("price_usd").toDoubleOrNull() ?: primary?.priceUsd ?: 0.0
         val fdv = attr.optString("fdv_usd").toDoubleOrNull() ?: primary?.fdvUsd ?: 0.0
+        val fallbackSym = attr.optString("symbol", primary?.symbol ?: "TOKEN")
         val assessment = RiskScorer.assess(
             liquidityUsd = if (totalLiq > 0) totalLiq else primary?.liquidityUsd ?: 0.0,
             volume24hUsd = vol24,
@@ -685,6 +950,9 @@ class VigilApiClient {
             poolAgeHours = primary?.poolAgeHours,
             hasCoingeckoId = !attr.isNull("coingecko_coin_id") &&
                 attr.optString("coingecko_coin_id").isNotBlank(),
+            tokenAddress = cleanAddr,
+            symbol = fallbackSym,
+            priceUsd = price,
         )
         val close = if (ohlcvPoints.size >= 2) ohlcvPoints.map { it.closeUsd } else primary?.sparkline ?: emptyList()
         TokenAuditResult(
@@ -1200,6 +1468,9 @@ class VigilApiClient {
             sells1h = sells1h,
             poolAgeHours = ageHours,
             hasCoingeckoId = cgId != null,
+            tokenAddress = tokenAddress,
+            symbol = symbol,
+            priceUsd = priceUsd,
         )
 
         val p24 = if (1 + c24 / 100.0 != 0.0) priceUsd / (1 + c24 / 100.0) else priceUsd

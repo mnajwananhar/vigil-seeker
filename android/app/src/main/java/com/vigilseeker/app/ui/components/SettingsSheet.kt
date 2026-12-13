@@ -29,8 +29,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -61,7 +59,6 @@ fun SettingsSheet(
     state: VigilUiState,
     onDismiss: () -> Unit,
     onOpenWidgetPreview: () -> Unit,
-    onToggleShakeAudit: (Boolean) -> Unit,
     onPreviewNotification: () -> Unit,
     onSelectCluster: (String) -> Unit,
     onRequestDevnetAirdrop: () -> Unit,
@@ -154,7 +151,7 @@ fun SettingsSheet(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text("Home screen widget", color = VigilPalette.InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Live SOL, SKR, and alert status", color = VigilPalette.InkSecondary, fontSize = 12.sp)
+                                Text("Live wallet portfolio or watched tokens", color = VigilPalette.InkSecondary, fontSize = 12.sp)
                             }
                         }
                         Icon(
@@ -176,7 +173,11 @@ fun SettingsSheet(
                             .fillMaxWidth()
                             .clickable {
                                 HapticEngine.pulseTick(ctx)
-                                onToggleShakeAudit(!state.shakeAuditEnabled)
+                                onDismiss()
+                                val demoIntent = Intent(ctx, QuickAuditActivity::class.java).apply {
+                                    putExtra(QuickAuditActivity.EXTRA_DEMO_TEXT, "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN")
+                                }
+                                runCatching { ctx.startActivity(demoIntent) }
                             }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -190,59 +191,36 @@ fun SettingsSheet(
                             Icon(
                                 painter = painterResource(R.drawable.ic_v_overlay),
                                 contentDescription = null,
-                                tint = if (state.shakeAuditEnabled) VigilPalette.Volt else VigilPalette.InkPrimary,
+                                tint = VigilPalette.Volt,
                                 modifier = Modifier.size(19.dp),
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
-                                    text = "Shake to audit",
+                                    text = "Quick Audit overlay",
                                     color = VigilPalette.InkPrimary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = if (state.shakeAuditEnabled) {
-                                        "Active in Telegram, X, and all apps"
-                                    } else {
-                                        "Copy any CA in any app, then shake phone"
-                                    },
-                                    color = if (state.shakeAuditEnabled) VigilPalette.Safe else VigilPalette.InkSecondary,
+                                    text = "Share or select any CA in Telegram, X, or Chrome",
+                                    color = VigilPalette.InkSecondary,
                                     fontSize = 12.sp,
-                                )
-                                Text(
-                                    text = "Preview overlay card",
-                                    color = VigilPalette.Volt,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .padding(top = 3.dp)
-                                        .clickable {
-                                            HapticEngine.pulseTick(ctx)
-                                            onDismiss()
-                                            val demoIntent = Intent(ctx, QuickAuditActivity::class.java).apply {
-                                                putExtra(QuickAuditActivity.EXTRA_DEMO_TEXT, "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN")
-                                            }
-                                            runCatching { ctx.startActivity(demoIntent) }
-                                        },
                                 )
                             }
                         }
                         Spacer(Modifier.width(10.dp))
-                        Switch(
-                            checked = state.shakeAuditEnabled,
-                            onCheckedChange = { enabled ->
-                                HapticEngine.pulseTick(ctx)
-                                onToggleShakeAudit(enabled)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = VigilPalette.OnVolt,
-                                checkedTrackColor = VigilPalette.Volt,
-                                checkedBorderColor = VigilPalette.Volt,
-                                uncheckedThumbColor = VigilPalette.InkSecondary,
-                                uncheckedTrackColor = VigilPalette.SurfaceMid,
-                                uncheckedBorderColor = VigilPalette.BorderSubtle,
-                            ),
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = VigilPalette.SurfaceMid,
+                        ) {
+                            Text(
+                                text = "Preview",
+                                color = VigilPalette.Volt,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            )
+                        }
                     }
 
                     HorizontalDivider(

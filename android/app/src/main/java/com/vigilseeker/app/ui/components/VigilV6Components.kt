@@ -337,12 +337,16 @@ fun VigilHolderDistributionBar(
 }
 
 @Composable
-private fun DistLegendItem(label: String, pct: Float, dotColor: Color) {
-    Column(horizontalAlignment = Alignment.Start) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-            Text(text = label, color = VigilPalette.InkMuted, fontSize = 11.sp)
-        }
+private fun DistLegendItem(label: String, pct: Float, barColor: Color) {
+    Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(
+            modifier = Modifier
+                .width(16.dp)
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(barColor),
+        )
+        Text(text = label, color = VigilPalette.InkMuted, fontSize = 11.sp)
         Text(
             text = String.format(Locale.US, "%.1f%%", pct),
             color = VigilPalette.InkPrimary,

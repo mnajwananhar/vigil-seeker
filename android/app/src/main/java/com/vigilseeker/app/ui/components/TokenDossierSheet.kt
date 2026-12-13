@@ -66,13 +66,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vigilseeker.app.AlertTokenPreset
 import com.vigilseeker.app.R
+import com.vigilseeker.app.VigilViewModel
 import com.vigilseeker.app.data.ChartTimeframe
+import com.vigilseeker.app.data.CryptoNewsArticle
+import com.vigilseeker.app.data.ExitPlan
 import com.vigilseeker.app.data.LivePriceTick
 import com.vigilseeker.app.data.OhlcvPoint
 import com.vigilseeker.app.data.PoolRadarItem
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.RoundTripSimResult
-import com.vigilseeker.app.data.CryptoNewsArticle
 import com.vigilseeker.app.data.SecurityCheckItem
 import com.vigilseeker.app.data.SecurityCheckStatus
 import com.vigilseeker.app.data.SourcesHealth
@@ -80,6 +82,7 @@ import com.vigilseeker.app.data.TokenAuditResult
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
+import com.vigilseeker.app.util.ExitPlanEvaluator
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import java.util.Locale
@@ -115,6 +118,10 @@ fun TokenDossierSheet(
     activeTimeframe: ChartTimeframe,
     isStarred: Boolean,
     alertsCountForToken: Int,
+    heldBalance: Double? = null,
+    activeExitPlan: ExitPlan? = null,
+    watchedAddressesLower: Set<String> = emptySet(),
+    ownWalletAddressLower: String? = null,
     isLoading: Boolean,
     error: String?,
     detectedAsWallet: Boolean,
@@ -126,6 +133,8 @@ fun TokenDossierSheet(
     onSelectTimeframe: (ChartTimeframe) -> Unit,
     onOpenBuySheet: () -> Unit,
     onOpenAlertSheet: (AlertTokenPreset) -> Unit,
+    onOpenExitPlan: (AlertTokenPreset, ExitPlan?) -> Unit,
+    onWatchWalletAddress: (address: String, suggestedLabel: String?) -> Unit = { _, _ -> },
     onCheckAsWallet: (String) -> Unit,
     onSendSolToAddress: (String) -> Unit,
 ) {
@@ -378,17 +387,27 @@ fun TokenDossierSheet(
                     val ohlcvPoints = audit?.ohlcvPoints.orEmpty()
                     val fallbackClose = audit?.ohlcvClose?.takeIf { it.size >= 2 } ?: pool?.sparkline.orEmpty()
 
+                    val failedChecksById = audit?.securityChecks
+                        .orEmpty()
+                        .filter { it.status == SecurityCheckStatus.FAIL }
+                        .associateBy { it.id }
+
                     val criticalReasons = buildList {
                         if (audit?.roundTripSim?.honeypotSuspected == true || audit?.security?.isHoneypot?.equals("yes", true) == true) {
                             add("Live round-trip sell simulation failed or lost 45% or more on exit.")
                         } else if ((audit?.roundTripSim?.roundTripLossPct ?: 0.0) >= 25.0) {
                             add("Simulating a 0.1 SOL exit loses ${String.format(Locale.US, "%.1f", audit?.roundTripSim?.roundTripLossPct)}%.")
+                        } else if (failedChecksById["roundtrip_exit"] != null) {
+                            add(failedChecksById.getValue("roundtrip_exit").detail)
                         }
-                        if (audit?.security?.mintAuthority?.equals("active", true) == true) {
-                            add("Mint authority is active. Creator can print unlimited new tokens.")
+                        failedChecksById["liquidity"]?.takeIf {
+                            it.title.contains("Spoofed", ignoreCase = true)
+                        }?.let { add(it.detail) }
+                        if (failedChecksById["mint_authority"] != null) {
+                            add("Mint authority is active on an unverified token. Creator can print new supply.")
                         }
-                        if (audit?.security?.freezeAuthority?.equals("active", true) == true) {
-                            add("Freeze authority is active. Creator can lock holder wallets.")
+                        if (failedChecksById["freeze_authority"] != null) {
+                            add("Freeze authority is active on an unverified token. Creator can lock holder wallets.")
                         }
                     }
 
@@ -637,6 +656,87 @@ fun TokenDossierSheet(
                             prominent = openedFromScan,
                         )
 
+                        // 5b. Self-Custody Exit Plan Strip (STRICTLY for SPL tokens held in connected wallet!)
+                        val ownsThisToken = (heldBalance != null && heldBalance > 0.0) || activeExitPlan != null
+                        if (ownsThisToken && mint.isNotBlank() && mint != VigilViewModel.SOL_MINT && priceUsd > 0.0) {
+                            val armed = activeExitPlan != null && activeExitPlan.active
+                            Surface(
+                                onClick = {
+                                    HapticEngine.pulseTick(ctx)
+                                    onOpenExitPlan(
+                                        AlertTokenPreset(
+                                            symbol = symbol,
+                                            name = cleanName.ifBlank { symbol },
+                                            tokenAddress = mint,
+                                            currentPriceUsd = priceUsd,
+                                            liquidityUsd = liqUsd,
+                                            imageUrl = imageUrl,
+                                            sparkline = fallbackClose,
+                                        ),
+                                        activeExitPlan,
+                                    )
+                                },
+                                shape = RoundedCornerShape(VigilRadius.md),
+                                color = VigilPalette.SurfaceLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_risk_verified),
+                                            contentDescription = null,
+                                            tint = if (armed) VigilPalette.Safe else VigilPalette.Volt,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = if (armed) "Exit plan armed" else "Protect your $symbol position",
+                                                color = VigilPalette.InkPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            Text(
+                                                text = if (activeExitPlan != null) {
+                                                    ExitPlanEvaluator.compactRulesText(activeExitPlan)
+                                                } else if (heldBalance != null && heldBalance > 0.0) {
+                                                    "Holding ${PriceFormatter.formatTokenQty(heldBalance)} $symbol"
+                                                } else {
+                                                    "Set TP, SL & rug guard with 1-tap Sell to SOL"
+                                                },
+                                                color = if (armed) VigilPalette.Safe else VigilPalette.InkSecondary,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (armed) VigilPalette.SafeSurface else VigilPalette.VoltContainer,
+                                    ) {
+                                        Text(
+                                            text = if (activeExitPlan != null) "Edit" else "Set up",
+                                            color = if (armed) VigilPalette.Safe else VigilPalette.Volt,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         // 6. Clean Underlined Editorial Sub-Tabs (Safety | Holders | Trades) — Birdeye / Jupiter craft
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -777,6 +877,7 @@ fun TokenDossierSheet(
                                     ) {
                                         Column {
                                             holders.take(10).forEachIndexed { idx, h ->
+                                                val holderWatched = h.address.lowercase(Locale.US) in watchedAddressesLower
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -821,20 +922,46 @@ fun TokenDossierSheet(
                                                             }
                                                         }
                                                     }
-                                                    Column(horizontalAlignment = Alignment.End) {
-                                                        Text(
-                                                            text = String.format(Locale.US, "%.2f%%", h.percentage),
-                                                            color = VigilPalette.InkPrimary,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            style = MaterialTheme.typography.labelLarge,
-                                                        )
-                                                        if (h.valueUsd > 0) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    ) {
+                                                        Column(horizontalAlignment = Alignment.End) {
                                                             Text(
-                                                                text = PriceFormatter.formatCompactUsd(h.valueUsd),
-                                                                color = VigilPalette.InkMuted,
-                                                                fontSize = 11.sp,
+                                                                text = String.format(Locale.US, "%.2f%%", h.percentage),
+                                                                color = VigilPalette.InkPrimary,
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                style = MaterialTheme.typography.labelLarge,
                                                             )
+                                                            if (h.valueUsd > 0) {
+                                                                Text(
+                                                                    text = PriceFormatter.formatCompactUsd(h.valueUsd),
+                                                                    color = VigilPalette.InkMuted,
+                                                                    fontSize = 11.sp,
+                                                                )
+                                                            }
+                                                        }
+                                                        if (ownWalletAddressLower == null || !h.address.equals(ownWalletAddressLower, ignoreCase = true)) {
+                                                            Surface(
+                                                                onClick = {
+                                                                    HapticEngine.pulseTick(ctx)
+                                                                    onWatchWalletAddress(
+                                                                        h.address,
+                                                                        h.label ?: "$symbol Whale #${h.rank}",
+                                                                    )
+                                                                },
+                                                                shape = RoundedCornerShape(8.dp),
+                                                                color = if (holderWatched) VigilPalette.SafeSurface else VigilPalette.SurfaceMid,
+                                                            ) {
+                                                                Text(
+                                                                    text = if (holderWatched) "Watching" else "Watch",
+                                                                    color = if (holderWatched) VigilPalette.Safe else VigilPalette.Volt,
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -863,6 +990,7 @@ fun TokenDossierSheet(
                                         Column {
                                             trades.take(12).forEachIndexed { idx, tr ->
                                                 val isBuy = tr.kind.equals("buy", ignoreCase = true)
+                                                val traderWatched = tr.traderAddress.lowercase(Locale.US) in watchedAddressesLower
                                                 val tintBg = if (isBuy) VigilPalette.SafeDiffTint.copy(alpha = 0.06f) else VigilPalette.DangerDiffTint.copy(alpha = 0.06f)
                                                 Row(
                                                     modifier = Modifier
@@ -872,7 +1000,10 @@ fun TokenDossierSheet(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                 ) {
-                                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                    ) {
                                                         Row(
                                                             verticalAlignment = Alignment.CenterVertically,
                                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -896,19 +1027,47 @@ fun TokenDossierSheet(
                                                             fontSize = 11.sp,
                                                         )
                                                     }
-                                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                        Text(
-                                                            text = PriceFormatter.formatCompactUsd(tr.usdAmount),
-                                                            color = VigilPalette.InkPrimary,
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            style = MaterialTheme.typography.labelLarge,
-                                                        )
-                                                        Text(
-                                                            text = PriceFormatter.formatLocalRelativeTime(tr.timestampIso),
-                                                            color = VigilPalette.InkMuted,
-                                                            fontSize = 11.sp,
-                                                        )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    ) {
+                                                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Text(
+                                                                text = PriceFormatter.formatCompactUsd(tr.usdAmount),
+                                                                color = VigilPalette.InkPrimary,
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                            )
+                                                            Text(
+                                                                text = PriceFormatter.formatLocalRelativeTime(tr.timestampIso),
+                                                                color = VigilPalette.InkMuted,
+                                                                fontSize = 11.sp,
+                                                            )
+                                                        }
+                                                        if (tr.traderAddress.length in 32..44 &&
+                                                            (ownWalletAddressLower == null || !tr.traderAddress.equals(ownWalletAddressLower, ignoreCase = true))
+                                                        ) {
+                                                            Surface(
+                                                                onClick = {
+                                                                    HapticEngine.pulseTick(ctx)
+                                                                    onWatchWalletAddress(
+                                                                        tr.traderAddress,
+                                                                        "$symbol Trader",
+                                                                    )
+                                                                },
+                                                                shape = RoundedCornerShape(8.dp),
+                                                                color = if (traderWatched) VigilPalette.SafeSurface else VigilPalette.SurfaceMid,
+                                                            ) {
+                                                                Text(
+                                                                    text = if (traderWatched) "Watching" else "Watch",
+                                                                    color = if (traderWatched) VigilPalette.Safe else VigilPalette.Volt,
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                                 if (idx < trades.take(12).lastIndex) {

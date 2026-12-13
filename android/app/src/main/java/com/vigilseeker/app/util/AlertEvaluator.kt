@@ -94,7 +94,7 @@ object AlertEvaluator {
                 val risk = obs.riskScore?.toDouble() ?: return EvaluationResult(false, null, "")
                 val hit = risk >= alert.threshold
                 val reason = if (hit) {
-                    "${alert.symbol} risk score rose to ${risk.toInt()}"
+                    "${alert.symbol} triggered elevated safety warnings (${risk.toInt()}/100)"
                 } else ""
                 EvaluationResult(hit, risk, reason)
             }
@@ -126,7 +126,7 @@ object AlertEvaluator {
                 else "Notify if $sym liquidity drops below ${PriceFormatter.formatCompactUsd(threshold)}"
             }
             GuardCondition.WHALE_SELL_SPIKE -> "Notify when $sym 1h sells exceed ${String.format("%.0f", threshold.coerceIn(50.0, 99.0))}% of trades"
-            GuardCondition.RISK_ABOVE -> "Notify if $sym risk score crosses ${threshold.toInt()}"
+            GuardCondition.RISK_ABOVE -> "Notify if $sym safety warnings cross ${threshold.toInt()}/100"
         }
     }
 }

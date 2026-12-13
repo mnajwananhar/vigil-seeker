@@ -521,10 +521,211 @@ data class GuardAlert(
     val createdAtMs: Long = System.currentTimeMillis(),
 )
 
+enum class ExitTriggerKind(val label: String) {
+    TAKE_PROFIT("Take Profit"),
+    STOP_LOSS("Stop Loss"),
+    RUG_GUARD("Rug Guard"),
+}
+
+/**
+ * Self-custody position protection rule (Take-Profit, Stop-Loss, and Rug Liquidity Guard).
+ * Keys NEVER leave the user's wallet: when a threshold crosses, VIGIL fires an urgent
+ * notification with a 1-tap Sell -> SOL action that opens Jupiter Swap pre-filled in SELL mode.
+ */
+@Immutable
+data class ExitPlan(
+    val id: String,
+    val tokenAddress: String,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String? = null,
+    val entryPriceUsd: Double,
+    val baselineLiquidityUsd: Double = 0.0,
+    val takeProfitPct: Double? = 100.0,
+    val takeProfitSellPct: Int = 50,
+    val stopLossPct: Double? = -25.0,
+    val rugLiquidityDropPct: Double? = 30.0,
+    val active: Boolean = true,
+    val triggeredKind: ExitTriggerKind? = null,
+    val triggeredReason: String? = null,
+    val triggeredSellPct: Int? = null,
+    val triggeredAtMs: Long? = null,
+    val lastObservedPriceUsd: Double = 0.0,
+    val lastObservedLiquidityUsd: Double = 0.0,
+    val createdAtMs: Long = System.currentTimeMillis(),
+) {
+    val isTriggered: Boolean
+        get() = triggeredKind != null
+}
+
+@Immutable
+data class TokenLiquiditySnapshot(
+    val mint: String,
+    val priceUsd: Double,
+    val liquidityUsd: Double,
+    val riskScore: Int,
+    val symbol: String? = null,
+    val name: String? = null,
+    val imageUrl: String? = null,
+    val priceChange24h: Double = 0.0,
+)
+
+@Immutable
+data class EmptyTokenAccountItem(
+    val tokenAccountAddress: String,
+    val mint: String,
+    val programId: String,
+    val lamports: Long,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String? = null,
+) {
+    val reclaimSol: Double
+        get() = lamports.toDouble() / 1_000_000_000.0
+
+    val isToken2022: Boolean
+        get() = programId == SolanaRpcClient.TOKEN_2022_PROGRAM_ID
+}
+
+@Immutable
+data class TokenDelegateApprovalItem(
+    val tokenAccountAddress: String,
+    val mint: String,
+    val programId: String,
+    val delegateAddress: String,
+    val delegatedRawAmount: String,
+    val delegatedUiAmount: Double,
+    val isUnlimitedAllowance: Boolean,
+    val heldUiBalance: Double,
+    val priceUsd: Double,
+    val exposedNowUsd: Double,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String? = null,
+    val isFrozen: Boolean = false,
+) {
+    val isToken2022: Boolean
+        get() = programId == SolanaRpcClient.TOKEN_2022_PROGRAM_ID
+}
+
+@Immutable
+data class WalletCleanupReport(
+    val walletAddress: String,
+    val network: String,
+    val emptyAccounts: List<EmptyTokenAccountItem>,
+    val activeApprovals: List<TokenDelegateApprovalItem>,
+    val totalReclaimableLamports: Long,
+    val totalExposedNowUsd: Double,
+    val scannedAtMs: Long,
+) {
+    val totalReclaimableSol: Double
+        get() = totalReclaimableLamports.toDouble() / 1_000_000_000.0
+
+    val revocableApprovals: List<TokenDelegateApprovalItem>
+        get() = activeApprovals.filterNot { it.isFrozen }
+}
+
+enum class WalletWatchMode(val apiValue: String, val label: String) {
+    SWAPS_ONLY("SWAPS_ONLY", "Swaps only"),
+    ALL_MOVES("ALL_MOVES", "All moves"),
+}
+
+enum class WatchedActionKind(val tagLabel: String) {
+    BUY("BUY"),
+    SELL("SELL"),
+    OUTFLOW("OUT"),
+    INFLOW("IN"),
+}
+
+enum class WatchedSafetyVerdict(val label: String) {
+    CLEAR("Clear"),
+    CAUTION("Caution"),
+    RISKY("High risk"),
+    HONEYPOT("Honeypot"),
+}
+
+@Immutable
+data class WatchedTokenSafety(
+    val mint: String,
+    val symbol: String,
+    val verdict: WatchedSafetyVerdict,
+    val riskLevel: RiskLevel,
+    val riskScore: Int,
+    val liquidityUsd: Double,
+    val marketCapUsd: Double,
+    val canSell: Boolean,
+    val roundTripLossPct: Double?,
+    val summary: String,
+)
+
+@Immutable
+data class WatchedWallet(
+    val id: String,
+    val address: String,
+    val label: String,
+    val skrDomain: String? = null,
+    val mode: WalletWatchMode = WalletWatchMode.SWAPS_ONLY,
+    val minUsd: Double = 0.0,
+    val isOwnWallet: Boolean = false,
+    val active: Boolean = true,
+    val notifyEnabled: Boolean = isOwnWallet,
+    val baselineSeeded: Boolean = false,
+    val lastNotifiedSignature: String? = null,
+    val lastNotifiedBlockTimeMs: Long = 0L,
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+@Immutable
+data class WatchedWalletEvent(
+    val id: String,
+    val signature: String,
+    val blockTimeMs: Long,
+    val walletAddress: String,
+    val walletLabel: String?,
+    val isOwnWallet: Boolean,
+    val actionKind: WatchedActionKind,
+    val headline: String,
+    val detailLine: String,
+    val targetMint: String,
+    val targetSymbol: String,
+    val targetImageUrl: String?,
+    val targetAmount: Double,
+    val quoteMint: String?,
+    val quoteSymbol: String?,
+    val quoteAmount: Double?,
+    val usdValue: Double?,
+    val protocol: String?,
+    val counterparty: String?,
+    val explorerUrl: String,
+    val safety: WatchedTokenSafety? = null,
+    val allowQuickBuy: Boolean = false,
+)
+
+data class WatchedWalletCursor(
+    val address: String,
+    val latestSignature: String?,
+    val latestBlockTimeMs: Long,
+    val eventCount: Int,
+)
+
+data class WalletWatchFeedBundle(
+    val network: String,
+    val cursors: List<WatchedWalletCursor>,
+    val events: List<WatchedWalletEvent>,
+)
+
+data class OwnWalletGuardCursor(
+    val address: String,
+    val cluster: String,
+    val baselineSeeded: Boolean,
+    val lastNotifiedSignature: String?,
+    val lastNotifiedBlockTimeMs: Long,
+)
+
 @Immutable
 data class ActivityReceipt(
     val id: String,
-    val type: String, // "SWAP", "PAY", "ORDER", "PASS_VERIFY", "SAFETY_SIGN"
+    val type: String, // "SWAP", "PAY", "ORDER", "PASS_VERIFY", "RENT_CLAIM", "REVOKE"
     val title: String,
     val subtitle: String,
     val amountSummary: String,
@@ -534,6 +735,7 @@ data class ActivityReceipt(
     val cluster: String,
     val status: String, // "Confirmed", "Submitted", "Signed"
     val timestampMs: Long,
+    val walletAddress: String = "",
 )
 
 @Immutable
@@ -557,6 +759,12 @@ data class SwapReceiptState(
     val explorerUrl: String,
     val status: String, // "Confirming on Solana...", "Confirmed", "Submitted"
     val isConfirmed: Boolean,
+    val tokenAddress: String? = null,
+    val tokenSymbol: String? = null,
+    val tokenName: String? = null,
+    val tokenImageUrl: String? = null,
+    val entryPriceUsd: Double = 0.0,
+    val baselineLiquidityUsd: Double = 0.0,
 )
 
 enum class DataSourceMode {
@@ -571,3 +779,34 @@ enum class VigilTab(val label: String) {
     ALERTS("Alerts"),
     VAULT("Wallet"),
 }
+
+enum class WidgetDisplayMode(val label: String) {
+    AUTO("Auto"),
+    PORTFOLIO("Wallet portfolio"),
+    WATCHLIST("Watched tokens"),
+}
+
+@Immutable
+data class WidgetTokenEntry(
+    val mint: String,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String?,
+    val priceUsd: Double,
+    val change24hPct: Double,
+    val balance: Double? = null,
+    val valueUsd: Double? = null,
+)
+
+@Immutable
+data class CachedWalletWidgetSnapshot(
+    val address: String,
+    val cluster: String,
+    val skrDomain: String?,
+    val totalValueUsd: Double,
+    val change24hUsd: Double,
+    val change24hPct: Double,
+    val totalHoldingCount: Int,
+    val holdings: List<WidgetTokenEntry>,
+    val updatedAtMs: Long,
+)

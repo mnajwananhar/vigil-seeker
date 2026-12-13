@@ -57,8 +57,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vigilseeker.app.AlertTokenPreset
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
+import com.vigilseeker.app.VigilViewModel
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.SwapReceiptState
 import com.vigilseeker.app.ui.theme.VigilFonts
@@ -91,6 +93,7 @@ fun BuyTokenSheet(
     onApplyPreset: (Double) -> Unit,
     onSelectSlippageBps: (Int) -> Unit,
     onConfirmBuy: () -> Unit,
+    onSetExitPlan: (AlertTokenPreset) -> Unit,
     onCopyTx: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -104,6 +107,7 @@ fun BuyTokenSheet(
             PostSwapReceiptView(
                 receipt = receipt,
                 onCopyTx = onCopyTx,
+                onSetExitPlan = onSetExitPlan,
                 onDone = onDismiss,
             )
             return@Surface
@@ -157,6 +161,15 @@ fun BuyTokenSheet(
             state.walletAddress != null &&
             inputBd != null &&
             !SolanaMath.hasSufficientSolWithFeeBuffer(state.solBalanceCluster, inputBd)
+        val insufficientToken = !isBuy &&
+            state.walletAddress != null &&
+            inputBd != null &&
+            (tokenBalance == null || inputBd.toDouble() > tokenBalance + 1e-6)
+        val insufficientGasForSell = !isBuy &&
+            state.walletAddress != null &&
+            state.solBalanceCluster != null &&
+            state.solBalanceCluster < 0.00001
+        val hasBalanceError = insufficientSol || insufficientToken || insufficientGasForSell
 
         fun appendDigit(d: String) {
             val cur = state.buySolInput
@@ -200,8 +213,8 @@ fun BuyTokenSheet(
                         fontSize = 20.sp,
                     )
                     Text(
-                        text = if (isMainnet) "Solana Mainnet" else "Devnet quote mode",
-                        color = VigilPalette.InkMuted,
+                        text = if (isMainnet) "Solana Mainnet" else "Solana Devnet",
+                        color = if (isMainnet) VigilPalette.InkMuted else VigilPalette.Caution,
                         fontSize = 11.sp,
                     )
                 }
@@ -242,6 +255,38 @@ fun BuyTokenSheet(
                             contentDescription = "Close",
                             tint = VigilPalette.InkSecondary,
                             modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            // Active Self-Custody Exit Plan Sell Banner (when opened via 1-tap Sell notification/card)
+            state.activeSellExitBanner?.let { bannerText ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = VigilPalette.VoltContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_risk_verified),
+                            contentDescription = null,
+                            tint = VigilPalette.Volt,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = bannerText,
+                            color = VigilPalette.Volt,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -332,7 +377,7 @@ fun BuyTokenSheet(
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = VigilPalette.SurfaceLow,
-                            border = if (insufficientSol) BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.7f)) else null,
+                            border = if (hasBalanceError) BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.7f)) else null,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -352,8 +397,8 @@ fun BuyTokenSheet(
                                         Text(
                                             text = availableBalance?.let {
                                                 "Balance ${PriceFormatter.formatTokenQty(it)}"
-                                            } ?: if (state.walletAddress == null) "Connect wallet" else "Loading...",
-                                            color = if (insufficientSol) VigilPalette.Danger else VigilPalette.InkMuted,
+                                            } ?: if (state.walletAddress == null) "Connect wallet" else if (!isBuy) "Balance 0" else "Loading...",
+                                            color = if (hasBalanceError) VigilPalette.Danger else VigilPalette.InkMuted,
                                             fontSize = 12.sp,
                                         )
                                         if (availableBalance != null && availableBalance > 0.0) {
@@ -397,14 +442,14 @@ fun BuyTokenSheet(
                                 }
 
                                 Text(
-                                    text = if (insufficientSol) {
-                                        "Keep at least 0.005 SOL for network fees"
-                                    } else if (inputUsdEst > 0.0) {
-                                        "≈ ${PriceFormatter.formatUsdPrice(inputUsdEst)}"
-                                    } else {
-                                        ""
+                                    text = when {
+                                        insufficientSol -> "Keep at least 0.005 SOL for network fees"
+                                        insufficientToken -> "Insufficient $symbol balance in your wallet"
+                                        insufficientGasForSell -> "Need at least 0.00001 SOL for network fees"
+                                        inputUsdEst > 0.0 -> "≈ ${PriceFormatter.formatUsdPrice(inputUsdEst)}"
+                                        else -> ""
                                     },
-                                    color = if (insufficientSol) VigilPalette.Danger else VigilPalette.InkMuted,
+                                    color = if (hasBalanceError) VigilPalette.Danger else VigilPalette.InkMuted,
                                     fontSize = 12.sp,
                                 )
                             }
@@ -593,7 +638,7 @@ fun BuyTokenSheet(
                                     SwapLedgerRow(label = "Estimated fee", value = "~0.000005 SOL")
                                     SwapLedgerRow(
                                         label = "Network",
-                                        value = if (isMainnet) "Solana Mainnet" else "Devnet (sign quote)",
+                                        value = if (isMainnet) "Solana Mainnet" else "Solana Devnet",
                                     )
                                 }
                             }
@@ -629,7 +674,7 @@ fun BuyTokenSheet(
                     }
                     OutlinedButton(
                         onClick = onConfirmBuy,
-                        enabled = !state.txInFlight && quote != null && !state.isFetchingQuote && !insufficientSol,
+                        enabled = !state.txInFlight && quote != null && !state.isFetchingQuote && !hasBalanceError,
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                         shape = RoundedCornerShape(VigilRadius.sm),
                         border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.45f)),
@@ -638,7 +683,7 @@ fun BuyTokenSheet(
                     }
                 } else {
                     val ctaEnabled = !state.txInFlight &&
-                        (state.walletAddress == null || (quote != null && !state.isFetchingQuote && !insufficientSol))
+                        (state.walletAddress == null || (quote != null && !state.isFetchingQuote && !hasBalanceError))
                     Button(
                         onClick = onConfirmBuy,
                         enabled = ctaEnabled,
@@ -666,7 +711,6 @@ fun BuyTokenSheet(
                         } else {
                             val label = when {
                                 state.walletAddress == null -> "Connect wallet to swap"
-                                !isMainnet -> "Sign Devnet quote"
                                 isBuy -> "Swap for $symbol"
                                 else -> "Swap $symbol to SOL"
                             }
@@ -710,6 +754,7 @@ private fun TokenPill(symbol: String, imageUrl: String?) {
 private fun PostSwapReceiptView(
     receipt: SwapReceiptState,
     onCopyTx: (String) -> Unit,
+    onSetExitPlan: (AlertTokenPreset) -> Unit,
     onDone: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -808,6 +853,68 @@ private fun PostSwapReceiptView(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val boughtMint = receipt.tokenAddress
+            if (receipt.isBuy && !boughtMint.isNullOrBlank() && boughtMint != VigilViewModel.SOL_MINT) {
+                Surface(
+                    onClick = {
+                        HapticEngine.pulseTick(ctx)
+                        onDone()
+                        onSetExitPlan(
+                            AlertTokenPreset(
+                                symbol = receipt.tokenSymbol ?: "TOKEN",
+                                name = receipt.tokenName ?: receipt.tokenSymbol ?: "Solana Token",
+                                tokenAddress = boughtMint,
+                                currentPriceUsd = receipt.entryPriceUsd,
+                                liquidityUsd = receipt.baselineLiquidityUsd,
+                                imageUrl = receipt.tokenImageUrl,
+                            ),
+                        )
+                    },
+                    shape = RoundedCornerShape(VigilRadius.sm),
+                    color = VigilPalette.VoltContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_risk_verified),
+                                contentDescription = null,
+                                tint = VigilPalette.Volt,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "Protect ${receipt.tokenSymbol ?: "this position"}",
+                                    color = VigilPalette.InkPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "Set TP, SL & rug guard with 1-tap Sell to SOL",
+                                    color = VigilPalette.InkSecondary,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Set plan",
+                            color = VigilPalette.Volt,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
             Surface(
                 shape = RoundedCornerShape(VigilRadius.sm),
                 color = VigilPalette.SurfaceLow,

@@ -4,8 +4,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -85,27 +83,19 @@ import java.util.Locale
 
 /**
  * Android OS-Exclusive Cross-App Safety Overlay ("VIGIL Quick Audit").
- * Triggered from ANY app (Telegram, X, WhatsApp, Discord, Chrome) via:
- * 1. Shake to Audit (reads copied CA legally on Android 10-16 window focus).
- * 2. Native Android text selection ("Check with VIGIL") or Share Sheet.
+ * Triggered from ANY app (Telegram, X, WhatsApp, Discord, Chrome) via native Android
+ * Share Sheet ("Check with VIGIL") or text selection ("Check with VIGIL").
  * - Stage 1 (Shazam): Translucent Warm Carbon resolving pill.
- * - Stage 2 (<= 60% viewport): Compact dark bottom sheet with bespoke CNC metallic Safety Seal,
+ * - Stage 2 (<= 62% viewport): Compact dark bottom sheet with bespoke CNC metallic Safety Seal,
  *   Jupiter Round-Trip Exit simulation, borderless diff-tinted checks, and sticky Quick buy | Open | Alert bar.
  */
 class QuickAuditActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_DEMO_TEXT = "vigil_extra_demo_text"
-        const val EXTRA_FROM_CLIPBOARD = "vigil_extra_from_clipboard"
-        const val EXTRA_TRIGGER_TS = "vigil_extra_trigger_ts"
-
-        @Volatile
-        var lastResumedElapsedMs: Long = 0L
     }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
     private val activeRawTextState = mutableStateOf("")
-    private val awaitingClipboardState = mutableStateOf(false)
     private val requestNonceState = mutableStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,12 +110,10 @@ class QuickAuditActivity : ComponentActivity() {
             VigilTheme {
                 QuickAuditOverlayScreen(
                     rawText = activeRawTextState.value,
-                    awaitingClipboard = awaitingClipboardState.value,
                     requestNonce = requestNonceState.value,
                     proxyUrl = store.loadProxyUrl(),
                     apiClient = apiClient,
                     onManualSubmit = { manual ->
-                        awaitingClipboardState.value = false
                         activeRawTextState.value = manual.trim()
                         requestNonceState.value = SystemClock.elapsedRealtime()
                     },
@@ -150,64 +138,20 @@ class QuickAuditActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        lastResumedElapsedMs = SystemClock.elapsedRealtime()
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         consumeIntent(intent)
-        if (hasWindowFocus() && awaitingClipboardState.value) {
-            readClipboardForAudit(attempt = 0)
-        }
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && awaitingClipboardState.value) {
-            readClipboardForAudit(attempt = 0)
-        }
-    }
-
-    override fun onDestroy() {
-        mainHandler.removeCallbacksAndMessages(null)
-        super.onDestroy()
     }
 
     private fun consumeIntent(incoming: Intent?) {
-        val fromClipboard = incoming?.getBooleanExtra(EXTRA_FROM_CLIPBOARD, false) == true
         val explicit = when (incoming?.action) {
             Intent.ACTION_PROCESS_TEXT -> incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)
             else -> incoming?.getStringExtra(EXTRA_DEMO_TEXT)
         }.orEmpty().trim()
 
-        if (fromClipboard && explicit.isBlank()) {
-            activeRawTextState.value = ""
-            awaitingClipboardState.value = true
-            requestNonceState.value = SystemClock.elapsedRealtime()
-        } else {
-            awaitingClipboardState.value = false
-            activeRawTextState.value = explicit
-            requestNonceState.value = SystemClock.elapsedRealtime()
-        }
-    }
-
-    private fun readClipboardForAudit(attempt: Int) {
-        if (!awaitingClipboardState.value) return
-        val clip = runCatching {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
-        }.getOrNull().orEmpty()
-
-        if (clip.isBlank() && attempt == 0) {
-            mainHandler.postDelayed({ readClipboardForAudit(attempt = 1) }, 160L)
-            return
-        }
-        awaitingClipboardState.value = false
-        activeRawTextState.value = clip
+        activeRawTextState.value = explicit
         requestNonceState.value = SystemClock.elapsedRealtime()
     }
 
@@ -232,7 +176,6 @@ class QuickAuditActivity : ComponentActivity() {
 @Composable
 private fun QuickAuditOverlayScreen(
     rawText: String,
-    awaitingClipboard: Boolean,
     requestNonce: Long,
     proxyUrl: String,
     apiClient: VigilApiClient,
@@ -265,8 +208,7 @@ private fun QuickAuditOverlayScreen(
     var manualInput by remember(requestNonce) { mutableStateOf("") }
 
     val ctx = LocalContext.current
-    LaunchedEffect(targetMint, requestNonce, awaitingClipboard) {
-        if (awaitingClipboard) return@LaunchedEffect
+    LaunchedEffect(targetMint, requestNonce) {
         val mint = targetMint ?: return@LaunchedEffect
         isLoading = true
         errorMsg = null
@@ -302,7 +244,7 @@ private fun QuickAuditOverlayScreen(
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        if (awaitingClipboard || (isLoading && targetMint != null)) {
+        if (isLoading && targetMint != null) {
             // Stage 1 (Shazam): Translucent Warm Carbon resolving pill floating over Telegram / X / Chrome
             Surface(
                 modifier = Modifier
@@ -324,11 +266,7 @@ private fun QuickAuditOverlayScreen(
                         color = VigilPalette.Volt,
                     )
                     Text(
-                        text = if (awaitingClipboard) {
-                            "Reading copied address..."
-                        } else {
-                            "Checking ${PriceFormatter.shortAddress(targetMint.orEmpty(), 6, 4)}..."
-                        },
+                        text = "Checking ${PriceFormatter.shortAddress(targetMint, 6, 4)}...",
                         color = VigilPalette.InkPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -381,7 +319,7 @@ private fun QuickAuditOverlayScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Seeker domain detected on your clipboard. Inspect wallet holdings, 24h change, and safety in VIGIL.",
+                                text = "Seeker domain detected. Inspect wallet holdings, 24h change, and safety in VIGIL.",
                                 color = VigilPalette.InkSecondary,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
@@ -470,7 +408,7 @@ private fun QuickAuditOverlayScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = errorMsg ?: "No Solana CA on clipboard yet. Copy any token address or DEX link first, or paste one below.",
+                                text = errorMsg ?: "No Solana token address found in that selection. Paste a CA, DEX link, or .skr below.",
                                 color = VigilPalette.InkSecondary,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,

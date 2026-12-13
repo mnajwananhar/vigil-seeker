@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,16 +60,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vigilseeker.app.AlertTokenPreset
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
+import com.vigilseeker.app.data.ExitPlan
+import com.vigilseeker.app.data.ExitTriggerKind
 import com.vigilseeker.app.data.GuardAlert
 import com.vigilseeker.app.data.GuardCondition
 import com.vigilseeker.app.data.LivePriceTick
+import com.vigilseeker.app.data.WatchedWallet
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilSpacing
+import com.vigilseeker.app.util.ExitPlanEvaluator
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import kotlinx.coroutines.flow.StateFlow
@@ -95,6 +101,19 @@ private enum class AlertFilterTab(val label: String) {
 fun AlertsScreen(
     state: VigilUiState,
     livePricesFlow: StateFlow<Map<String, LivePriceTick>>,
+    onSelectSection: (Int) -> Unit,
+    onConnectWallet: () -> Unit,
+    onBrowseMarkets: () -> Unit,
+    onSelectWatchFilter: (String?) -> Unit,
+    onOpenAddWatchWallet: () -> Unit,
+    onEditWatchedWallet: (WatchedWallet) -> Unit,
+    onToggleWatchedWalletNotify: (String) -> Unit,
+    onRefreshWatchFeed: () -> Unit,
+    onOpenNewExitPlan: (AlertTokenPreset?) -> Unit,
+    onEditExitPlan: (ExitPlan) -> Unit,
+    onToggleExitPlan: (String) -> Unit,
+    onRequestDeleteExitPlan: (ExitPlan) -> Unit,
+    onExecuteExitSell: (mint: String, sellPercent: Int, reason: String) -> Unit,
     onOpenNewAlert: () -> Unit,
     onEditAlert: (GuardAlert) -> Unit,
     onToggleAlert: (String) -> Unit,
@@ -108,10 +127,26 @@ fun AlertsScreen(
 
     var activeFilter by remember { mutableStateOf(AlertFilterTab.ALL) }
     var searchQuery by remember { mutableStateOf("") }
+    var showWatchedWalletsSheet by remember { mutableStateOf(false) }
+    var watchSearchQuery by remember { mutableStateOf("") }
 
     val activeCount = remember(state.alerts) { state.alerts.count { it.active && !it.triggered } }
     val triggeredCount = remember(state.alerts) { state.alerts.count { it.triggered } }
     val pausedCount = remember(state.alerts) { state.alerts.count { !it.active && !it.triggered } }
+    val activeExitPlanCount = remember(state.exitPlans) { state.exitPlans.count { it.active && !it.isTriggered } }
+    val triggeredExitPlanCount = remember(state.exitPlans) { state.exitPlans.count { it.isTriggered } }
+    val notifyWatchCount = remember(state.watchedWallets) { state.watchedWallets.count { it.active && it.notifyEnabled } }
+    val walletSplHoldings = remember(state.ownWalletXray) {
+        state.ownWalletXray?.holdings
+            .orEmpty()
+            .filter { !it.isNativeSol && !it.isSpamOrDust && it.balance > 0.0 && it.priceUsd > 0.0 }
+    }
+    val holdingByMint = remember(walletSplHoldings) {
+        walletSplHoldings.associateBy { it.mint }
+    }
+    val isWalletWatchTab = state.alertsActiveSection == 0
+    val isExitPlansTab = state.alertsActiveSection == 1
+    val showCreateButton = !isExitPlansTab || (state.walletAddress != null && walletSplHoldings.isNotEmpty())
 
     val filteredAlerts = remember(state.alerts, activeFilter, searchQuery) {
         val q = searchQuery.trim().lowercase(Locale.US)
@@ -187,43 +222,457 @@ fun AlertsScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 28.sp,
                         )
-                        if (state.alerts.isNotEmpty()) {
-                            val summary = when {
-                                triggeredCount > 0 -> "$triggeredCount triggered, $activeCount active"
-                                activeCount > 0 -> "$activeCount active across ${state.alerts.map { it.tokenAddress }.distinct().size} tokens"
-                                else -> "${state.alerts.size} paused"
+                        when {
+                            isWalletWatchTab -> {
+                                val count = state.watchedWallets.size
+                                val watchSummary = when {
+                                    count == 0 -> "Follow external Solana wallets and traders"
+                                    notifyWatchCount > 0 -> "$count ${if (count == 1) "wallet" else "wallets"} followed, $notifyWatchCount notifying"
+                                    else -> "$count ${if (count == 1) "wallet" else "wallets"} followed in feed"
+                                }
+                                Text(
+                                    text = watchSummary,
+                                    color = VigilPalette.InkMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
                             }
-                            Text(
-                                text = summary,
-                                color = if (triggeredCount > 0) VigilPalette.Volt else VigilPalette.InkMuted,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
+                            isExitPlansTab -> {
+                                val planSummary = when {
+                                    state.walletAddress == null -> "Connect wallet to guard your holdings"
+                                    triggeredExitPlanCount > 0 -> "$triggeredExitPlanCount exit plan ready to sell"
+                                    activeExitPlanCount > 0 -> "$activeExitPlanCount wallet positions guarded"
+                                    walletSplHoldings.isNotEmpty() -> "${walletSplHoldings.size} wallet tokens available to guard"
+                                    else -> "Guards SPL tokens held in your wallet"
+                                }
+                                Text(
+                                    text = planSummary,
+                                    color = if (triggeredExitPlanCount > 0) VigilPalette.Volt else VigilPalette.InkMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            state.alerts.isNotEmpty() -> {
+                                val summary = when {
+                                    triggeredCount > 0 -> "$triggeredCount triggered, $activeCount active"
+                                    activeCount > 0 -> "$activeCount active across ${state.alerts.map { it.tokenAddress }.distinct().size} tokens"
+                                    else -> "${state.alerts.size} paused"
+                                }
+                                Text(
+                                    text = summary,
+                                    color = if (triggeredCount > 0) VigilPalette.Volt else VigilPalette.InkMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
                     }
 
-                    Surface(
-                        onClick = {
-                            HapticEngine.pulseTick(ctx)
-                            onOpenNewAlert()
-                        },
-                        shape = CircleShape,
-                        color = VigilPalette.Volt,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_v_plus),
-                                contentDescription = "Create alert",
-                                tint = VigilPalette.OnVolt,
-                                modifier = Modifier.size(20.dp),
-                            )
+                    if (showCreateButton) {
+                        Surface(
+                            onClick = {
+                                HapticEngine.pulseTick(ctx)
+                                when {
+                                    isWalletWatchTab -> onOpenAddWatchWallet()
+                                    isExitPlansTab -> onOpenNewExitPlan(null)
+                                    else -> onOpenNewAlert()
+                                }
+                            },
+                            shape = CircleShape,
+                            color = VigilPalette.Volt,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_v_plus),
+                                    contentDescription = when {
+                                        isWalletWatchTab -> "Watch wallet"
+                                        isExitPlansTab -> "Create exit plan"
+                                        else -> "Create alert"
+                                    },
+                                    tint = VigilPalette.OnVolt,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (state.alerts.isEmpty()) {
+            // Clean Editorial Section Switcher: Wallet Watch | Exit Plans | Price Alerts
+            item(key = "alerts_section_tabs") {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    ) {
+                        listOf(
+                            0 to if (state.watchedWallets.isNotEmpty()) "Wallet Watch (${state.watchedWallets.size})" else "Wallet Watch",
+                            1 to if (state.exitPlans.isNotEmpty()) "Exit Plans (${state.exitPlans.size})" else "Exit Plans",
+                            2 to if (state.alerts.isNotEmpty()) "Price Alerts (${state.alerts.size})" else "Price Alerts",
+                        ).forEach { (idx, label) ->
+                            val selected = state.alertsActiveSection == idx
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clickable {
+                                        HapticEngine.pulseTick(ctx)
+                                        onSelectSection(idx)
+                                    }
+                                    .padding(top = 2.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) VigilPalette.InkPrimary else VigilPalette.InkMuted,
+                                    fontFamily = VigilFonts.Display,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(bottom = 8.dp),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (selected) 34.dp else 0.dp)
+                                        .height(2.5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) VigilPalette.Volt else Color.Transparent),
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = VigilPalette.Hairline)
+                }
+            }
+
+            if (isWalletWatchTab) {
+                walletWatchLazyItems(
+                    state = state,
+                    watchSearchQuery = watchSearchQuery,
+                    onWatchSearchChange = { q -> watchSearchQuery = q },
+                    onOpenWalletsDirectory = { showWatchedWalletsSheet = true },
+                    onSelectFilterAddress = onSelectWatchFilter,
+                    onOpenAddWallet = onOpenAddWatchWallet,
+                    onRefreshWatchFeed = onRefreshWatchFeed,
+                    onInspectMint = onInspectMint,
+                    onCopyBuyMint = onQuickSwapMint,
+                )
+            } else if (isExitPlansTab) {
+                val walletSplUnprotected = walletSplHoldings.filter { h ->
+                    state.exitPlans.none { it.tokenAddress.equals(h.mint, ignoreCase = true) }
+                }
+
+                when {
+                    state.walletAddress == null -> {
+                        item(key = "exit_plans_disconnected") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = VigilPalette.SurfaceLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(CircleShape)
+                                            .background(VigilPalette.VoltContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_wallet_connected),
+                                            contentDescription = null,
+                                            tint = VigilPalette.Volt,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "Connect wallet for exit plans",
+                                        color = VigilPalette.InkPrimary,
+                                        fontFamily = VigilFonts.Display,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 19.sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        text = "Exit plans only protect SPL tokens you actually hold in your wallet. Connect once to arm Take-Profit, Stop-Loss, and Rug Guard while keeping your keys.",
+                                        color = VigilPalette.InkSecondary,
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Button(
+                                        onClick = {
+                                            HapticEngine.pulseTick(ctx)
+                                            onConnectWallet()
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = VigilPalette.Volt,
+                                            contentColor = VigilPalette.OnVolt,
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp),
+                                    ) {
+                                        Text("Connect wallet", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    state.isScanningOwnWallet && state.ownWalletXray == null && state.exitPlans.isEmpty() -> {
+                        item(key = "exit_plans_scanning") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = VigilPalette.SurfaceLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 22.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = VigilPalette.Volt,
+                                    )
+                                    Text(
+                                        text = "Checking SPL tokens in your wallet...",
+                                        color = VigilPalette.InkSecondary,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    state.exitPlans.isEmpty() && walletSplHoldings.isEmpty() -> {
+                        item(key = "exit_plans_no_holdings") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = VigilPalette.SurfaceLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(CircleShape)
+                                            .background(VigilPalette.SurfaceMid),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_risk_verified),
+                                            contentDescription = null,
+                                            tint = VigilPalette.InkSecondary,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "No SPL tokens in your wallet yet",
+                                        color = VigilPalette.InkPrimary,
+                                        fontFamily = VigilFonts.Display,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        text = "Swap into any Solana token first. Once it is in your wallet, you can guard it here with Take-Profit, Stop-Loss, and Rug Guard.",
+                                        color = VigilPalette.InkSecondary,
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Button(
+                                        onClick = {
+                                            HapticEngine.pulseTick(ctx)
+                                            onBrowseMarkets()
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = VigilPalette.Volt,
+                                            contentColor = VigilPalette.OnVolt,
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp),
+                                    ) {
+                                        Text("Explore Markets", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        val sortedPlans = state.exitPlans.sortedWith(
+                            compareByDescending<ExitPlan> { it.isTriggered }
+                                .thenByDescending { it.active }
+                                .thenByDescending { it.createdAtMs },
+                        )
+                        itemsIndexed(
+                            items = sortedPlans,
+                            key = { _, plan -> "ep_${plan.id}" },
+                        ) { _, plan ->
+                            val held = holdingByMint[plan.tokenAddress]
+                            val livePrice = livePrices[plan.tokenAddress]?.priceUsd
+                                ?: held?.priceUsd?.takeIf { it > 0.0 }
+                                ?: plan.lastObservedPriceUsd.takeIf { it > 0.0 }
+                                ?: plan.entryPriceUsd
+                            SwipeableExitPlanCard(
+                                plan = plan,
+                                livePriceUsd = livePrice,
+                                heldBalance = held?.balance,
+                                heldValueUsd = held?.let { it.balance * livePrice },
+                                onTapCard = {
+                                    HapticEngine.pulseTick(ctx)
+                                    onEditExitPlan(plan)
+                                },
+                                onTapAvatar = {
+                                    HapticEngine.pulseTick(ctx)
+                                    onInspectMint(plan.tokenAddress)
+                                },
+                                onToggle = {
+                                    HapticEngine.pulseTick(ctx)
+                                    onToggleExitPlan(plan.id)
+                                },
+                                onExecuteSell = { sellPct, reason ->
+                                    HapticEngine.pulseConfirm(ctx)
+                                    onExecuteExitSell(plan.tokenAddress, sellPct, reason)
+                                },
+                                onRequestDelete = {
+                                    HapticEngine.pulseTick(ctx)
+                                    onRequestDeleteExitPlan(plan)
+                                },
+                            )
+                        }
+
+                        // Real Unprotected SPL Holdings in Connected Wallet
+                        if (walletSplUnprotected.isNotEmpty()) {
+                            item(key = "exit_plans_wallet_quick") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = if (state.exitPlans.isEmpty()) "Your wallet holdings" else "Unprotected wallet holdings",
+                                        color = VigilPalette.InkMuted,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = VigilPalette.SurfaceLow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            walletSplUnprotected.forEachIndexed { idx, h ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable {
+                                                            HapticEngine.pulseTick(ctx)
+                                                            onOpenNewExitPlan(
+                                                                AlertTokenPreset(
+                                                                    symbol = h.symbol,
+                                                                    name = h.name,
+                                                                    tokenAddress = h.mint,
+                                                                    currentPriceUsd = h.priceUsd,
+                                                                    liquidityUsd = h.liquidityUsd,
+                                                                    imageUrl = h.imageUrl,
+                                                                ),
+                                                            )
+                                                        }
+                                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    ) {
+                                                        VigilTokenAvatar(
+                                                            symbol = h.symbol,
+                                                            imageUrl = h.imageUrl,
+                                                            size = 34.dp,
+                                                        )
+                                                        Column {
+                                                            Text(
+                                                                text = h.symbol,
+                                                                color = VigilPalette.InkPrimary,
+                                                                fontSize = 14.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                            )
+                                                            Text(
+                                                                text = "${PriceFormatter.formatTokenQty(h.balance)} ${h.symbol}  ${PriceFormatter.formatCompactUsd(h.valueUsd)}",
+                                                                color = VigilPalette.InkMuted,
+                                                                fontSize = 12.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = VigilPalette.VoltContainer,
+                                                    ) {
+                                                        Text(
+                                                            text = "Protect",
+                                                            color = VigilPalette.Volt,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                                        )
+                                                    }
+                                                }
+                                                if (idx < walletSplUnprotected.lastIndex) {
+                                                    HorizontalDivider(
+                                                        color = VigilPalette.Hairline,
+                                                        thickness = 0.5.dp,
+                                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.exitPlans.isNotEmpty()) {
+                            item(key = "exit_plans_hint") {
+                                Text(
+                                    text = "Tap a plan to edit, tap token icon to audit, or swipe left to delete.",
+                                    color = VigilPalette.InkMuted,
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (state.alerts.isEmpty()) {
                 item(key = "alerts_empty") {
                     Column(
                         modifier = Modifier
@@ -655,6 +1104,316 @@ fun AlertsScreen(
             }
 
             item(key = "alerts_footer") { CoinGeckoFooter() }
+        }
+    }
+
+    if (showWatchedWalletsSheet && state.watchedWallets.isNotEmpty()) {
+        WatchedWalletsSheet(
+            wallets = state.watchedWallets,
+            selectedAddress = state.selectedWatchFilterAddress,
+            onSelectFilterAddress = onSelectWatchFilter,
+            onOpenAddWallet = onOpenAddWatchWallet,
+            onEditWallet = onEditWatchedWallet,
+            onToggleNotify = onToggleWatchedWalletNotify,
+            onDismiss = { showWatchedWalletsSheet = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableExitPlanCard(
+    plan: ExitPlan,
+    livePriceUsd: Double,
+    heldBalance: Double?,
+    heldValueUsd: Double?,
+    onTapCard: () -> Unit,
+    onTapAvatar: () -> Unit,
+    onToggle: () -> Unit,
+    onExecuteSell: (sellPercent: Int, reason: String) -> Unit,
+    onRequestDelete: () -> Unit,
+) {
+    val dismissState = rememberSwipeToDismissBoxState()
+    LaunchedEffect(dismissState.currentValue) {
+        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
+            onRequestDelete()
+            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+        }
+    }
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(VigilPalette.DangerSurface)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_trash),
+                        contentDescription = "Delete exit plan",
+                        tint = VigilPalette.Danger,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Delete",
+                        color = VigilPalette.Danger,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        },
+        content = {
+            ExitPlanCardContent(
+                plan = plan,
+                livePriceUsd = livePriceUsd,
+                heldBalance = heldBalance,
+                heldValueUsd = heldValueUsd,
+                onTapCard = onTapCard,
+                onTapAvatar = onTapAvatar,
+                onToggle = onToggle,
+                onExecuteSell = onExecuteSell,
+            )
+        },
+    )
+}
+
+@Composable
+private fun ExitPlanCardContent(
+    plan: ExitPlan,
+    livePriceUsd: Double,
+    heldBalance: Double?,
+    heldValueUsd: Double?,
+    onTapCard: () -> Unit,
+    onTapAvatar: () -> Unit,
+    onToggle: () -> Unit,
+    onExecuteSell: (sellPercent: Int, reason: String) -> Unit,
+) {
+    val pctVsEntry = if (plan.entryPriceUsd > 0.0 && livePriceUsd > 0.0) {
+        ((livePriceUsd - plan.entryPriceUsd) / plan.entryPriceUsd) * 100.0
+    } else 0.0
+    val isUp = pctVsEntry >= 0.005
+    val isDown = pctVsEntry <= -0.005
+    val pctTone = when {
+        isUp -> VigilPalette.Safe
+        isDown -> VigilPalette.Danger
+        else -> VigilPalette.InkSecondary
+    }
+    val pctBg = when {
+        isUp -> VigilPalette.SafeSurface
+        isDown -> VigilPalette.DangerSurface
+        else -> VigilPalette.SurfaceMid
+    }
+    val isEmergency = plan.triggeredKind == ExitTriggerKind.RUG_GUARD || plan.triggeredKind == ExitTriggerKind.STOP_LOSS
+    val cardAlpha = if (plan.active || plan.isTriggered) 1f else 0.56f
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (plan.isTriggered && isEmergency) VigilPalette.DangerSurface else VigilPalette.SurfaceLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(cardAlpha)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onTapCard() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onTapAvatar() },
+                    ) {
+                        VigilTokenAvatar(
+                            symbol = plan.symbol,
+                            imageUrl = plan.imageUrl,
+                            size = 38.dp,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Text(
+                                text = plan.symbol,
+                                color = VigilPalette.InkPrimary,
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = pctBg,
+                            ) {
+                                Text(
+                                    text = PriceFormatter.formatSignedPct(pctVsEntry),
+                                    color = pctTone,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        val subtitleLine = when {
+                            heldBalance != null && heldBalance > 0.0 && heldValueUsd != null ->
+                                "${PriceFormatter.formatTokenQty(heldBalance)} ${plan.symbol}  ${PriceFormatter.formatCompactUsd(heldValueUsd)}"
+                            livePriceUsd > 0.0 ->
+                                "Now ${PriceFormatter.formatUsdPrice(livePriceUsd)}  Entry ${PriceFormatter.formatUsdPrice(plan.entryPriceUsd)}"
+                            else ->
+                                "Entry ${PriceFormatter.formatUsdPrice(plan.entryPriceUsd)}"
+                        }
+                        Text(
+                            text = subtitleLine,
+                            color = VigilPalette.InkSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                if (plan.isTriggered) {
+                    val sellPct = (plan.triggeredSellPct ?: 100).coerceIn(10, 100)
+                    Surface(
+                        onClick = {
+                            onExecuteSell(
+                                sellPct,
+                                "${plan.triggeredKind?.label ?: "Exit plan"}: selling $sellPct% ${plan.symbol} to SOL",
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isEmergency) VigilPalette.Danger else VigilPalette.Volt,
+                    ) {
+                        Text(
+                            text = if (isEmergency) "Sell $sellPct%" else "Sell $sellPct%",
+                            color = if (isEmergency) Color.White else VigilPalette.OnVolt,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                } else {
+                    Switch(
+                        checked = plan.active,
+                        onCheckedChange = { onToggle() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = VigilPalette.OnVolt,
+                            checkedTrackColor = VigilPalette.Volt,
+                            checkedBorderColor = VigilPalette.Volt,
+                            uncheckedThumbColor = VigilPalette.InkSecondary,
+                            uncheckedTrackColor = VigilPalette.SurfaceMid,
+                            uncheckedBorderColor = VigilPalette.BorderSubtle,
+                        ),
+                    )
+                }
+            }
+
+            if (plan.isTriggered && !plan.triggeredReason.isNullOrBlank()) {
+                Text(
+                    text = plan.triggeredReason,
+                    color = if (isEmergency) VigilPalette.Danger else VigilPalette.Safe,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 16.sp,
+                )
+            } else if (plan.takeProfitPct != null || plan.stopLossPct != null) {
+                // Clean SL -> Entry -> TP range progress track
+                val minPct = (plan.stopLossPct ?: -30.0).coerceAtMost(-5.0)
+                val maxPct = (plan.takeProfitPct ?: 100.0).coerceAtLeast(10.0)
+                val span = (maxPct - minPct).coerceAtLeast(1.0)
+                val normLive = ((pctVsEntry - minPct) / span).toFloat().coerceIn(0.03f, 0.97f)
+                val normEntry = ((0.0 - minPct) / span).toFloat().coerceIn(0.08f, 0.92f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(VigilPalette.SurfaceMid),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(normLive)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(if (pctVsEntry >= 0.0) VigilPalette.Safe else VigilPalette.Danger),
+                    )
+                    // Subtle entry anchor tick
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(normEntry)
+                            .height(5.dp),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(5.dp)
+                                .background(VigilPalette.InkPrimary),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = ExitPlanEvaluator.compactRulesText(plan),
+                    color = VigilPalette.InkMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!plan.isTriggered && plan.active) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Sell now",
+                        color = VigilPalette.Volt,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                onExecuteSell(
+                                    100,
+                                    "Manual exit: selling ${plan.symbol} to SOL",
+                                )
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
         }
     }
 }

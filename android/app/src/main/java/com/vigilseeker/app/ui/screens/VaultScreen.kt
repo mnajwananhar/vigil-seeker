@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vigilseeker.app.AlertTokenPreset
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.ActivityReceipt
@@ -80,6 +82,7 @@ import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.VigilTokenAvatarWithSafety
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
+import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.ui.theme.VigilSpacing
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
@@ -119,6 +122,10 @@ fun VaultScreen(
     onRefreshOwnHistory: () -> Unit,
     onLoadMoreOwnHistory: () -> Unit,
     onInspectHoldingMint: (String) -> Unit,
+    onOpenExitPlans: () -> Unit,
+    onProtectHolding: (AlertTokenPreset) -> Unit,
+    onOpenWalletCleanup: (preferApprovals: Boolean) -> Unit,
+    onRescanCleanup: () -> Unit,
     onCopyFeedback: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -127,15 +134,21 @@ fun VaultScreen(
     var ownHistoryFilter by remember { mutableStateOf(HistoryFilter.ALL) }
     var selectedTxDetail by remember { mutableStateOf<WalletHistoryItem?>(null) }
 
-    // Merge live on-chain history with local VIGIL signed receipts (deduplicated by signature)
-    val mergedOwnHistory = remember(state.ownWalletHistory, state.activityReceipts, state.solanaCluster) {
+    // Merge live on-chain history with local VIGIL signed receipts (strictly scoped to active wallet + cluster)
+    val mergedOwnHistory = remember(state.ownWalletHistory, state.activityReceipts, state.solanaCluster, state.walletAddress) {
+        val activeWallet = state.walletAddress.orEmpty()
         val seen = HashSet<String>()
         val list = mutableListOf<WalletHistoryItem>()
         state.ownWalletHistory.forEach { item ->
             if (seen.add(item.signature)) list += item
         }
         state.activityReceipts
-            .filter { it.cluster.equals(state.solanaCluster, ignoreCase = true) || it.type == "PASS_VERIFY" }
+            .filter { rec ->
+                val walletMatches = rec.walletAddress.isBlank() ||
+                    (activeWallet.isNotBlank() && rec.walletAddress.equals(activeWallet, ignoreCase = true))
+                val clusterMatches = rec.cluster.equals(state.solanaCluster, ignoreCase = true)
+                walletMatches && clusterMatches
+            }
             .forEach { rec ->
                 if (rec.signatureBase58.isBlank() || seen.add(rec.signatureBase58)) {
                     list += receiptToHistoryItem(rec)
@@ -145,7 +158,7 @@ fun VaultScreen(
     }
 
     PullToRefreshBox(
-        isRefreshing = state.walletAddress != null && (state.isCheckingSgt || state.isLoadingOwnHistory),
+        isRefreshing = state.walletAddress != null && (state.isCheckingSgt || state.isLoadingOwnHistory || state.isScanningCleanup),
         onRefresh = {
             HapticEngine.pulseTick(ctx)
             if (state.walletAddress != null) {
@@ -252,6 +265,18 @@ fun VaultScreen(
                     )
 
                     if (activeSectionTab == WalletSectionTab.TOKENS) {
+                        WalletCleanupSummaryCard(
+                            state = state,
+                            onOpenCleanup = { preferApprovals ->
+                                HapticEngine.pulseTick(ctx)
+                                onOpenWalletCleanup(preferApprovals)
+                            },
+                            onRetryCleanup = {
+                                HapticEngine.pulseTick(ctx)
+                                onRescanCleanup()
+                            },
+                        )
+
                         when {
                             state.isScanningOwnWallet && state.ownWalletXray == null -> {
                                 WalletLoadingSkeletonCard()
@@ -295,9 +320,93 @@ fun VaultScreen(
                             }
 
                             state.ownWalletXray != null -> {
+                                val splHoldings = remember(state.ownWalletXray) {
+                                    state.ownWalletXray.holdings.filter { !it.isNativeSol && !it.isSpamOrDust && it.priceUsd > 0.0 }
+                                }
+                                val activeProtectedMints = remember(state.exitPlans) {
+                                    state.exitPlans.filter { it.active }.map { it.tokenAddress }.toHashSet()
+                                }
+                                if (splHoldings.isNotEmpty()) {
+                                    val protectedCount = splHoldings.count { it.mint in activeProtectedMints }
+                                    val firstUnprotected = splHoldings.firstOrNull { it.mint !in activeProtectedMints } ?: splHoldings.first()
+                                    Surface(
+                                        onClick = {
+                                            HapticEngine.pulseTick(ctx)
+                                            if (protectedCount > 0) {
+                                                onOpenExitPlans()
+                                            } else {
+                                                onProtectHolding(
+                                                    AlertTokenPreset(
+                                                        symbol = firstUnprotected.symbol,
+                                                        name = firstUnprotected.name,
+                                                        tokenAddress = firstUnprotected.mint,
+                                                        currentPriceUsd = firstUnprotected.priceUsd,
+                                                        liquidityUsd = firstUnprotected.liquidityUsd,
+                                                        imageUrl = firstUnprotected.imageUrl,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = VigilPalette.SurfaceLow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_risk_verified),
+                                                    contentDescription = null,
+                                                    tint = if (protectedCount > 0) VigilPalette.Safe else VigilPalette.Volt,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                    Text(
+                                                        text = "Self-custody exit plans",
+                                                        color = VigilPalette.InkPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    Text(
+                                                        text = if (protectedCount > 0) {
+                                                            "$protectedCount of ${splHoldings.size} holdings guarded"
+                                                        } else {
+                                                            "Arm TP, SL & rug guard with 1-tap Sell to SOL"
+                                                        },
+                                                        color = if (protectedCount > 0) VigilPalette.Safe else VigilPalette.InkSecondary,
+                                                        fontSize = 12.sp,
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(10.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (protectedCount > 0) VigilPalette.SafeSurface else VigilPalette.VoltContainer,
+                                            ) {
+                                                Text(
+                                                    text = if (protectedCount > 0) "Manage" else "Protect",
+                                                    color = if (protectedCount > 0) VigilPalette.Safe else VigilPalette.Volt,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 WalletProtectionResultCard(
                                     xray = state.ownWalletXray,
                                     isOwnWallet = true,
+                                    protectedMints = activeProtectedMints,
                                     onInspectHoldingMint = onInspectHoldingMint,
                                     onOpenSettings = onOpenSettings,
                                 )
@@ -978,10 +1087,21 @@ private fun groupHistoryByDay(items: List<WalletHistoryItem>): List<Pair<String,
 }
 
 private fun receiptToHistoryItem(rec: ActivityReceipt): WalletHistoryItem {
-    val kind = when (rec.type.uppercase(Locale.US)) {
+    val upperType = rec.type.uppercase(Locale.US)
+    val kind = when (upperType) {
         "SWAP" -> WalletTxKind.SWAP
         "PAY" -> WalletTxKind.SEND
+        "RENT_CLAIM" -> if (rec.status.contains("Fail", ignoreCase = true)) WalletTxKind.FAILED else WalletTxKind.RECEIVE
         else -> if (rec.status.contains("Fail", ignoreCase = true)) WalletTxKind.FAILED else WalletTxKind.CONTRACT
+    }
+    val parsedDelta = if (upperType == "RENT_CLAIM") {
+        rec.amountSummary
+            .replace("+", "")
+            .replace("SOL", "", ignoreCase = true)
+            .trim()
+            .toDoubleOrNull() ?: 0.0
+    } else {
+        0.0
     }
     return WalletHistoryItem(
         signature = rec.signatureBase58,
@@ -993,7 +1113,7 @@ private fun receiptToHistoryItem(rec: ActivityReceipt): WalletHistoryItem {
         primarySymbol = "SOL",
         primaryMint = null,
         primaryImageUrl = null,
-        primaryDelta = 0.0,
+        primaryDelta = parsedDelta,
         primaryUsdValue = null,
         secondarySymbol = null,
         secondaryMint = null,
@@ -1005,6 +1125,220 @@ private fun receiptToHistoryItem(rec: ActivityReceipt): WalletHistoryItem {
         network = rec.cluster,
         explorerUrl = rec.explorerUrl,
     )
+}
+
+@Composable
+private fun WalletCleanupSummaryCard(
+    state: VigilUiState,
+    onOpenCleanup: (preferApprovals: Boolean) -> Unit,
+    onRetryCleanup: () -> Unit,
+) {
+    val report = state.walletCleanupReport
+    when {
+        state.isScanningCleanup && report == null -> {
+            Surface(
+                onClick = { onOpenCleanup(false) },
+                shape = RoundedCornerShape(VigilRadius.md),
+                color = VigilPalette.SurfaceLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = VigilSpacing.md, vertical = VigilSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(VigilSpacing.sm),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(VigilSpacing.md),
+                        strokeWidth = 2.dp,
+                        color = VigilPalette.Volt,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Wallet cleanup",
+                            color = VigilPalette.InkPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "Checking empty token accounts & active approvals...",
+                            color = VigilPalette.InkSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+
+        state.cleanupError != null && report == null -> {
+            Surface(
+                onClick = onRetryCleanup,
+                shape = RoundedCornerShape(VigilRadius.md),
+                color = VigilPalette.SurfaceLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = VigilSpacing.md, vertical = VigilSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Wallet cleanup",
+                            color = VigilPalette.InkPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = state.cleanupError,
+                            color = VigilPalette.InkSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Spacer(Modifier.width(VigilSpacing.sm))
+                    Surface(
+                        shape = RoundedCornerShape(VigilRadius.sm),
+                        color = VigilPalette.SurfaceMid,
+                    ) {
+                        Text(
+                            text = "Retry",
+                            color = VigilPalette.Volt,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(
+                                horizontal = VigilSpacing.sm,
+                                vertical = VigilSpacing.xs,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        report != null -> {
+            val emptyCount = report.emptyAccounts.size
+            val approvalCount = report.activeApprovals.size
+            val reclaimSol = report.totalReclaimableSol
+            val reclaimUsd = if (state.market.solPriceUsd > 0.0) {
+                reclaimSol * state.market.solPriceUsd
+            } else {
+                0.0
+            }
+            val preferApprovals = emptyCount == 0 && approvalCount > 0
+
+            val (iconRes, iconTint) = when {
+                approvalCount > 0 -> R.drawable.ic_risk_warning to VigilPalette.Caution
+                emptyCount > 0 -> R.drawable.ic_mark_solana to VigilPalette.Volt
+                else -> R.drawable.ic_risk_verified to VigilPalette.Safe
+            }
+
+            val headline = when {
+                emptyCount > 0 && approvalCount > 0 ->
+                    "Claim +${String.format(Locale.US, "%.4f", reclaimSol)} SOL & review $approvalCount ${if (approvalCount == 1) "approval" else "approvals"}"
+                emptyCount > 0 && reclaimUsd >= 0.01 ->
+                    "Claim +${String.format(Locale.US, "%.4f", reclaimSol)} SOL (${PriceFormatter.formatUsdPrice(reclaimUsd)})"
+                emptyCount > 0 ->
+                    "Claim +${String.format(Locale.US, "%.4f", reclaimSol)} SOL"
+                approvalCount > 0 ->
+                    "$approvalCount active token ${if (approvalCount == 1) "approval" else "approvals"}"
+                else ->
+                    "Wallet cleanup"
+            }
+
+            val subline = when {
+                emptyCount > 0 && approvalCount > 0 ->
+                    "$emptyCount empty ${if (emptyCount == 1) "account" else "accounts"}, third-party delegate active"
+                emptyCount > 0 ->
+                    "Locked rent in $emptyCount zero-balance ${if (emptyCount == 1) "account" else "accounts"}, 0% fee"
+                approvalCount > 0 && report.totalExposedNowUsd >= 0.01 ->
+                    "${PriceFormatter.formatUsdPrice(report.totalExposedNowUsd)} exposed to third-party delegates"
+                approvalCount > 0 ->
+                    "Third-party delegate permission active"
+                else ->
+                    "0 empty rent accounts, 0 active token approvals"
+            }
+
+            val (pillLabel, pillBg, pillFg) = when {
+                emptyCount > 0 -> Triple("Claim", VigilPalette.VoltContainer, VigilPalette.Volt)
+                approvalCount > 0 -> Triple("Revoke", VigilPalette.DangerSurface, VigilPalette.Danger)
+                else -> Triple("Inspect", VigilPalette.SurfaceMid, VigilPalette.InkSecondary)
+            }
+
+            Surface(
+                onClick = { onOpenCleanup(preferApprovals) },
+                shape = RoundedCornerShape(VigilRadius.md),
+                color = VigilPalette.SurfaceLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = VigilSpacing.md, vertical = VigilSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(VigilSpacing.sm),
+                    ) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = headline,
+                                color = VigilPalette.InkPrimary,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = subline,
+                                color = when {
+                                    approvalCount > 0 -> VigilPalette.Caution
+                                    emptyCount > 0 -> VigilPalette.InkSecondary
+                                    else -> VigilPalette.InkMuted
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(VigilSpacing.sm))
+                    Surface(
+                        shape = RoundedCornerShape(VigilRadius.sm),
+                        color = pillBg,
+                    ) {
+                        Text(
+                            text = pillLabel,
+                            color = pillFg,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(
+                                horizontal = VigilSpacing.sm,
+                                vertical = 6.dp,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1403,6 +1737,7 @@ private fun Wallet24hChangeRow(
 internal fun WalletProtectionResultCard(
     xray: WalletXrayResult,
     isOwnWallet: Boolean,
+    protectedMints: Set<String> = emptySet(),
     onInspectHoldingMint: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -1489,7 +1824,11 @@ internal fun WalletProtectionResultCard(
                 HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                 Column {
                     cleanHoldings.forEachIndexed { idx, h ->
-                        HoldingRow(holding = h, onClick = { onInspectHoldingMint(h.mint) })
+                        HoldingRow(
+                            holding = h,
+                            isProtected = h.mint in protectedMints,
+                            onClick = { onInspectHoldingMint(h.mint) },
+                        )
                         if (idx < cleanHoldings.lastIndex) {
                             HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                         }
@@ -1541,6 +1880,7 @@ internal fun WalletProtectionResultCard(
 @Composable
 private fun HoldingRow(
     holding: WalletHoldingXray,
+    isProtected: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
@@ -1561,14 +1901,33 @@ private fun HoldingRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = holding.symbol,
-                color = VigilPalette.InkPrimary,
-                fontFamily = VigilFonts.Display,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = holding.symbol,
+                    color = VigilPalette.InkPrimary,
+                    fontFamily = VigilFonts.Display,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                if (isProtected) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = VigilPalette.SafeSurface,
+                    ) {
+                        Text(
+                            text = "Guarded",
+                            color = VigilPalette.Safe,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
             val sub = if (holding.securityFlags.isNotEmpty()) {
                 holding.securityFlags.take(2).joinToString(", ")
             } else {

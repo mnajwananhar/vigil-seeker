@@ -7,9 +7,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.NFC" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
@@ -78,28 +75,6 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
-
-        <!-- Zero-Clutter Shake-to-Audit Accelerometer Service (Screen-Off Zero Battery) -->
-        <service
-            android:name=".service.VigilShakeGuardService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled shake-to-audit accelerometer listener that audits copied Solana token addresses from any app on demand." />
-        </service>
-
-        <!-- Android Quick Settings Tile: 1-Tap Launch Into Scan Mode -->
-        <service
-            android:name=".service.VigilQuickTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_notif_vigil"
-            android:label="VIGIL Scan"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
 
         <service
             android:name=".nfc.SolanaPayNfcService"
