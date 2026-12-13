@@ -143,7 +143,7 @@ fun VigilReceiveSheet(
         fiatInput = if (fiatInput.length <= 1) "" else fiatInput.dropLast(1)
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -171,11 +171,9 @@ fun VigilReceiveSheet(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.art_empty_wallet),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(136.dp),
+                    VexMascot(
+                        mood = VexMood.CALM,
+                        size = 108.dp,
                     )
                     Text(
                         text = "Connect wallet to receive",

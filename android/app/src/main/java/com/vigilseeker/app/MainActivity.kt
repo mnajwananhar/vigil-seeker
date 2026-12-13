@@ -86,6 +86,7 @@ import com.vigilseeker.app.ui.screens.AlertsScreen
 import com.vigilseeker.app.ui.screens.AppLockScreen
 import com.vigilseeker.app.ui.screens.DisplayTradingScreen
 import com.vigilseeker.app.ui.screens.NetworkDiagnosticsScreen
+import com.vigilseeker.app.ui.screens.NewsScreen
 import com.vigilseeker.app.ui.screens.OnboardingScreen
 import com.vigilseeker.app.ui.screens.PinSetupScreen
 import com.vigilseeker.app.ui.screens.PulseScreen
@@ -275,6 +276,16 @@ class MainActivity : FragmentActivity() {
                                 label = "vigil_tab_transition",
                             ) { activeTab ->
                                 when (activeTab) {
+                                    VigilTab.NEWS -> NewsScreen(
+                                        state = state,
+                                        onOpenVaultTab = { viewModel.selectTab(VigilTab.VAULT) },
+                                        onOpenSettings = viewModel::openSettingsSheet,
+                                        onSelectNewsScope = viewModel::selectNewsScope,
+                                        onRefreshNews = { viewModel.loadNewsFeed(loadMore = false) },
+                                        onLoadMoreNews = { viewModel.loadNewsFeed(loadMore = true) },
+                                        onInspectTokenMint = { mint -> viewModel.openTokenAudit(mint) },
+                                    )
+
                                     VigilTab.PULSE -> PulseScreen(
                                         state = state,
                                         livePricesFlow = viewModel.livePrices,
@@ -287,8 +298,6 @@ class MainActivity : FragmentActivity() {
                                         onAcceptClipboard = viewModel::acceptClipboardSuggestion,
                                         onDismissClipboard = viewModel::dismissClipboardSuggestion,
                                         onSelectFeedTab = viewModel::selectFeedTab,
-                                        onSelectNewsScope = viewModel::selectNewsScope,
-                                        onRetryNews = { viewModel.loadNewsFeed(loadMore = false) },
                                         onSelectDuration = viewModel::setTrendingDuration,
                                         onFilterSelect = viewModel::setRiskFilter,
                                         onCycleSort = {
@@ -299,7 +308,6 @@ class MainActivity : FragmentActivity() {
                                         onRefresh = { viewModel.refreshRadar(fromPull = true) },
                                         onLoadNextPage = viewModel::loadNextPage,
                                         onSelectPool = viewModel::openPoolDetail,
-                                        onInspectTokenMint = { mint -> viewModel.openTokenAudit(mint) },
                                         onInspectStock = viewModel::inspectStock,
                                     )
 
@@ -381,35 +389,20 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    // Floating Obsidian Navigation Dock + smooth OLED bottom fade scrim
+                    // Sculpted 5-Tab Warm Matte Carbon Navigation Dock
                     AnimatedVisibility(
                         visible = !anyFullOverlayOpen,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),
                         modifier = Modifier.align(Alignment.BottomCenter),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color.Transparent,
-                                            0.38f to VigilPalette.Canvas.copy(alpha = 0.86f),
-                                            1.0f to VigilPalette.Canvas,
-                                        ),
-                                    ),
-                                ),
-                            contentAlignment = Alignment.BottomCenter,
-                        ) {
-                            VigilBottomDock(
-                                activeTab = state.activeTab,
-                                onSelect = viewModel::selectTab,
-                                activeAlertsCount = state.alerts.count { it.active } +
-                                    state.exitPlans.count { it.active || it.isTriggered } +
-                                    state.watchedWallets.count { it.active && it.notifyEnabled },
-                            )
-                        }
+                        VigilBottomDock(
+                            activeTab = state.activeTab,
+                            onSelect = viewModel::selectTab,
+                            activeAlertsCount = state.alerts.count { it.active } +
+                                state.exitPlans.count { it.active || it.isTriggered } +
+                                state.watchedWallets.count { it.active && it.notifyEnabled },
+                        )
                     }
 
                     // Full-Screen External Wallet Inspector (launched from Scan -> Check wallet or Address Book)

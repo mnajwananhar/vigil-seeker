@@ -822,14 +822,14 @@ class SolanaRpcClient {
         value != null && value != JSONObject.NULL
     }
 
-    suspend fun getSolBalance(address: String, rpcUrl: String = DEVNET_RPC): Double =
+    suspend fun getSolBalance(address: String, rpcUrl: String = MAINNET_RPC): Double =
         withContext(Dispatchers.IO) {
             val res = rpcPost(rpcUrl, "getBalance", JSONArray().put(address))
             val lamports = res.optJSONObject("result")?.optLong("value", 0L) ?: 0L
             lamports.toDouble() / 1_000_000_000.0
         }
 
-    suspend fun getLamportsBalance(address: String, rpcUrl: String = DEVNET_RPC): Long =
+    suspend fun getLamportsBalance(address: String, rpcUrl: String = MAINNET_RPC): Long =
         withContext(Dispatchers.IO) {
             if (address.isBlank()) return@withContext 0L
             runCatching {
@@ -838,7 +838,7 @@ class SolanaRpcClient {
             }.getOrDefault(0L)
         }
 
-    suspend fun isSplMintInitialized(mintAddress: String, rpcUrl: String = DEVNET_RPC): Boolean =
+    suspend fun isSplMintInitialized(mintAddress: String, rpcUrl: String = MAINNET_RPC): Boolean =
         withContext(Dispatchers.IO) {
             if (mintAddress.isBlank()) return@withContext false
             runCatching {

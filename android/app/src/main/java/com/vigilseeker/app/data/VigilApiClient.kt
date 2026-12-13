@@ -260,15 +260,30 @@ class VigilApiClient {
                     val o = arr.optJSONObject(i) ?: continue
                     val m = o.optString("mint").trim()
                     if (m.isBlank()) continue
+                    val riskScore = o.optInt("riskScore", 0).coerceIn(0, 100)
+                    val parsedLevel = runCatching {
+                        RiskLevel.valueOf(o.optString("riskLevel", "").trim().uppercase())
+                    }.getOrElse {
+                        when {
+                            riskScore >= 75 -> RiskLevel.CRITICAL
+                            riskScore >= 50 -> RiskLevel.HIGH
+                            riskScore >= 25 -> RiskLevel.MODERATE
+                            else -> RiskLevel.LOW
+                        }
+                    }
                     out[m] = TokenLiquiditySnapshot(
                         mint = m,
                         priceUsd = o.optDouble("priceUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
                         liquidityUsd = o.optDouble("liquidityUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                        riskScore = o.optInt("riskScore", 0),
+                        riskScore = riskScore,
                         symbol = o.optString("symbol").trim().takeIf { it.isNotBlank() && it != "null" },
                         name = o.optString("name").trim().takeIf { it.isNotBlank() && it != "null" },
                         imageUrl = cleanImageUrl(o.optString("imageUrl")),
                         priceChange24h = o.optDouble("priceChange24h", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        volume24hUsd = o.optDouble("volume24hUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        fdvUsd = o.optDouble("fdvUsd", o.optDouble("marketCapUsd", 0.0)).takeIf { it.isFinite() } ?: 0.0,
+                        healthScore = o.optInt("healthScore", (100 - riskScore).coerceIn(0, 100)).coerceIn(0, 100),
+                        riskLevel = parsedLevel,
                     )
                 }
                 return@withContext out

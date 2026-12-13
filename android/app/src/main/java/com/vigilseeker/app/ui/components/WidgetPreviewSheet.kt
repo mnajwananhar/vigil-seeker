@@ -197,10 +197,7 @@ fun WidgetPreviewSheet(
         }.take(10)
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas,
-    ) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -282,18 +279,7 @@ fun WidgetPreviewSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text("Edit", color = VigilPalette.InkSecondary, fontSize = 11.sp)
-                                Text(
-                                    text = "Sync",
-                                    color = VigilPalette.Volt,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
+                            Text("Edit", color = VigilPalette.InkSecondary, fontSize = 11.sp)
                         }
 
                         if (effectivePortfolioTab) {
@@ -733,15 +719,11 @@ fun WidgetPreviewSheet(
                 }
             }
 
-            // Primary Action CTA (Sync existing widget OR Pin to home screen)
+            // Primary Action CTA (widget auto-syncs on every preference or token change)
             Button(
                 onClick = {
-                    if (hasPinnedWidget) {
-                        onSyncWidgetNow()
-                    } else {
-                        HapticEngine.pulseConfirm(ctx)
-                        onPinWidget()
-                    }
+                    HapticEngine.pulseConfirm(ctx)
+                    onPinWidget()
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -759,33 +741,10 @@ fun WidgetPreviewSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (hasPinnedWidget) "Update widget now" else "Pin to home screen",
+                    text = if (hasPinnedWidget) "Add another widget to home screen" else "Pin to home screen",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
-            }
-
-            if (hasPinnedWidget) {
-                Surface(
-                    onClick = {
-                        HapticEngine.pulseTick(ctx)
-                        onPinWidget()
-                    },
-                    shape = RoundedCornerShape(VigilRadius.md),
-                    color = VigilPalette.SurfaceLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Add another widget to home screen",
-                            color = VigilPalette.InkPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
             }
 
             // Honest OEM guidance (HyperOS / MIUI / Samsung / Pixel)

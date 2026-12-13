@@ -62,6 +62,9 @@ import com.vigilseeker.app.data.WatchedActionKind
 import com.vigilseeker.app.data.WatchedSafetyVerdict
 import com.vigilseeker.app.data.WatchedWallet
 import com.vigilseeker.app.data.WatchedWalletEvent
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
+import com.vigilseeker.app.ui.components.VigilAmbientSurface
 import com.vigilseeker.app.ui.components.VigilSkeletonBox
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.theme.VigilFonts
@@ -401,14 +404,9 @@ private fun WalletWatchEmptyCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Image(
-                painter = painterResource(R.drawable.art_empty_watchlist),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(136.dp)
-                    .clip(RoundedCornerShape(VigilRadius.md)),
+            VexMascot(
+                mood = VexMood.CALM,
+                size = 108.dp,
             )
 
             Text(
@@ -490,10 +488,7 @@ fun WatchedWalletsScreen(
             }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas,
-    ) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()

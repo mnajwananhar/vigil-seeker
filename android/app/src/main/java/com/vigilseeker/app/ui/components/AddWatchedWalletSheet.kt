@@ -121,10 +121,7 @@ fun AddWatchedWalletSheet(
         cleanTrimmed.takeIf { SolanaMath.isValidBase58Address(it) }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas,
-    ) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()

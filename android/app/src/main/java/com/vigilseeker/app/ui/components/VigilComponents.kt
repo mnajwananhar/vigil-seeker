@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,10 +22,12 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -90,16 +93,90 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Warm matte-carbon hardware backdrop with a restrained Signal Vermilion optical wash
- * at top-right and warm graphite depth. Zero neon glow, zero cold blue wash.
+ * MoonPay-inspired atmospheric Warm Matte Carbon + Signal Vermilion ambient backdrop.
+ * Blends a soft warm Signal Vermilion radial crown wash into deep espresso-carbon ground
+ * so the app feels rich and dimensional instead of flat black, while preserving WCAG AAA ink contrast.
  */
 @Composable
-fun VigilCanvasBackdrop(modifier: Modifier = Modifier) {
+fun VigilCanvasBackdrop(
+    modifier: Modifier = Modifier,
+    accentColor: Color = VigilPalette.Volt,
+) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(VigilPalette.Canvas),
-    )
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.00f to VigilPalette.CanvasWarmTop,
+                        0.26f to VigilPalette.CanvasWarmMid,
+                        0.58f to Color(0xFF0E0B0A),
+                        1.00f to VigilPalette.Canvas,
+                    ),
+                ),
+            ),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // Primary top-right/crown Signal Vermilion ambient bloom
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to accentColor.copy(alpha = 0.28f),
+                        0.38f to accentColor.copy(alpha = 0.13f),
+                        0.72f to accentColor.copy(alpha = 0.04f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.64f, -size.height * 0.04f),
+                    radius = size.width * 1.08f,
+                ),
+            )
+            // Soft warm left-upper counterbalance haze
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to accentColor.copy(alpha = 0.11f),
+                        0.55f to accentColor.copy(alpha = 0.03f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.08f, size.height * 0.24f),
+                    radius = size.width * 0.78f,
+                ),
+            )
+            // Subtle lower-right ember whisper so deep scrolled views never turn dead black
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to accentColor.copy(alpha = 0.08f),
+                        0.60f to accentColor.copy(alpha = 0.02f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.90f, size.height * 0.84f),
+                    radius = size.width * 0.75f,
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * Full-screen atmospheric surface container so dedicated sub-pages and overlays share the exact
+ * MoonPay-style Warm Matte Carbon + Signal Vermilion ambient backdrop instead of flat black.
+ */
+@Composable
+fun VigilAmbientSurface(
+    modifier: Modifier = Modifier,
+    accentColor: Color = VigilPalette.Volt,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = Color.Transparent,
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            VigilCanvasBackdrop(accentColor = accentColor)
+            content()
+        }
+    }
 }
 
 /**
@@ -385,8 +462,10 @@ private fun SafetyDialCanvas(
 }
 
 /**
- * Floating obsidian capsule bottom navigation dock with a spring-gliding Signal Vermilion
- * active capsule and custom per-tab icon micro-animations on every screen switch.
+ * Sculpted Warm Matte Carbon 5-tab bottom navigation dock (`News | Markets | Scan | Alerts | Wallet`):
+ * - Vertical `Icon on top + Label text below` across all 5 tabs aligned to one horizontal baseline
+ * - Smooth C1-continuous cubic-Bezier center wave arch cradling the elevated Signal Vermilion (`#FF6A2B`)
+ *   circular `Scan` action button in the exact center (`index 2`)
  */
 @Composable
 fun VigilBottomDock(
@@ -396,127 +475,267 @@ fun VigilBottomDock(
     modifier: Modifier = Modifier,
 ) {
     val tabs = VigilTab.entries
-    val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+    val ctx = LocalContext.current
+    val isScanActive = activeTab == VigilTab.SCAN
+    val surfaceColor = VigilPalette.SurfaceLow.copy(alpha = 0.98f)
+    val rimColor = VigilPalette.BorderSubtle
+    val archHighlightColor by animateColorAsState(
+        targetValue = if (isScanActive) {
+            VigilPalette.Volt.copy(alpha = 0.62f)
+        } else {
+            VigilPalette.Volt.copy(alpha = 0.24f)
+        },
+        animationSpec = tween(180),
+        label = "dock_arch_rim_tint",
+    )
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.22f to VigilPalette.Canvas.copy(alpha = 0.94f),
-                    0.48f to VigilPalette.Canvas,
-                    1f to VigilPalette.Canvas,
-                ),
-            )
-            .navigationBarsPadding()
-            .padding(horizontal = VigilSpacing.md, vertical = VigilSpacing.sm),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            color = VigilPalette.SurfaceLow.copy(alpha = 0.96f),
-            shape = RoundedCornerShape(VigilRadius.full),
-            border = BorderStroke(0.5.dp, VigilPalette.BorderSubtle),
-            shadowElevation = 20.dp,
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(80.dp),
         ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
-            ) {
-                val tabWidth = maxWidth / tabs.size
-                val indicatorOffset by animateDpAsState(
-                    targetValue = tabWidth * selectedIndex,
-                    animationSpec = spring(
-                        dampingRatio = 0.80f,
-                        stiffness = 440f,
+            // Smooth sculpted Warm Matte Carbon bar with C1-continuous cubic-Bezier center arch
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val cx = w / 2f
+                val deckTop = 18.dp.toPx()
+                val cornerR = 20.dp.toPx()
+                val archHalfW = 46.dp.toPx()
+                val archPeakY = 2.dp.toPx()
+                val cp1Offset = 24.dp.toPx()
+                val cp2Offset = 18.dp.toPx()
+
+                val fillPath = Path().apply {
+                    moveTo(0f, h)
+                    lineTo(0f, deckTop + cornerR)
+                    quadraticTo(0f, deckTop, cornerR, deckTop)
+                    lineTo(cx - archHalfW, deckTop)
+                    cubicTo(
+                        cx - cp1Offset,
+                        deckTop,
+                        cx - cp2Offset,
+                        archPeakY,
+                        cx,
+                        archPeakY,
+                    )
+                    cubicTo(
+                        cx + cp2Offset,
+                        archPeakY,
+                        cx + cp1Offset,
+                        deckTop,
+                        cx + archHalfW,
+                        deckTop,
+                    )
+                    lineTo(w - cornerR, deckTop)
+                    quadraticTo(w, deckTop, w, deckTop + cornerR)
+                    lineTo(w, h)
+                    close()
+                }
+                drawPath(path = fillPath, color = surfaceColor)
+
+                val rimPath = Path().apply {
+                    moveTo(0f, deckTop + cornerR)
+                    quadraticTo(0f, deckTop, cornerR, deckTop)
+                    lineTo(cx - archHalfW, deckTop)
+                    cubicTo(
+                        cx - cp1Offset,
+                        deckTop,
+                        cx - cp2Offset,
+                        archPeakY,
+                        cx,
+                        archPeakY,
+                    )
+                    cubicTo(
+                        cx + cp2Offset,
+                        archPeakY,
+                        cx + cp1Offset,
+                        deckTop,
+                        cx + archHalfW,
+                        deckTop,
+                    )
+                    lineTo(w - cornerR, deckTop)
+                    quadraticTo(w, deckTop, w, deckTop + cornerR)
+                }
+                drawPath(
+                    path = rimPath,
+                    brush = Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0.0f to rimColor,
+                            0.32f to rimColor,
+                            0.50f to archHighlightColor,
+                            0.68f to rimColor,
+                            1.0f to rimColor,
+                        ),
                     ),
-                    label = "dock_pill_offset",
+                    style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
+            }
 
-                // Spring-gliding Signal Vermilion active pill inside the Warm Matte Carbon capsule
-                Box(
-                    modifier = Modifier
-                        .offset(x = indicatorOffset)
-                        .width(tabWidth)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(VigilRadius.full))
-                        .background(VigilPalette.Volt),
-                )
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                tabs.forEach { tab ->
+                    val selected = tab == activeTab
+                    val iconRes = when (tab) {
+                        VigilTab.NEWS -> R.drawable.ic_nav_news
+                        VigilTab.PULSE -> R.drawable.ic_nav_radar
+                        VigilTab.SCAN -> R.drawable.ic_action_scan
+                        VigilTab.ALERTS -> R.drawable.ic_nav_guards
+                        VigilTab.VAULT -> R.drawable.ic_nav_wallet
+                    }
 
-                val ctx = LocalContext.current
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    tabs.forEach { tab ->
-                        val selected = tab == activeTab
-                        val iconRes = when (tab) {
-                            VigilTab.PULSE -> R.drawable.ic_nav_radar
-                            VigilTab.SCAN -> R.drawable.ic_action_scan
-                            VigilTab.ALERTS -> R.drawable.ic_nav_guards
-                            VigilTab.VAULT -> R.drawable.ic_nav_wallet
+                    val iconScale = remember { Animatable(1f) }
+                    val iconRotation = remember { Animatable(0f) }
+                    val iconLiftY = remember { Animatable(0f) }
+
+                    LaunchedEffect(selected) {
+                        if (selected) {
+                            when (tab) {
+                                VigilTab.NEWS -> {
+                                    iconScale.snapTo(0.86f)
+                                    iconLiftY.snapTo(-3f)
+                                    iconScale.animateTo(1.14f, tween(105))
+                                    iconScale.animateTo(1f, spring(0.60f, 420f))
+                                    iconLiftY.animateTo(0f, spring(0.65f, 400f))
+                                }
+                                VigilTab.PULSE -> {
+                                    iconScale.snapTo(0.84f)
+                                    iconLiftY.snapTo(-4f)
+                                    iconScale.animateTo(1.16f, tween(110))
+                                    iconScale.animateTo(1f, spring(0.55f, 420f))
+                                    iconLiftY.animateTo(0f, spring(0.65f, 400f))
+                                }
+                                VigilTab.SCAN -> {
+                                    iconScale.snapTo(0.84f)
+                                    iconRotation.snapTo(-12f)
+                                    iconScale.animateTo(1.10f, tween(120))
+                                    iconRotation.animateTo(0f, spring(0.62f, 380f))
+                                    iconScale.animateTo(1f, spring(0.62f, 400f))
+                                }
+                                VigilTab.ALERTS -> {
+                                    iconScale.snapTo(1.14f)
+                                    iconRotation.animateTo(-16f, tween(65))
+                                    iconRotation.animateTo(14f, tween(75))
+                                    iconRotation.animateTo(-8f, tween(65))
+                                    iconRotation.animateTo(0f, spring(0.60f, 420f))
+                                    iconScale.animateTo(1f, spring(0.65f, 400f))
+                                }
+                                VigilTab.VAULT -> {
+                                    iconScale.snapTo(0.86f)
+                                    iconRotation.snapTo(10f)
+                                    iconLiftY.snapTo(-3f)
+                                    iconScale.animateTo(1.14f, tween(110))
+                                    iconRotation.animateTo(0f, spring(0.60f, 380f))
+                                    iconLiftY.animateTo(0f, spring(0.65f, 400f))
+                                    iconScale.animateTo(1f, spring(0.65f, 400f))
+                                }
+                            }
+                        } else {
+                            iconScale.animateTo(1f, tween(120))
+                            iconRotation.animateTo(0f, tween(120))
+                            iconLiftY.animateTo(0f, tween(120))
                         }
+                    }
+
+                    if (tab == VigilTab.SCAN) {
+                        // Center Elevated Signal Vermilion Scan Action inside the Sculpted Arch
+                        val scanLabelColor by animateColorAsState(
+                            targetValue = if (selected) VigilPalette.Volt else VigilPalette.InkPrimary,
+                            animationSpec = tween(160),
+                            label = "dock_scan_label_color",
+                        )
+                        val ringColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                VigilPalette.InkPrimary.copy(alpha = 0.90f)
+                            } else {
+                                VigilPalette.Volt.copy(alpha = 0.28f)
+                            },
+                            animationSpec = tween(160),
+                            label = "dock_scan_ring_color",
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    if (!selected) HapticEngine.pulseTick(ctx)
+                                    onSelect(tab)
+                                },
+                            contentAlignment = Alignment.BottomCenter,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(top = 7.dp, bottom = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = VigilPalette.Volt,
+                                    shadowElevation = if (selected) 10.dp else 6.dp,
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .graphicsLayer {
+                                            scaleX = iconScale.value
+                                            scaleY = iconScale.value
+                                        }
+                                        .border(
+                                            width = if (selected) 1.8.dp else 1.dp,
+                                            color = ringColor,
+                                            shape = CircleShape,
+                                        ),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(iconRes),
+                                            contentDescription = tab.label,
+                                            tint = VigilPalette.OnVolt,
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .graphicsLayer {
+                                                    rotationZ = iconRotation.value
+                                                },
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = tab.label,
+                                    color = scanLabelColor,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    } else {
+                        // Symmetrical Side Tabs (`News`, `Markets`, `Alerts`, `Wallet`): Icon on top + Text below
                         val contentColor by animateColorAsState(
-                            targetValue = if (selected) VigilPalette.OnVolt else VigilPalette.InkSecondary,
+                            targetValue = if (selected) VigilPalette.Volt else VigilPalette.InkMuted,
                             animationSpec = tween(160, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
                             label = "dock_tint_${tab.name}",
                         )
-
-                        // Distinct tactile icon choreography when each tab activates
-                        val iconScale = remember { Animatable(1f) }
-                        val iconRotation = remember { Animatable(0f) }
-                        val iconLiftY = remember { Animatable(0f) }
-
-                        LaunchedEffect(selected) {
-                            if (selected) {
-                                when (tab) {
-                                    VigilTab.PULSE -> {
-                                        iconScale.snapTo(0.84f)
-                                        iconLiftY.snapTo(-4f)
-                                        iconScale.animateTo(1.18f, tween(110))
-                                        iconScale.animateTo(1f, spring(0.55f, 420f))
-                                        iconLiftY.animateTo(0f, spring(0.65f, 400f))
-                                    }
-                                    VigilTab.SCAN -> {
-                                        iconScale.snapTo(0.80f)
-                                        iconRotation.snapTo(-14f)
-                                        iconScale.animateTo(1.15f, tween(120))
-                                        iconRotation.animateTo(0f, spring(0.62f, 380f))
-                                        iconScale.animateTo(1f, spring(0.62f, 400f))
-                                    }
-                                    VigilTab.ALERTS -> {
-                                        iconScale.snapTo(1.16f)
-                                        iconRotation.animateTo(-18f, tween(65))
-                                        iconRotation.animateTo(15f, tween(75))
-                                        iconRotation.animateTo(-9f, tween(65))
-                                        iconRotation.animateTo(0f, spring(0.6f, 420f))
-                                        iconScale.animateTo(1f, spring(0.65f, 400f))
-                                    }
-                                    VigilTab.VAULT -> {
-                                        iconScale.snapTo(0.86f)
-                                        iconRotation.snapTo(11f)
-                                        iconLiftY.snapTo(-3f)
-                                        iconScale.animateTo(1.16f, tween(110))
-                                        iconRotation.animateTo(0f, spring(0.6f, 380f))
-                                        iconLiftY.animateTo(0f, spring(0.65f, 400f))
-                                        iconScale.animateTo(1f, spring(0.65f, 400f))
-                                    }
-                                }
-                            } else {
-                                iconScale.animateTo(1f, tween(120))
-                                iconRotation.animateTo(0f, tween(120))
-                                iconLiftY.animateTo(0f, tween(120))
-                            }
-                        }
+                        val indicatorWidth by animateDpAsState(
+                            targetValue = if (selected) 16.dp else 0.dp,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                            label = "dock_top_pill_${tab.name}",
+                        )
 
                         Box(
-                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(VigilRadius.full))
+                                .height(62.dp)
                                 .clickable(
                                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                     indication = null,
@@ -525,49 +744,84 @@ fun VigilBottomDock(
                                     onSelect(tab)
                                 },
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 3.dp),
-                            ) {
-                                Icon(
-                                    painter = painterResource(iconRes),
-                                    contentDescription = tab.label,
-                                    tint = contentColor,
+                            if (indicatorWidth > 0.5.dp) {
+                                Box(
                                     modifier = Modifier
-                                        .size(17.dp)
-                                        .graphicsLayer {
-                                            scaleX = iconScale.value
-                                            scaleY = iconScale.value
-                                            rotationZ = iconRotation.value
-                                            translationY = iconLiftY.value
-                                        },
+                                        .align(Alignment.TopCenter)
+                                        .width(indicatorWidth)
+                                        .height(2.5.dp)
+                                        .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
+                                        .background(VigilPalette.Volt),
                                 )
-                                Spacer(Modifier.width(4.dp))
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp, start = 2.dp, end = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(iconRes),
+                                        contentDescription = tab.label,
+                                        tint = contentColor,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .graphicsLayer {
+                                                scaleX = iconScale.value
+                                                scaleY = iconScale.value
+                                                rotationZ = iconRotation.value
+                                                translationY = iconLiftY.value
+                                            },
+                                    )
+                                    if (tab == VigilTab.ALERTS && activeAlertsCount > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 7.dp, y = (-3).dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(VigilPalette.Volt)
+                                                .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = if (activeAlertsCount > 9) "9+" else "$activeAlertsCount",
+                                                color = VigilPalette.OnVolt,
+                                                fontSize = 8.5.sp,
+                                                lineHeight = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Text(
                                     text = tab.label,
                                     color = contentColor,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (tab == VigilTab.ALERTS && activeAlertsCount > 0 && !selected) {
-                                    Spacer(Modifier.width(3.dp))
-                                    Text(
-                                        text = "$activeAlertsCount",
-                                        color = VigilPalette.Volt,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
                             }
                         }
                     }
                 }
             }
         }
+
+        // Continuous Warm Matte Carbon extension behind system gesture / 3-button navigation bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(surfaceColor)
+                .navigationBarsPadding(),
+        )
     }
 }
 

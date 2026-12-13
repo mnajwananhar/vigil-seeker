@@ -99,10 +99,7 @@ fun BuyTokenSheet(
     val ctx = LocalContext.current
     val receipt = state.swapReceipt
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas,
-    ) {
+    VigilAmbientSurface {
         if (receipt != null) {
             PostSwapReceiptView(
                 receipt = receipt,
@@ -110,7 +107,7 @@ fun BuyTokenSheet(
                 onSetExitPlan = onSetExitPlan,
                 onDone = onDismiss,
             )
-            return@Surface
+            return@VigilAmbientSurface
         }
 
         val symbol = state.tokenAudit?.symbol ?: state.selectedPool?.symbol ?: "TOKEN"
@@ -774,15 +771,10 @@ private fun PostSwapReceiptView(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (receipt.isConfirmed) {
-                VigilSafetySealImage(riskLevel = RiskLevel.LOW, size = 78.dp)
-            } else {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(48.dp),
-                    strokeWidth = 3.dp,
-                    color = VigilPalette.Volt,
-                )
-            }
+            VexMascot(
+                mood = if (receipt.isConfirmed) VexMood.SAFE else VexMood.SCAN,
+                size = 92.dp,
+            )
 
             Text(
                 text = receipt.status,

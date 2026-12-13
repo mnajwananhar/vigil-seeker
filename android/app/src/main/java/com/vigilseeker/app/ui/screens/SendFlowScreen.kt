@@ -81,6 +81,9 @@ import com.vigilseeker.app.data.SendTransferReceipt
 import com.vigilseeker.app.data.WalletTxKind
 import com.vigilseeker.app.ui.components.VigilMotion
 import com.vigilseeker.app.ui.components.VigilNumericKeypad
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
+import com.vigilseeker.app.ui.components.VigilAmbientSurface
 import com.vigilseeker.app.ui.components.VigilSubScreenHeader
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.rememberReducedMotion
@@ -263,7 +266,7 @@ fun SendFlowScreen(
             .take(5)
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -303,19 +306,23 @@ fun SendFlowScreen(
                                 SendStep.RECEIPT -> onDismiss()
                             }
                         },
-                        trailing = {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (state.solanaCluster == "devnet") VigilPalette.CautionSurface else VigilPalette.SurfaceLow,
-                            ) {
-                                Text(
-                                    text = if (state.solanaCluster == "devnet") "Devnet" else "Mainnet",
-                                    color = if (state.solanaCluster == "devnet") VigilPalette.Caution else VigilPalette.InkSecondary,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
+                        trailing = if (state.solanaCluster == "devnet") {
+                            {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = VigilPalette.CautionSurface,
+                                ) {
+                                    Text(
+                                        text = "Devnet",
+                                        color = VigilPalette.Caution,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
                             }
+                        } else {
+                            null
                         },
                     )
 
@@ -1666,23 +1673,19 @@ private fun SendReceiptStep(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .graphicsLayer {
-                        scaleX = badgeScale
-                        scaleY = badgeScale
-                    }
-                    .clip(CircleShape)
-                    .background(statusTint.copy(alpha = 0.16f)),
+                modifier = Modifier.graphicsLayer {
+                    scaleX = badgeScale
+                    scaleY = badgeScale
+                },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    painter = painterResource(
-                        if (isFailed) R.drawable.ic_risk_warning else R.drawable.ic_check_circle,
-                    ),
-                    contentDescription = null,
-                    tint = statusTint,
-                    modifier = Modifier.size(34.dp),
+                VexMascot(
+                    mood = when {
+                        isFailed -> VexMood.ALERT
+                        receipt.isConfirmed -> VexMood.SAFE
+                        else -> VexMood.SCAN
+                    },
+                    size = 92.dp,
                 )
             }
 

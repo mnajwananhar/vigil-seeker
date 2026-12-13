@@ -132,16 +132,17 @@ fun VigilSafetySealImage(
     size: Dp = 76.dp,
     modifier: Modifier = Modifier,
 ) {
-    val drawableRes = when (riskLevel) {
-        RiskLevel.LOW -> R.drawable.seal_safety_clear
-        RiskLevel.MODERATE -> R.drawable.seal_safety_caution
-        RiskLevel.HIGH, RiskLevel.CRITICAL -> R.drawable.seal_safety_danger
+    val mood = when (riskLevel) {
+        RiskLevel.LOW -> VexMood.SAFE
+        RiskLevel.MODERATE -> VexMood.CALM
+        RiskLevel.HIGH, RiskLevel.CRITICAL -> VexMood.ALERT
     }
-    Image(
-        painter = androidx.compose.ui.res.painterResource(drawableRes),
-        contentDescription = riskHumanHeadline(riskLevel),
-        contentScale = ContentScale.Fit,
-        modifier = modifier.size(size),
+    VexMascot(
+        mood = mood,
+        size = size,
+        interactive = size >= 56.dp,
+        showShadow = size >= 58.dp,
+        modifier = modifier,
     )
 }
 

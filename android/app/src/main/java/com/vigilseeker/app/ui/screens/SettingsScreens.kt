@@ -77,12 +77,13 @@ import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.AddressBookContact
 import com.vigilseeker.app.data.AutoLockTimeout
-import com.vigilseeker.app.data.DataSourceMode
 import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.data.PinSetupMode
-import com.vigilseeker.app.data.SolanaRpcClient
 import com.vigilseeker.app.data.VigilSubScreen
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
+import com.vigilseeker.app.ui.components.VigilAmbientSurface
 import com.vigilseeker.app.ui.components.VigilSubScreenHeader
 import com.vigilseeker.app.ui.components.vigilPressable
 import com.vigilseeker.app.ui.theme.VigilFonts
@@ -121,12 +122,12 @@ fun SettingsHubScreen(
         "$contactCount saved ${if (contactCount == 1) "contact" else "contacts"}"
     }
     val networkSummary = if (state.solanaCluster == "devnet") {
-        "Solana Devnet Sandbox"
+        "Solana Devnet (Testnet mode)"
     } else {
         "Solana Mainnet"
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -272,25 +273,19 @@ fun SettingsHubScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        Surface(
-                                            shape = RoundedCornerShape(7.dp),
-                                            color = if (state.solanaCluster == "devnet") {
-                                                VigilPalette.CautionSurface
-                                            } else {
-                                                VigilPalette.SurfaceMid
-                                            },
-                                        ) {
-                                            Text(
-                                                text = if (state.solanaCluster == "devnet") "Devnet" else "Mainnet",
-                                                color = if (state.solanaCluster == "devnet") {
-                                                    VigilPalette.Caution
-                                                } else {
-                                                    VigilPalette.InkSecondary
-                                                },
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                            )
+                                        if (state.solanaCluster == "devnet") {
+                                            Surface(
+                                                shape = RoundedCornerShape(7.dp),
+                                                color = VigilPalette.CautionSurface,
+                                            ) {
+                                                Text(
+                                                    text = "Devnet",
+                                                    color = VigilPalette.Caution,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                )
+                                            }
                                         }
                                     }
                                     Text(
@@ -380,7 +375,7 @@ fun SettingsHubScreen(
                 SettingsNavRow(
                     iconRes = R.drawable.ic_mark_solana,
                     iconTint = if (state.solanaCluster == "devnet") VigilPalette.Caution else VigilPalette.InkPrimary,
-                    title = "Network & Sandbox",
+                    title = "Network",
                     subtitle = networkSummary,
                     onClick = { onNavigateSubScreen(VigilSubScreen.SETTINGS_NETWORK) },
                 )
@@ -449,7 +444,7 @@ fun SecurityPrivacyScreen(
     val ctx = LocalContext.current
     val biometricSupported = remember(ctx) { BiometricAuthHelper.isBiometricAvailable(ctx) }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -620,7 +615,7 @@ fun DisplayTradingScreen(
     val ctx = LocalContext.current
     val solUsd = state.market.solPriceUsd.takeIf { it > 0.0 } ?: 0.0
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -812,7 +807,7 @@ fun AddressBookScreen(
         }
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1295,7 +1290,7 @@ fun WidgetAlertsSettingsScreen(
 ) {
     val ctx = LocalContext.current
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1383,7 +1378,7 @@ fun NetworkDiagnosticsScreen(
     val ctx = LocalContext.current
     val isDevnet = state.solanaCluster == "devnet"
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1394,67 +1389,70 @@ fun NetworkDiagnosticsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             VigilSubScreenHeader(
-                title = "Network & Sandbox",
-                subtitle = "Switch between Mainnet and Devnet without disconnecting your wallet",
+                title = "Network",
+                subtitle = "Solana Mainnet is active by default",
                 onBack = onBack,
             )
 
-            SettingsSectionLabel("Active Solana Cluster")
+            SettingsSectionLabel("Primary Network")
             SettingsGroupCard {
-                listOf(
-                    Triple(
-                        "mainnet",
-                        "Solana Mainnet",
-                        "Real balances, live Jupiter swaps, SPL transfers, and rent reclamation",
-                    ),
-                    Triple(
-                        "devnet",
-                        "Solana Devnet Sandbox",
-                        "Risk-free testing with real on-chain Devnet mirror SPL swaps, sends, and rent claims",
-                    ),
-                ).forEachIndexed { idx, (id, title, desc) ->
-                    val selected = state.solanaCluster == id
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                HapticEngine.pulseTick(ctx)
-                                onSelectCluster(id)
-                            }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = isDevnet) {
+                            HapticEngine.pulseTick(ctx)
+                            onSelectCluster("mainnet")
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text(
-                                text = title,
-                                color = if (selected) VigilPalette.Volt else VigilPalette.InkPrimary,
-                                fontFamily = VigilFonts.Display,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.5.sp,
-                            )
-                            Text(
-                                text = desc,
-                                color = VigilPalette.InkSecondary,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        if (selected) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_check_circle),
-                                contentDescription = "Selected",
-                                tint = VigilPalette.Volt,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
+                        Text(
+                            text = "Solana Mainnet",
+                            color = if (!isDevnet) VigilPalette.Safe else VigilPalette.InkPrimary,
+                            fontFamily = VigilFonts.Display,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.5.sp,
+                        )
+                        Text(
+                            text = "Live balances, Jupiter swaps, SPL transfers, and SOL rent recovery",
+                            color = VigilPalette.InkSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        )
                     }
-                    if (idx == 0) SettingsHairline()
+                    Spacer(Modifier.width(12.dp))
+                    if (!isDevnet) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check_circle),
+                            contentDescription = "Active",
+                            tint = VigilPalette.Safe,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
+            }
+
+            SettingsSectionLabel("Developer Settings")
+            SettingsGroupCard {
+                SettingsSwitchRow(
+                    iconRes = R.drawable.ic_faucet,
+                    iconTint = if (isDevnet) VigilPalette.Caution else VigilPalette.InkMuted,
+                    title = "Testnet mode (Devnet)",
+                    subtitle = if (isDevnet) {
+                        "Active using Solana Devnet test network"
+                    } else {
+                        "Switch temporarily to Solana Devnet for testing"
+                    },
+                    checked = isDevnet,
+                    onCheckedChange = { enableDevnet ->
+                        onSelectCluster(if (enableDevnet) "devnet" else "mainnet")
+                    },
+                )
             }
 
             if (isDevnet) {
@@ -1564,36 +1562,6 @@ fun NetworkDiagnosticsScreen(
                     }
                 }
             }
-
-            SettingsSectionLabel("Telemetry Status")
-            SettingsGroupCard {
-                DiagnosticsValueRow(
-                    label = "Market intelligence",
-                    value = when (state.dataSourceMode) {
-                        DataSourceMode.PROXY_CONNECTED -> "CoinGecko Pro Cloud Connected"
-                        DataSourceMode.DIRECT_PUBLIC_FALLBACK -> "Direct Public Fallback"
-                        DataSourceMode.OFFLINE -> if (state.isOnline) "Connecting..." else "Offline"
-                    },
-                    valueColor = when (state.dataSourceMode) {
-                        DataSourceMode.PROXY_CONNECTED -> VigilPalette.Safe
-                        DataSourceMode.DIRECT_PUBLIC_FALLBACK -> VigilPalette.Caution
-                        DataSourceMode.OFFLINE -> VigilPalette.InkMuted
-                    },
-                )
-                SettingsHairline()
-                DiagnosticsValueRow(
-                    label = "Solana RPC endpoint",
-                    value = if (isDevnet) SolanaRpcClient.DEVNET_RPC.removePrefix("https://")
-                    else SolanaRpcClient.PUBLICNODE_MAINNET_RPC.removePrefix("https://"),
-                    mono = true,
-                )
-                SettingsHairline()
-                DiagnosticsValueRow(
-                    label = "Device connectivity",
-                    value = if (state.isOnline) "Online" else "No internet connection",
-                    valueColor = if (state.isOnline) VigilPalette.Safe else VigilPalette.Danger,
-                )
-            }
         }
     }
 }
@@ -1607,7 +1575,7 @@ fun AboutVigilScreen(
     onClearMarketCache: () -> Unit,
     onBack: () -> Unit,
 ) {
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1635,19 +1603,10 @@ fun AboutVigilScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = VigilPalette.SurfaceMid,
-                        modifier = Modifier.size(60.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Image(
-                                painter = painterResource(R.drawable.ic_vigil_logo),
-                                contentDescription = "VIGIL",
-                                modifier = Modifier.size(32.dp),
-                            )
-                        }
-                    }
+                    VexMascot(
+                        mood = VexMood.CALM,
+                        size = 78.dp,
+                    )
                     Text(
                         text = "VIGIL for Solana Seeker",
                         color = VigilPalette.InkPrimary,
@@ -1656,13 +1615,13 @@ fun AboutVigilScreen(
                         fontSize = 20.sp,
                     )
                     Text(
-                        text = "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                        text = "Version ${BuildConfig.VERSION_NAME}",
                         color = VigilPalette.InkMuted,
                         fontSize = 12.5.sp,
                         style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                     Text(
-                        text = "100% self-custody architecture. Private keys never enter VIGIL; every transfer, swap, and account cleanup is signed inside your own Solana Mobile Wallet Adapter app.",
+                        text = "100% self-custody architecture. Private keys never enter VIGIL; every transfer, swap, and token account action is signed inside your own Solana Mobile Wallet Adapter app.",
                         color = VigilPalette.InkSecondary,
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
@@ -1682,7 +1641,7 @@ fun AboutVigilScreen(
                 )
                 SettingsHairline()
                 SettingsNavRow(
-                    iconRes = R.drawable.ic_refresh,
+                    iconRes = R.drawable.ic_trash,
                     iconTint = VigilPalette.InkPrimary,
                     title = "Clear cached market data",
                     subtitle = "Purge local token feed snapshots and reload live prices",
@@ -1880,34 +1839,6 @@ private fun SettingsSwitchRow(
                 uncheckedTrackColor = VigilPalette.SurfaceMid,
                 uncheckedBorderColor = VigilPalette.BorderSubtle,
             ),
-        )
-    }
-}
-
-@Composable
-private fun DiagnosticsValueRow(
-    label: String,
-    value: String,
-    valueColor: Color = VigilPalette.InkPrimary,
-    mono: Boolean = false,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(text = label, color = VigilPalette.InkMuted, fontSize = 13.sp)
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = value,
-            color = valueColor,
-            fontFamily = if (mono) VigilFonts.Mono else VigilFonts.Body,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

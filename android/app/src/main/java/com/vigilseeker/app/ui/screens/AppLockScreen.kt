@@ -56,6 +56,9 @@ import androidx.fragment.app.FragmentActivity
 import com.vigilseeker.app.R
 import com.vigilseeker.app.data.AppSecurityStore
 import com.vigilseeker.app.data.PinSetupMode
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
+import com.vigilseeker.app.ui.components.VigilAmbientSurface
 import com.vigilseeker.app.ui.components.VigilSubScreenHeader
 import com.vigilseeker.app.ui.components.rememberShakeOffset
 import com.vigilseeker.app.ui.theme.VigilFonts
@@ -224,10 +227,7 @@ fun AppLockScreen(
         VigilPalette.InkSecondary
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas,
-    ) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -243,19 +243,10 @@ fun AppLockScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = VigilPalette.SurfaceLow,
-                    modifier = Modifier.size(64.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_vigil_logo),
-                            contentDescription = "VIGIL",
-                            modifier = Modifier.size(34.dp),
-                        )
-                    }
-                }
+                VexMascot(
+                    mood = if (errorFlash || isLockedOut) VexMood.ALERT else VexMood.CALM,
+                    size = 84.dp,
+                )
 
                 Text(
                     text = "VIGIL Locked",
@@ -442,10 +433,7 @@ fun PinSetupScreen(
         else -> "Re-enter the exact same 6 digits to lock it in"
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas,
-    ) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -649,10 +637,7 @@ fun TransactionAuthOverlay(
     val isLockedOut = lockoutRemainingMs > 0L
     val secondsLeft = ((lockoutRemainingMs + 999L) / 1000L).coerceAtLeast(1L)
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas.copy(alpha = 0.98f),
-    ) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()

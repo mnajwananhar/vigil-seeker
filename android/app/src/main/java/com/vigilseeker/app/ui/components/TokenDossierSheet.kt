@@ -152,7 +152,7 @@ fun TokenDossierSheet(
     var scrubbedPoint by remember(mint, activeTimeframe) { mutableStateOf<OhlcvPoint?>(null) }
     var showSourcesExpanded by remember(mint) { mutableStateOf(false) }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -274,11 +274,9 @@ fun TokenDossierSheet(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Image(
-                            painter = painterResource(R.drawable.art_empty_wallet),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(128.dp),
+                        VexMascot(
+                            mood = VexMood.CALM,
+                            size = 108.dp,
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
@@ -337,7 +335,7 @@ fun TokenDossierSheet(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        VigilSafetySealImage(riskLevel = RiskLevel.HIGH, size = 72.dp)
+                        VexMascot(mood = VexMood.OFFLINE, size = 92.dp)
                         Spacer(Modifier.height(14.dp))
                         Text(
                             text = "Could not load token details",
@@ -1466,7 +1464,7 @@ private fun DataSourcesDisclosure(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Data sources (${sources.activeSourceCount} active)",
+                    text = "Audit sources (${sources.activeSourceCount}/4)",
                     color = VigilPalette.InkSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -1486,7 +1484,7 @@ private fun DataSourcesDisclosure(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(
-                        "CoinGecko Pro" to sources.coingecko,
+                        "CoinGecko" to sources.coingecko,
                         "RugCheck" to sources.rugcheck,
                         "Jupiter Shield" to sources.jupiterShield,
                         "DexScreener" to sources.dexscreener,
@@ -1499,7 +1497,7 @@ private fun DataSourcesDisclosure(
                         ) {
                             Text(text = label, color = VigilPalette.InkPrimary, fontSize = 12.sp)
                             Text(
-                                text = if (ok) "Connected" else "Skipped",
+                                text = if (ok) "Checked" else "Unavailable",
                                 color = if (ok) VigilPalette.Safe else VigilPalette.InkMuted,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1552,9 +1550,23 @@ private fun DossierSkeletonBody(modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        VigilSkeletonBox(modifier = Modifier.width(150.dp).height(34.dp))
-        VigilSkeletonBox(modifier = Modifier.fillMaxWidth().height(176.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            VexMascot(mood = VexMood.SCAN, size = 86.dp)
+            Text(
+                text = "Scanning contract safety and exit liquidity",
+                color = VigilPalette.InkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        VigilSkeletonBox(modifier = Modifier.fillMaxWidth().height(152.dp))
+        VigilSkeletonBox(modifier = Modifier.fillMaxWidth().height(104.dp))
         VigilSkeletonBox(modifier = Modifier.fillMaxWidth().height(110.dp))
-        VigilSkeletonBox(modifier = Modifier.fillMaxWidth().height(118.dp))
     }
 }

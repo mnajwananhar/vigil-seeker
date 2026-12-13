@@ -32,7 +32,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
+import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.data.EmptyTokenAccountItem
 import com.vigilseeker.app.data.SolanaRpcClient
 import com.vigilseeker.app.data.TokenDelegateApprovalItem
@@ -65,6 +67,7 @@ import java.util.Locale
  * rather than a floating ModalBottomSheet Dialog so MWA LocalAssociationScenario never loses
  * window focus when Phantom/Solflare/Seed Vault launches on Android 16 / HyperOS.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WalletCleanupSheet(
     state: VigilUiState,
@@ -82,11 +85,10 @@ fun WalletCleanupSheet(
     val ctx = LocalContext.current
     val report = state.walletCleanupReport
     val isRentTab = state.cleanupActiveSection == 0
+    val emptyCount = report?.emptyAccounts?.size ?: 0
+    val approvalCount = report?.activeApprovals?.size ?: 0
 
-    Surface(
-        color = VigilPalette.Canvas,
-        modifier = Modifier.fillMaxSize(),
-    ) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -95,101 +97,27 @@ fun WalletCleanupSheet(
                 .padding(horizontal = VigilSpacing.lg, vertical = VigilSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(VigilSpacing.md),
         ) {
-            // Header with 48dp accessible Rescan & Close actions
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(VigilSpacing.xxs),
-                ) {
-                    Text(
-                        text = "Wallet cleanup",
-                        color = VigilPalette.InkPrimary,
-                        style = MaterialTheme.typography.headlineMedium,
-                    )
-                    Text(
-                        text = if (state.solanaCluster == "mainnet") {
-                            "Solana Mainnet, 0% VIGIL fee"
-                        } else {
-                            "Solana Devnet, 0% VIGIL fee"
-                        },
-                        color = VigilPalette.InkMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
-                ) {
-                    Surface(
-                        onClick = {
-                            if (!state.isScanningCleanup && !state.txInFlight) {
-                                HapticEngine.pulseTick(ctx)
-                                onRescan()
-                            }
-                        },
-                        shape = CircleShape,
-                        color = VigilPalette.SurfaceMid,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    ) {
-                        Box(
-                            modifier = Modifier.size(40.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (state.isScanningCleanup) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(VigilSpacing.md),
-                                    strokeWidth = 2.dp,
-                                    color = VigilPalette.Volt,
-                                )
-                            } else {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_refresh),
-                                    contentDescription = "Rescan wallet accounts",
-                                    tint = VigilPalette.InkSecondary,
-                                    modifier = Modifier.size(VigilSpacing.md),
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        onClick = {
-                            HapticEngine.pulseTick(ctx)
-                            onDismiss()
-                        },
-                        shape = CircleShape,
-                        color = VigilPalette.SurfaceMid,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    ) {
-                        Box(
-                            modifier = Modifier.size(40.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = "Close wallet cleanup",
-                                tint = VigilPalette.InkSecondary,
-                                modifier = Modifier.size(VigilSpacing.md),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2-Segment Editorial Underlined Switcher: Locked rent | Approvals
-            CleanupSectionTabBar(
-                activeSection = state.cleanupActiveSection,
-                emptyCount = report?.emptyAccounts?.size ?: 0,
-                approvalCount = report?.activeApprovals?.size ?: 0,
-                onSelect = onSelectSection,
+            VigilSubScreenHeader(
+                title = "Rent & Approvals",
+                subtitle = if (state.solanaCluster == "devnet") {
+                    "Solana Devnet, 0% VIGIL fee"
+                } else {
+                    "0% VIGIL fee, returned straight to your wallet"
+                },
+                onBack = onDismiss,
             )
 
-            // Body (Loading / Error / Content)
+            VigilEditorialTabs(
+                tabs = listOf(
+                    if (emptyCount > 0) "Locked rent ($emptyCount)" else "Locked rent",
+                    if (approvalCount > 0) "Approvals ($approvalCount)" else "Approvals",
+                ),
+                selectedIndex = state.cleanupActiveSection.coerceIn(0, 1),
+                onSelect = onSelectSection,
+                scrollable = false,
+            )
+
+            // Body (Loading / Error / Content with pull-to-refresh)
             when {
                 state.isScanningCleanup && report == null -> {
                     CleanupLoadingSkeleton()
@@ -206,37 +134,50 @@ fun WalletCleanupSheet(
                 }
 
                 report != null -> {
-                    Column(
+                    PullToRefreshBox(
+                        isRefreshing = state.isScanningCleanup,
+                        onRefresh = {
+                            if (!state.txInFlight) onRescan()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(VigilSpacing.sm),
+                            .weight(1f),
                     ) {
-                        if (isRentTab) {
-                            LockedRentTabContent(
-                                report = report,
-                                selectedAddresses = state.selectedEmptyAccountAddresses,
-                                solPriceUsd = solPriceUsd,
-                                onToggleAccount = onToggleEmptyAccount,
-                                onToggleBatch = onToggleBatchSelection,
-                                onCopyAddress = { addr ->
-                                    copyToClipboard(ctx, "Token account", addr)
-                                    HapticEngine.pulseTick(ctx)
-                                    onCopyFeedback("Token account address copied")
-                                },
-                            )
-                        } else {
-                            ApprovalsTabContent(
-                                report = report,
-                                isBusy = state.txInFlight,
-                                onRevokeSingle = onRequestRevokeSingle,
-                                onCopyDelegate = { addr ->
-                                    copyToClipboard(ctx, "Delegate address", addr)
-                                    HapticEngine.pulseTick(ctx)
-                                    onCopyFeedback("Delegate address copied")
-                                },
-                            )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(VigilSpacing.sm),
+                        ) {
+                            if (isRentTab) {
+                                LockedRentTabContent(
+                                    report = report,
+                                    selectedAddresses = state.selectedEmptyAccountAddresses,
+                                    solPriceUsd = solPriceUsd,
+                                    currency = state.displayCurrency,
+                                    usdToFiatRate = state.usdToDisplayRate,
+                                    onToggleAccount = onToggleEmptyAccount,
+                                    onToggleBatch = onToggleBatchSelection,
+                                    onCopyAddress = { addr ->
+                                        copyToClipboard(ctx, "Token account", addr)
+                                        HapticEngine.pulseTick(ctx)
+                                        onCopyFeedback("Token account address copied")
+                                    },
+                                )
+                            } else {
+                                ApprovalsTabContent(
+                                    report = report,
+                                    currency = state.displayCurrency,
+                                    usdToFiatRate = state.usdToDisplayRate,
+                                    isBusy = state.txInFlight,
+                                    onRevokeSingle = onRequestRevokeSingle,
+                                    onCopyDelegate = { addr ->
+                                        copyToClipboard(ctx, "Delegate address", addr)
+                                        HapticEngine.pulseTick(ctx)
+                                        onCopyFeedback("Delegate address copied")
+                                    },
+                                )
+                            }
                         }
                     }
 
@@ -335,57 +276,12 @@ fun WalletCleanupSheet(
 }
 
 @Composable
-private fun CleanupSectionTabBar(
-    activeSection: Int,
-    emptyCount: Int,
-    approvalCount: Int,
-    onSelect: (Int) -> Unit,
-) {
-    val tabs = listOf(
-        0 to if (emptyCount > 0) "Locked rent ($emptyCount)" else "Locked rent",
-        1 to if (approvalCount > 0) "Approvals ($approvalCount)" else "Approvals",
-    )
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(VigilSpacing.xl),
-        ) {
-            tabs.forEach { (idx, label) ->
-                val selected = activeSection == idx
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clickable { onSelect(idx) }
-                        .padding(top = VigilSpacing.xs),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = label,
-                        color = if (selected) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(if (selected) VigilSpacing.xxl else 0.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) VigilPalette.Volt else VigilPalette.Canvas),
-                    )
-                }
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = VigilPalette.Hairline)
-    }
-}
-
-@Composable
 private fun LockedRentTabContent(
     report: WalletCleanupReport,
     selectedAddresses: Set<String>,
     solPriceUsd: Double,
+    currency: DisplayCurrency,
+    usdToFiatRate: Double,
     onToggleAccount: (String) -> Unit,
     onToggleBatch: () -> Unit,
     onCopyAddress: (String) -> Unit,
@@ -426,7 +322,7 @@ private fun LockedRentTabContent(
                 )
                 if (hasRent && totalUsd >= 0.01) {
                     Text(
-                        text = "≈ ${PriceFormatter.formatUsdPrice(totalUsd)}",
+                        text = "≈ ${PriceFormatter.formatDisplayPrice(totalUsd, currency, usdToFiatRate)}",
                         color = VigilPalette.InkSecondary,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(bottom = VigilSpacing.xxs),
@@ -543,6 +439,8 @@ private fun LockedRentTabContent(
                     item = item,
                     selected = item.tokenAccountAddress in selectedAddresses,
                     solPriceUsd = solPriceUsd,
+                    currency = currency,
+                    usdToFiatRate = usdToFiatRate,
                     onToggle = { onToggleAccount(item.tokenAccountAddress) },
                     onCopyAddress = { onCopyAddress(item.tokenAccountAddress) },
                 )
@@ -563,6 +461,8 @@ private fun EmptyAccountRow(
     item: EmptyTokenAccountItem,
     selected: Boolean,
     solPriceUsd: Double,
+    currency: DisplayCurrency,
+    usdToFiatRate: Double,
     onToggle: () -> Unit,
     onCopyAddress: () -> Unit,
 ) {
@@ -653,7 +553,7 @@ private fun EmptyAccountRow(
             )
             Text(
                 text = if (itemUsd >= 0.01) {
-                    PriceFormatter.formatUsdPrice(itemUsd)
+                    PriceFormatter.formatDisplayPrice(itemUsd, currency, usdToFiatRate)
                 } else {
                     "0 balance"
                 },
@@ -677,7 +577,7 @@ private fun EmptyAccountRow(
         ) {
             if (selected) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_check_circle),
+                    painter = painterResource(R.drawable.ic_v_check),
                     contentDescription = "Selected",
                     tint = VigilPalette.OnVolt,
                     modifier = Modifier.size(14.dp),
@@ -690,6 +590,8 @@ private fun EmptyAccountRow(
 @Composable
 private fun ApprovalsTabContent(
     report: WalletCleanupReport,
+    currency: DisplayCurrency,
+    usdToFiatRate: Double,
     isBusy: Boolean,
     onRevokeSingle: (TokenDelegateApprovalItem) -> Unit,
     onCopyDelegate: (String) -> Unit,
@@ -716,7 +618,7 @@ private fun ApprovalsTabContent(
             Text(
                 text = when {
                     count == 0 -> "0 active approvals"
-                    exposedUsd >= 0.01 -> "${PriceFormatter.formatUsdPrice(exposedUsd)} exposed now"
+                    exposedUsd >= 0.01 -> "${PriceFormatter.formatDisplayPrice(exposedUsd, currency, usdToFiatRate)} exposed now"
                     else -> "$count active ${if (count == 1) "approval" else "approvals"}"
                 },
                 color = when {
@@ -936,18 +838,19 @@ private fun CleanupLoadingSkeleton() {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(VigilSpacing.md),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(VigilSpacing.sm),
         ) {
-            VigilSkeletonBox(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp),
-                shape = RoundedCornerShape(VigilRadius.sm),
+            VexMascot(mood = VexMood.SCAN, size = 82.dp)
+            Text(
+                text = "Scanning empty accounts and token approvals",
+                color = VigilPalette.InkSecondary,
+                style = MaterialTheme.typography.bodySmall,
             )
             VigilSkeletonBox(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(56.dp),
                 shape = RoundedCornerShape(VigilRadius.sm),
             )
             VigilSkeletonBox(

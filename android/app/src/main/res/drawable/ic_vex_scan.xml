@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="160dp"
+    android:viewportWidth="160"
+    android:viewportHeight="160">
+    <!-- VIGIL Vex Companion: Scan -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF6A2B"
+        android:strokeWidth="5.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M30,52 L30,38 Q30,30 38,30 L52,30 M108,30 L122,30 Q130,30 130,38 L130,52 M130,108 L130,122 Q130,130 122,130 L108,130 M52,130 L38,130 Q30,130 30,122 L30,108" />
+    <path
+        android:fillColor="#F5F2EB"
+        android:pathData="M68,42 L92,42 Q118,42 118,68 L118,92 Q118,118 92,118 L68,118 Q42,118 42,92 L42,68 Q42,42 68,42 Z" />
+    <path
+        android:fillColor="#E3DCD0"
+        android:pathData="M46,102 C55,112 66,114 80,114 C94,114 105,112 114,102 C110,113 102,118 92,118 L68,118 C58,118 50,113 46,102 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#141311"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:pathData="M68.5,71.3 A8.2,8.2 0 1,0 68.5,87.7 A8.2,8.2 0 1,0 68.5,71.3 Z" />
+    <path
+        android:fillColor="#FF6A2B"
+        android:pathData="M70,76.5 A3,3 0 1,0 70,82.5 A3,3 0 1,0 70,76.5 Z" />
+    <path
+        android:fillColor="#141311"
+        android:pathData="M94,75.5 L97.5,75.5 C99.71,75.5 101.5,77.29 101.5,79.5 C101.5,81.71 99.71,83.5 97.5,83.5 L94,83.5 C91.79,83.5 90,81.71 90,79.5 C90,77.29 91.79,75.5 94,75.5 Z" />
+</vector>

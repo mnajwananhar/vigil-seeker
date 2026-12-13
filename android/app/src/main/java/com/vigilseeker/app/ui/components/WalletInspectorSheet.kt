@@ -91,10 +91,7 @@ fun WalletInspectorSheet(
     var historyFilter by remember(state.walletXray?.address) { mutableStateOf(HistoryFilter.ALL) }
     var selectedTxDetail by remember { mutableStateOf<WalletHistoryItem?>(null) }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas,
-    ) {
+    VigilAmbientSurface {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -281,20 +278,10 @@ fun WalletInspectorSheet(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(VigilPalette.VoltContainer),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_xray),
-                                        contentDescription = null,
-                                        tint = VigilPalette.Volt,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
+                                VexMascot(
+                                    mood = VexMood.SCAN,
+                                    size = 96.dp,
+                                )
                                 Text(
                                     text = "Audit any Solana wallet",
                                     color = VigilPalette.InkPrimary,

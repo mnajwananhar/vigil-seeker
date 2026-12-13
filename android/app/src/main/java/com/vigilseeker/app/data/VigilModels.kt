@@ -21,13 +21,12 @@ enum class FeedTab(val apiValue: String, val label: String) {
     TOP_VOLUME("volume", "Top Volume"),
     NEW_POOLS("new", "New"),
     STOCKS("stocks", "Stocks"),
-    NEWS("news", "News"),
     WATCHLIST("watchlist", "Watchlist"),
 }
 
 enum class NewsScope(val apiValue: String, val label: String) {
     SOLANA("solana", "Solana"),
-    ALL("all", "All"),
+    ALL("all", "All crypto"),
 }
 
 enum class TrendingDuration(val apiValue: String, val label: String) {
@@ -568,6 +567,10 @@ data class TokenLiquiditySnapshot(
     val name: String? = null,
     val imageUrl: String? = null,
     val priceChange24h: Double = 0.0,
+    val volume24hUsd: Double = 0.0,
+    val fdvUsd: Double = 0.0,
+    val healthScore: Int = (100 - riskScore).coerceIn(0, 100),
+    val riskLevel: RiskLevel = RiskLevel.LOW,
 )
 
 @Immutable
@@ -774,6 +777,7 @@ enum class DataSourceMode {
 }
 
 enum class VigilTab(val label: String) {
+    NEWS("News"),
     PULSE("Markets"),
     SCAN("Scan"),
     ALERTS("Alerts"),

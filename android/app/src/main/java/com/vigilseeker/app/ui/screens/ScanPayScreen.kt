@@ -17,6 +17,9 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,9 +59,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as ComposeSize
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -75,10 +85,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import com.vigilseeker.app.R
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
+import com.vigilseeker.app.ui.components.VigilCanvasBackdrop
+import com.vigilseeker.app.ui.components.rememberReducedMotion
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilSpacing
 import com.vigilseeker.app.util.HapticEngine
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.util.concurrent.Executors
 
 /**
@@ -135,124 +151,205 @@ fun ScanPayScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            // Clean 3-state Camera Permission Surface
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(VigilPalette.Canvas)
-                    .padding(horizontal = 32.dp)
-                    .padding(bottom = 120.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Box(
+            // Warm MoonPay-style Ambient Camera Permission Surface with Living Vex Scan Companion
+            Box(modifier = Modifier.fillMaxSize()) {
+                VigilCanvasBackdrop()
+                Column(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(VigilPalette.SurfaceMid),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxSize()
+                        .padding(horizontal = 32.dp)
+                        .padding(bottom = 120.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_action_scan),
-                        contentDescription = null,
-                        tint = VigilPalette.Volt,
-                        modifier = Modifier.size(30.dp),
+                    VexMascot(
+                        mood = VexMood.SCAN,
+                        size = 110.dp,
                     )
-                }
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    text = if (permanentlyDenied) "Camera access disabled" else "Scan any Solana QR",
-                    color = VigilPalette.InkPrimary,
-                    fontFamily = VigilFonts.Display,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 21.sp,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (permanentlyDenied) {
-                        "Enable camera access in Android settings to scan QR codes, or paste an address below."
-                    } else {
-                        "Point at a token QR to check safety, a wallet to inspect holdings, or a Solana Pay code to send SOL."
-                    },
-                    color = VigilPalette.InkSecondary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(22.dp))
-                if (permanentlyDenied) {
-                    Button(
-                        onClick = {
-                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = Uri.fromParts("package", ctx.packageName, null)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            runCatching { ctx.startActivity(intent) }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = if (permanentlyDenied) "Camera access disabled" else "Scan any Solana QR",
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 21.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (permanentlyDenied) {
+                            "Enable camera access in Android settings to scan QR codes, or paste an address below."
+                        } else {
+                            "Point at a token QR to check safety, a wallet to inspect holdings, or a Solana Pay code to send SOL."
                         },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VigilPalette.Volt,
-                            contentColor = VigilPalette.OnVolt,
-                        ),
-                        modifier = Modifier.height(48.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_settings),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Open settings", fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    Button(
-                        onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VigilPalette.Volt,
-                            contentColor = VigilPalette.OnVolt,
-                        ),
-                        modifier = Modifier.height(48.dp),
-                    ) {
-                        Text("Allow camera", fontWeight = FontWeight.Bold)
+                        color = VigilPalette.InkSecondary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(22.dp))
+                    if (permanentlyDenied) {
+                        Button(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", ctx.packageName, null)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { ctx.startActivity(intent) }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = VigilPalette.Volt,
+                                contentColor = VigilPalette.OnVolt,
+                            ),
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_settings),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open settings", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = VigilPalette.Volt,
+                                contentColor = VigilPalette.OnVolt,
+                            ),
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Text("Allow camera", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
         }
 
-        // Minimalist Optical Corner Brackets + Quiet Center Hint
+        // Animated Signal Vermilion Optical Viewfinder + Translucent Scan Veil Sweep
         if (hasCameraPermission) {
+            val reducedMotion = rememberReducedMotion()
+            val sweepPos = remember { Animatable(0.12f) }
+            val sweepDown = remember { Animatable(1f) }
+            LaunchedEffect(isScannerActive, reducedMotion) {
+                if (!isScannerActive || reducedMotion) {
+                    sweepPos.snapTo(0.45f)
+                    return@LaunchedEffect
+                }
+                val ease = CubicBezierEasing(0.35f, 0f, 0.25f, 1f)
+                while (isActive) {
+                    sweepDown.snapTo(1f)
+                    sweepPos.animateTo(0.96f, tween(1350, easing = ease))
+                    delay(120L)
+                    sweepDown.snapTo(-1f)
+                    sweepPos.animateTo(0.04f, tween(1350, easing = ease))
+                    delay(120L)
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(bottom = 86.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Canvas(modifier = Modifier.size(232.dp)) {
-                    val len = 28.dp.toPx()
-                    val sw = 2.5.dp.toPx()
-                    val c = Color.White.copy(alpha = 0.92f)
-                    drawLine(c, Offset(0f, 0f), Offset(len, 0f), sw, StrokeCap.Round)
-                    drawLine(c, Offset(0f, 0f), Offset(0f, len), sw, StrokeCap.Round)
-                    drawLine(c, Offset(size.width, 0f), Offset(size.width - len, 0f), sw, StrokeCap.Round)
-                    drawLine(c, Offset(size.width, 0f), Offset(size.width, len), sw, StrokeCap.Round)
-                    drawLine(c, Offset(0f, size.height), Offset(len, size.height), sw, StrokeCap.Round)
-                    drawLine(c, Offset(0f, size.height), Offset(0f, size.height - len), sw, StrokeCap.Round)
-                    drawLine(c, Offset(size.width, size.height), Offset(size.width - len, size.height), sw, StrokeCap.Round)
-                    drawLine(c, Offset(size.width, size.height), Offset(size.width, size.height - len), sw, StrokeCap.Round)
+                Canvas(modifier = Modifier.size(236.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val arm = 30.dp.toPx()
+                    val cr = 14.dp.toPx()
+                    val sw = 3.0.dp.toPx()
+
+                    // Translucent Signal Vermilion optical scan sweep veil inside viewfinder
+                    if (isScannerActive && !reducedMotion) {
+                        clipRect(left = 5.dp.toPx(), top = 5.dp.toPx(), right = w - 5.dp.toPx(), bottom = h - 5.dp.toPx()) {
+                            val beamY = h * sweepPos.value
+                            val trailH = 56.dp.toPx()
+                            val goingDown = sweepDown.value >= 0f
+                            val trailTop = if (goingDown) beamY - trailH else beamY
+                            val grad = if (goingDown) {
+                                listOf(Color.Transparent, VigilPalette.Volt.copy(alpha = 0.24f))
+                            } else {
+                                listOf(VigilPalette.Volt.copy(alpha = 0.24f), Color.Transparent)
+                            }
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = grad,
+                                    startY = trailTop,
+                                    endY = trailTop + trailH,
+                                ),
+                                topLeft = Offset(5.dp.toPx(), trailTop),
+                                size = ComposeSize(w - 10.dp.toPx(), trailH),
+                            )
+                            drawLine(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        VigilPalette.Volt.copy(alpha = 0.92f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                                start = Offset(10.dp.toPx(), beamY),
+                                end = Offset(w - 10.dp.toPx(), beamY),
+                                strokeWidth = 2.4.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+
+                    // Rounded Signal Vermilion corner viewfinder brackets matching Vex
+                    val corners = Path().apply {
+                        moveTo(0f, arm)
+                        lineTo(0f, cr)
+                        quadraticTo(0f, 0f, cr, 0f)
+                        lineTo(arm, 0f)
+
+                        moveTo(w - arm, 0f)
+                        lineTo(w - cr, 0f)
+                        quadraticTo(w, 0f, w, cr)
+                        lineTo(w, arm)
+
+                        moveTo(w, h - arm)
+                        lineTo(w, h - cr)
+                        quadraticTo(w, h, w - cr, h)
+                        lineTo(w - arm, h)
+
+                        moveTo(arm, h)
+                        lineTo(cr, h)
+                        quadraticTo(0f, h, 0f, h - cr)
+                        lineTo(0f, h - arm)
+                    }
+                    drawPath(
+                        path = corners,
+                        color = VigilPalette.Volt.copy(alpha = 0.95f),
+                        style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
                 }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = VigilPalette.Canvas.copy(alpha = 0.72f),
+                    color = VigilPalette.Canvas.copy(alpha = 0.76f),
                 ) {
-                    Text(
-                        text = "Scan a token QR, wallet, or Solana Pay code",
-                        color = Color.White.copy(alpha = 0.92f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+                    ) {
+                        VexMascot(
+                            mood = VexMood.SCAN,
+                            size = 24.dp,
+                            interactive = false,
+                            showShadow = false,
+                        )
+                        Text(
+                            text = "Scan a token QR, wallet, or Solana Pay code",
+                            color = Color.White.copy(alpha = 0.94f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
         }
@@ -309,8 +406,9 @@ fun ScanPayScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = VigilSpacing.bottomDockClearance + 4.dp)
+                .padding(bottom = 92.dp)
                 .imePadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

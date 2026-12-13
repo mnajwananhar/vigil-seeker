@@ -78,6 +78,8 @@ import com.vigilseeker.app.data.WalletHoldingXray
 import com.vigilseeker.app.data.WalletTxKind
 import com.vigilseeker.app.data.WalletXrayResult
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilAnimatedMetricText
 import com.vigilseeker.app.ui.components.VigilEditorialTabs
 import com.vigilseeker.app.ui.components.VigilPortfolioHealthGauge
@@ -172,9 +174,7 @@ fun VaultScreen(
                 onRefreshWallet()
             }
         },
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VigilPalette.Canvas),
+        modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
             modifier = Modifier
@@ -621,20 +621,6 @@ internal fun WalletHistoryFeedSection(
                             textAlign = TextAlign.Center,
                             lineHeight = 18.sp,
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Surface(
-                            onClick = onRefresh,
-                            shape = RoundedCornerShape(12.dp),
-                            color = VigilPalette.SurfaceMid,
-                        ) {
-                            Text(
-                                text = "Refresh history",
-                                color = VigilPalette.Volt,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
-                        }
                     }
                 }
             }
@@ -1233,7 +1219,7 @@ private fun WalletCleanupSummaryCard(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Wallet cleanup",
+                            text = "Rent & Approvals",
                             color = VigilPalette.InkPrimary,
                             style = MaterialTheme.typography.titleSmall,
                         )
@@ -1268,7 +1254,7 @@ private fun WalletCleanupSummaryCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Wallet cleanup",
+                            text = "Rent & Approvals",
                             color = VigilPalette.InkPrimary,
                             style = MaterialTheme.typography.titleSmall,
                         )
@@ -1319,13 +1305,13 @@ private fun WalletCleanupSummaryCard(
                 emptyCount > 0 && approvalCount > 0 ->
                     "Claim +${String.format(Locale.US, "%.4f", reclaimSol)} SOL & review $approvalCount ${if (approvalCount == 1) "approval" else "approvals"}"
                 emptyCount > 0 && reclaimUsd >= 0.01 ->
-                    "Claim +${String.format(Locale.US, "%.4f", reclaimSol)} SOL (${PriceFormatter.formatUsdPrice(reclaimUsd)})"
+                    "Claim +${String.format(Locale.US, "%.4f", reclaimSol)} SOL (${PriceFormatter.formatDisplayPrice(reclaimUsd, state.displayCurrency, state.usdToDisplayRate)})"
                 emptyCount > 0 ->
                     "Claim +${String.format(Locale.US, "%.4f", reclaimSol)} SOL"
                 approvalCount > 0 ->
                     "$approvalCount active token ${if (approvalCount == 1) "approval" else "approvals"}"
                 else ->
-                    "Wallet cleanup"
+                    "Rent & Approvals"
             }
 
             val subline = when {
@@ -1334,7 +1320,7 @@ private fun WalletCleanupSummaryCard(
                 emptyCount > 0 ->
                     "Locked rent in $emptyCount zero-balance ${if (emptyCount == 1) "account" else "accounts"}, 0% fee"
                 approvalCount > 0 && report.totalExposedNowUsd >= 0.01 ->
-                    "${PriceFormatter.formatUsdPrice(report.totalExposedNowUsd)} exposed to third-party delegates"
+                    "${PriceFormatter.formatDisplayPrice(report.totalExposedNowUsd, state.displayCurrency, state.usdToDisplayRate)} exposed to third-party delegates"
                 approvalCount > 0 ->
                     "Third-party delegate permission active"
                 else ->
@@ -1454,11 +1440,9 @@ private fun DisconnectedWalletHero(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Image(
-                painter = painterResource(R.drawable.art_empty_wallet),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(136.dp),
+            VexMascot(
+                mood = VexMood.CALM,
+                size = 110.dp,
             )
             Text(
                 text = "Connect your Solana wallet",
@@ -1595,17 +1579,19 @@ private fun ConnectedSeekerPassHero(
                             )
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = VigilPalette.Canvas.copy(alpha = 0.65f),
-                        ) {
-                            Text(
-                                text = if (state.solanaCluster == "mainnet") "Mainnet" else "Devnet",
-                                color = if (state.solanaCluster == "mainnet") VigilPalette.InkSecondary else VigilPalette.Caution,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
+                        if (state.solanaCluster == "devnet") {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = VigilPalette.CautionSurface,
+                            ) {
+                                Text(
+                                    text = "Devnet",
+                                    color = VigilPalette.Caution,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
                         }
                     }
 

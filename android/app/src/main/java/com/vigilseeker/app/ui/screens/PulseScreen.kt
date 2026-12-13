@@ -79,16 +79,14 @@ import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.data.FeedTab
 import com.vigilseeker.app.data.LivePriceTick
-import com.vigilseeker.app.data.NewsScope
 import com.vigilseeker.app.data.PoolRadarItem
 import com.vigilseeker.app.data.PriceStreamState
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.TokenizedStockItem
 import com.vigilseeker.app.data.TrendingDuration
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
-import com.vigilseeker.app.ui.components.NewsCompactArticle
-import com.vigilseeker.app.ui.components.NewsLeadArticle
-import com.vigilseeker.app.ui.components.NewsSkeletonRow
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilEditorialTabs
 import com.vigilseeker.app.ui.components.VigilLivePriceText
 import com.vigilseeker.app.ui.components.VigilSkeletonBox
@@ -128,15 +126,12 @@ fun PulseScreen(
     onAcceptClipboard: () -> Unit,
     onDismissClipboard: () -> Unit,
     onSelectFeedTab: (FeedTab) -> Unit,
-    onSelectNewsScope: (NewsScope) -> Unit,
-    onRetryNews: () -> Unit,
     onSelectDuration: (TrendingDuration) -> Unit,
     onFilterSelect: (RiskFilter) -> Unit,
     onCycleSort: () -> Unit,
     onRefresh: () -> Unit,
     onLoadNextPage: () -> Unit,
     onSelectPool: (PoolRadarItem) -> Unit,
-    onInspectTokenMint: (String) -> Unit,
     onInspectStock: (TokenizedStockItem) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -176,22 +171,17 @@ fun PulseScreen(
 
     val activeTabState = state.activeTabState
     val isStocksTab = state.activeFeedTab == FeedTab.STOCKS && state.searchResults == null
-    val isNewsTab = state.activeFeedTab == FeedTab.NEWS && state.searchResults == null
     val isWatchlistTab = state.activeFeedTab == FeedTab.WATCHLIST && state.searchResults == null
 
     val shouldLoadMore by remember(
         activeTabState.hasMore,
         activeTabState.isLoadingMore,
-        state.newsHasMore,
-        state.isLoadingNews,
-        state.isLoadingMoreNews,
         state.searchResults,
         state.activeFeedTab,
     ) {
         derivedStateOf {
             val canMore = when {
                 state.searchResults != null || isWatchlistTab -> false
-                isNewsTab -> state.newsHasMore && !state.isLoadingNews && !state.isLoadingMoreNews
                 else -> activeTabState.hasMore && !activeTabState.isLoadingMore
             }
             if (!canMore) {
@@ -451,7 +441,6 @@ fun PulseScreen(
             FeedTab.TOP_VOLUME to "Volume",
             FeedTab.NEW_POOLS to "New",
             FeedTab.STOCKS to "Stocks",
-            FeedTab.NEWS to "News",
             FeedTab.WATCHLIST to "Watchlist",
         )
         val selectedFeedIdx = tabLabels.indexOfFirst { it.first == state.activeFeedTab }.coerceAtLeast(0)
@@ -463,7 +452,7 @@ fun PulseScreen(
             modifier = Modifier.padding(horizontal = 16.dp),
         )
 
-        // 4. Compact Utility Sub-Row — News Scope OR Filter / Timeframe + "MCap / Price" switcher
+        // 4. Compact Utility Sub-Row — Filter / Timeframe + "MCap / Price" switcher
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -471,35 +460,7 @@ fun PulseScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (isNewsTab) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NewsScope.entries.forEach { scope ->
-                        val selected = state.newsScope == scope
-                        Surface(
-                            onClick = { onSelectNewsScope(scope) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
-                        ) {
-                            Text(
-                                text = scope.label,
-                                color = if (selected) VigilPalette.Volt else VigilPalette.InkSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "CoinGecko News",
-                    color = VigilPalette.InkMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            } else if (isStocksTab) {
+            if (isStocksTab) {
                 Text(
                     text = "Tokenized equities",
                     color = VigilPalette.InkMuted,
@@ -630,37 +591,35 @@ fun PulseScreen(
             }
 
             // Right: Interactive MCap <-> Price switcher pill synced with tapping any row's right number!
-            if (!isNewsTab) {
-                Surface(
-                    shape = RoundedCornerShape(VigilRadius.xs),
-                    color = VigilPalette.SurfaceLow,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(VigilRadius.xs))
-                        .clickable { toggleMetricMode() },
+            Surface(
+                shape = RoundedCornerShape(VigilRadius.xs),
+                color = VigilPalette.SurfaceLow,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(VigilRadius.xs))
+                    .clickable { toggleMetricMode() },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(
-                            text = if (showPriceMode) "Price" else "MCap",
-                            color = VigilPalette.InkPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "/",
-                            color = VigilPalette.InkMuted,
-                            fontSize = 11.sp,
-                        )
-                        Text(
-                            text = if (showPriceMode) "MCap" else "Price",
-                            color = VigilPalette.InkMuted,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
+                    Text(
+                        text = if (showPriceMode) "Price" else "MCap",
+                        color = VigilPalette.InkPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "/",
+                        color = VigilPalette.InkMuted,
+                        fontSize = 11.sp,
+                    )
+                    Text(
+                        text = if (showPriceMode) "MCap" else "Price",
+                        color = VigilPalette.InkMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
         }
@@ -673,81 +632,10 @@ fun PulseScreen(
         ) {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(bottom = 116.dp),
+                contentPadding = PaddingValues(bottom = 136.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 when {
-                    isNewsTab -> {
-                        when {
-                            state.isLoadingNews && state.newsArticles.isEmpty() -> {
-                                items(6) { NewsSkeletonRow() }
-                            }
-                            state.newsError != null && state.newsArticles.isEmpty() -> {
-                                item {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth().padding(32.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Text(
-                                            text = state.newsError,
-                                            color = VigilPalette.InkSecondary,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            textAlign = TextAlign.Center,
-                                        )
-                                        Button(
-                                            onClick = onRetryNews,
-                                            shape = RoundedCornerShape(VigilRadius.sm),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = VigilPalette.Volt,
-                                                contentColor = VigilPalette.OnVolt,
-                                            ),
-                                        ) {
-                                            Text("Retry", fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-                            state.newsArticles.isEmpty() -> {
-                                item {
-                                    EmptyMarketState(
-                                        artRes = R.drawable.art_empty_watchlist,
-                                        title = "No news stories yet",
-                                        subtitle = "Pull down to refresh the CoinGecko News feed.",
-                                        actionLabel = "Refresh",
-                                        onAction = onRetryNews,
-                                    )
-                                }
-                            }
-                            else -> {
-                                itemsIndexed(
-                                    items = state.newsArticles,
-                                    key = { idx, art -> "news_${art.id}_$idx" },
-                                ) { idx, article ->
-                                    if (idx == 0) {
-                                        NewsLeadArticle(
-                                            article = article,
-                                            onInspectTokenMint = onInspectTokenMint,
-                                        )
-                                    } else {
-                                        NewsCompactArticle(
-                                            article = article,
-                                            showRelatedChips = true,
-                                            onInspectTokenMint = onInspectTokenMint,
-                                        )
-                                    }
-                                    if (idx < state.newsArticles.lastIndex) {
-                                        HorizontalDivider(
-                                            color = VigilPalette.Hairline,
-                                            thickness = 0.5.dp,
-                                            modifier = Modifier.padding(horizontal = 16.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     (state.isLoadingRadar || activeTabState.isLoading) &&
                         filteredPools.isEmpty() &&
                         (!isStocksTab || activeTabState.stocks.isEmpty()) -> {
@@ -763,6 +651,7 @@ fun PulseScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
+                                VexMascot(mood = VexMood.OFFLINE, size = 96.dp)
                                 Text(
                                     text = activeTabState.error ?: state.radarError ?: "Markets unavailable right now.",
                                     color = VigilPalette.InkSecondary,
@@ -788,11 +677,9 @@ fun PulseScreen(
                         if (stocks.isEmpty()) {
                             item {
                                 EmptyMarketState(
-                                    artRes = R.drawable.art_empty_watchlist,
+                                    mood = VexMood.CALM,
                                     title = "No tokenized equities loaded",
-                                    subtitle = "Pull down to refresh CoinGecko market data.",
-                                    actionLabel = "Refresh",
-                                    onAction = onRefresh,
+                                    subtitle = "Pull down to check CoinGecko market data.",
                                 )
                             }
                         } else {
@@ -820,7 +707,7 @@ fun PulseScreen(
                         item {
                             if (isWatchlistTab) {
                                 EmptyMarketState(
-                                    artRes = R.drawable.art_empty_watchlist,
+                                    mood = VexMood.CALM,
                                     title = "No saved tokens yet",
                                     subtitle = "Star any token to follow its live market cap and alerts here.",
                                     actionLabel = "Explore trending",
@@ -828,7 +715,7 @@ fun PulseScreen(
                                 )
                             } else {
                                 EmptyMarketState(
-                                    artRes = R.drawable.art_empty_watchlist,
+                                    mood = VexMood.SCAN,
                                     title = "No matching tokens",
                                     subtitle = "Reset your safety filter or search by contract address.",
                                     actionLabel = "Reset filter",
@@ -866,13 +753,12 @@ fun PulseScreen(
 
                 // Infinite-scroll Pagination Footer
                 val hasActiveList = when {
-                    isNewsTab -> state.newsArticles.isNotEmpty()
                     isStocksTab -> activeTabState.stocks.isNotEmpty()
                     else -> filteredPools.isNotEmpty()
                 }
-                val isLoadingMoreNow = if (isNewsTab) state.isLoadingMoreNews else activeTabState.isLoadingMore
-                val hasMoreNow = if (isNewsTab) state.newsHasMore else activeTabState.hasMore
-                val nextPageNumber = if (isNewsTab) state.newsPage + 1 else activeTabState.page + 1
+                val isLoadingMoreNow = activeTabState.isLoadingMore
+                val hasMoreNow = activeTabState.hasMore
+                val nextPageNumber = activeTabState.page + 1
 
                 if (state.searchResults == null && !isWatchlistTab && hasActiveList) {
                     item(key = "pagination_footer") {
@@ -907,7 +793,7 @@ fun PulseScreen(
                                             .clickable { onLoadNextPage() },
                                     ) {
                                         Text(
-                                            text = if (isNewsTab) "Load more news" else "Load more tokens",
+                                            text = "Load more tokens",
                                             color = VigilPalette.InkPrimary,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -1247,11 +1133,11 @@ private fun MarketRowSkeleton() {
 
 @Composable
 private fun EmptyMarketState(
-    artRes: Int,
+    mood: VexMood = VexMood.CALM,
     title: String,
     subtitle: String,
-    actionLabel: String,
-    onAction: () -> Unit,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -1260,11 +1146,9 @@ private fun EmptyMarketState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Image(
-            painter = painterResource(artRes),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(136.dp),
+        VexMascot(
+            mood = mood,
+            size = 108.dp,
         )
         Spacer(Modifier.height(4.dp))
         Text(
@@ -1281,21 +1165,23 @@ private fun EmptyMarketState(
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(6.dp))
-        Button(
-            onClick = onAction,
-            shape = RoundedCornerShape(VigilRadius.full),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = VigilPalette.Volt,
-                contentColor = VigilPalette.OnVolt,
-            ),
-        ) {
-            Text(
-                text = actionLabel,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            )
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            Spacer(Modifier.height(6.dp))
+            Button(
+                onClick = onAction,
+                shape = RoundedCornerShape(VigilRadius.full),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VigilPalette.Volt,
+                    contentColor = VigilPalette.OnVolt,
+                ),
+            ) {
+                Text(
+                    text = actionLabel,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
         }
     }
 }

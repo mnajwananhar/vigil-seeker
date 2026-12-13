@@ -48,6 +48,9 @@ import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.ui.components.VigilMotion
 import com.vigilseeker.app.ui.components.rememberReducedMotion
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
+import com.vigilseeker.app.ui.components.VigilAmbientSurface
 import com.vigilseeker.app.ui.components.vigilPressable
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
@@ -80,7 +83,7 @@ fun OnboardingScreen(
         if (stepIndex > 0) goTo(stepIndex - 1) else onComplete()
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = VigilPalette.Canvas) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -231,20 +234,10 @@ private fun OnboardingSecurityPage() {
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Spacer(Modifier.height(6.dp))
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = VigilPalette.SurfaceLow,
-            modifier = Modifier.size(164.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(18.dp)) {
-                Image(
-                    painter = painterResource(R.drawable.seal_safety_clear),
-                    contentDescription = "Token safety check",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
+        VexMascot(
+            mood = VexMood.SCAN,
+            size = 136.dp,
+        )
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -301,20 +294,10 @@ private fun OnboardingProtectionPage() {
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Spacer(Modifier.height(6.dp))
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = VigilPalette.SurfaceLow,
-            modifier = Modifier.size(164.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(18.dp)) {
-                Image(
-                    painter = painterResource(R.drawable.art_empty_alerts),
-                    contentDescription = "Alerts and wallet tools",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
+        VexMascot(
+            mood = VexMood.SAFE,
+            size = 136.dp,
+        )
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

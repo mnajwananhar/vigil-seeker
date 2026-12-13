@@ -132,10 +132,7 @@ fun SetAlertSheet(
     val parsedThreshold = thresholdText.trim().replace(",", ".").toDoubleOrNull()
     val isPriceMode = condition == GuardCondition.PRICE_BELOW || condition == GuardCondition.PRICE_ABOVE
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas,
-    ) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()

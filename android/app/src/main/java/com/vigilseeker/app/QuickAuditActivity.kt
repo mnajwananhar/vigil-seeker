@@ -67,6 +67,8 @@ import com.vigilseeker.app.data.SecurityCheckItem
 import com.vigilseeker.app.data.SecurityCheckStatus
 import com.vigilseeker.app.data.TokenAuditResult
 import com.vigilseeker.app.data.VigilApiClient
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilSafetySealImage
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.theme.VigilFonts
@@ -256,17 +258,18 @@ private fun QuickAuditOverlayScreen(
                 shadowElevation = 14.dp,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = VigilPalette.Volt,
+                    VexMascot(
+                        mood = VexMood.SCAN,
+                        size = 34.dp,
+                        interactive = false,
+                        showShadow = false,
                     )
                     Text(
-                        text = "Checking ${PriceFormatter.shortAddress(targetMint, 6, 4)}...",
+                        text = "Scanning ${PriceFormatter.shortAddress(targetMint, 6, 4)}...",
                         color = VigilPalette.InkPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,

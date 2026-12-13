@@ -426,6 +426,8 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     private var ownGuardSeedJob: Job? = null
     private var ataCheckJob: Job? = null
     private var skrResolveJob: Job? = null
+    private var watchlistHydrationJob: Job? = null
+    private var watchlistSnapshotPools: Map<String, PoolRadarItem> = emptyMap()
 
     private fun buildSeekerConnect(cluster: String): SeekerConnect<ComponentActivity> {
         val app = getApplication<Application>()
@@ -691,6 +693,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         sellPercent: Int = 100,
     ) {
         when (openTab?.uppercase(Locale.US)) {
+            "NEWS" -> selectTab(VigilTab.NEWS)
             "SCAN" -> selectTab(VigilTab.SCAN)
             "ALERTS", "WALLET_WATCH" -> {
                 selectTab(VigilTab.ALERTS)
@@ -947,6 +950,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     fun selectTab(tab: VigilTab) {
         HapticEngine.pulseTick(getApplication())
         _uiState.update { it.copy(activeTab = tab) }
+        if (tab == VigilTab.NEWS &&
+            _uiState.value.newsArticles.isEmpty() &&
+            !_uiState.value.isLoadingNews
+        ) {
+            loadNewsFeed(loadMore = false)
+        }
         if (tab == VigilTab.SCAN && _uiState.value.fxRates.tokens.isEmpty()) {
             loadFxRates()
         }
@@ -1533,12 +1542,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             refreshWatchlistPools()
             return
         }
-        if (tab == FeedTab.NEWS) {
-            if (_uiState.value.newsArticles.isEmpty() && !_uiState.value.isLoadingNews) {
-                loadNewsFeed(loadMore = false)
-            }
-            return
-        }
         val tabState = _uiState.value.feedStates[tab]
         if (tabState == null || (tabState.items.isEmpty() && tabState.stocks.isEmpty())) {
             fetchPaginatedFeed(tab, page = 1, append = false)
@@ -1664,10 +1667,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     fun loadNextPage() {
         val tab = _uiState.value.activeFeedTab
         if (tab == FeedTab.WATCHLIST) return
-        if (tab == FeedTab.NEWS) {
-            loadNewsFeed(loadMore = true)
-            return
-        }
         val current = _uiState.value.feedStates[tab] ?: return
         if (current.isLoading || current.isLoadingMore || !current.hasMore) return
         fetchPaginatedFeed(tab, page = current.page + 1, append = true)
@@ -1771,106 +1770,115 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun refreshWatchlistPools() {
+    private fun refreshWatchlistPools(forceNetwork: Boolean = false) {
         val state = _uiState.value
         val mints = state.watchlistMints
+        if (mints.isEmpty()) {
+            _uiState.update { it.copy(watchlistPools = emptyList()) }
+            return
+        }
+
         val knownPools = buildList {
             state.feedStates.values.forEach { addAll(it.items) }
             state.searchResults?.let { addAll(it) }
             state.selectedPool?.let { add(it) }
         }.associateBy { it.tokenAddress }
 
-        val resolved = mints.mapNotNull { m ->
-            val pool = knownPools[m] ?: fallbackPoolForMajorMint(m, state.market)
-            if (pool != null && m == SOL_MINT && state.market.solMarketCapUsd > 0.0) {
-                pool.copy(name = "Solana", fdvUsd = state.market.solMarketCapUsd)
-            } else {
-                pool
+        fun resolveCurrent(snapshotMap: Map<String, PoolRadarItem>): List<PoolRadarItem> {
+            val cur = _uiState.value
+            val curKnown = buildList {
+                cur.feedStates.values.forEach { addAll(it.items) }
+                cur.searchResults?.let { addAll(it) }
+                cur.selectedPool?.let { add(it) }
+            }.associateBy { it.tokenAddress }
+            return cur.watchlistMints.mapNotNull { m ->
+                val pool = curKnown[m]
+                    ?: snapshotMap[m]
+                    ?: if (m == SOL_MINT && cur.market.solPriceUsd > 0.0) buildLiveSolWatchlistPool(cur.market) else null
+                if (pool != null && m == SOL_MINT && cur.market.solMarketCapUsd > 0.0) {
+                    pool.copy(name = "Solana", fdvUsd = cur.market.solMarketCapUsd)
+                } else {
+                    pool
+                }
             }
         }
-        _uiState.update { it.copy(watchlistPools = resolved) }
-    }
 
-    private fun fallbackPoolForMajorMint(mint: String, market: MarketOverview): PoolRadarItem? {
-        return when (mint) {
-            SOL_MINT -> PoolRadarItem(
-                id = "wl_sol",
-                poolAddress = "sol_native",
-                tokenAddress = SOL_MINT,
-                symbol = "SOL",
-                name = "Solana",
-                dexName = "Solana",
-                priceUsd = market.solPriceUsd,
-                priceChange5m = 0.0,
-                priceChange1h = 0.0,
-                priceChange24h = market.solChange24h,
-                liquidityUsd = market.solVolume24hUsd,
-                volume24hUsd = market.solVolume24hUsd,
-                fdvUsd = market.solMarketCapUsd,
-                buys1h = 0,
-                sells1h = 0,
-                poolAgeHours = 35_000.0,
-                sparkline = market.solSparkline7d,
-                riskScore = 0,
-                healthScore = 100,
-                riskLevel = RiskLevel.LOW,
-                signals = emptyList(),
-                coingeckoCoinId = "solana",
-                imageUrl = market.solImageUrl,
-            )
-            "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" -> PoolRadarItem(
-                id = "wl_jup",
-                poolAddress = "jup_spot",
-                tokenAddress = mint,
-                symbol = "JUP",
-                name = "Jupiter",
-                dexName = "Solana",
-                priceUsd = market.jupPriceUsd ?: 0.0,
-                priceChange5m = 0.0,
-                priceChange1h = 0.0,
-                priceChange24h = market.jupChange24h ?: 0.0,
-                liquidityUsd = 1_800_000.0,
-                volume24hUsd = 0.0,
-                fdvUsd = 0.0,
-                buys1h = 0,
-                sells1h = 0,
-                poolAgeHours = 18_000.0,
-                sparkline = emptyList(),
-                riskScore = 12,
-                healthScore = 88,
-                riskLevel = RiskLevel.LOW,
-                signals = emptyList(),
-                coingeckoCoinId = "jupiter-exchange-solana",
-                imageUrl = market.jupImageUrl,
-            )
-            "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3" -> PoolRadarItem(
-                id = "wl_skr",
-                poolAddress = "skr_spot",
-                tokenAddress = mint,
-                symbol = "SKR",
-                name = "Seeker",
-                dexName = "Solana",
-                priceUsd = market.skrPriceUsd ?: 0.0,
-                priceChange5m = 0.0,
-                priceChange1h = 0.0,
-                priceChange24h = market.skrChange24h ?: 0.0,
-                liquidityUsd = 950_000.0,
-                volume24hUsd = 0.0,
-                fdvUsd = 0.0,
-                buys1h = 0,
-                sells1h = 0,
-                poolAgeHours = 4_000.0,
-                sparkline = emptyList(),
-                riskScore = 15,
-                healthScore = 85,
-                riskLevel = RiskLevel.LOW,
-                signals = emptyList(),
-                coingeckoCoinId = "seeker",
-                imageUrl = market.skrImageUrl,
-            )
-            else -> null
+        _uiState.update { it.copy(watchlistPools = resolveCurrent(watchlistSnapshotPools)) }
+
+        val toHydrate = mints.filter { m ->
+            m != SOL_MINT && SolanaMath.isValidBase58Address(m) &&
+                (forceNetwork || (knownPools[m] == null && watchlistSnapshotPools[m] == null))
+        }
+        if (toHydrate.isEmpty()) return
+
+        watchlistHydrationJob?.cancel()
+        watchlistHydrationJob = viewModelScope.launch {
+            val snaps = runCatching {
+                apiClient.fetchMultiTokenSnapshots(
+                    proxyBaseUrl = _uiState.value.proxyUrl,
+                    mints = toHydrate,
+                    network = "mainnet",
+                )
+            }.getOrDefault(emptyMap())
+            if (snaps.isEmpty()) return@launch
+            val hydrated = watchlistSnapshotPools.toMutableMap()
+            snaps.forEach { (mint, snap) ->
+                hydrated[mint] = PoolRadarItem(
+                    id = "wl_$mint",
+                    poolAddress = mint,
+                    tokenAddress = mint,
+                    symbol = snap.symbol ?: mint.take(4).uppercase(),
+                    name = snap.name ?: snap.symbol ?: PriceFormatter.shortAddress(mint, 4, 4),
+                    dexName = "Solana",
+                    priceUsd = snap.priceUsd,
+                    priceChange5m = 0.0,
+                    priceChange1h = 0.0,
+                    priceChange24h = snap.priceChange24h,
+                    liquidityUsd = snap.liquidityUsd,
+                    volume24hUsd = snap.volume24hUsd,
+                    fdvUsd = snap.fdvUsd,
+                    buys1h = 0,
+                    sells1h = 0,
+                    poolAgeHours = null,
+                    sparkline = emptyList(),
+                    riskScore = snap.riskScore,
+                    healthScore = snap.healthScore,
+                    riskLevel = snap.riskLevel,
+                    signals = emptyList(),
+                    imageUrl = snap.imageUrl,
+                )
+            }
+            watchlistSnapshotPools = hydrated
+            _uiState.update { it.copy(watchlistPools = resolveCurrent(watchlistSnapshotPools)) }
         }
     }
+
+    private fun buildLiveSolWatchlistPool(market: MarketOverview): PoolRadarItem =
+        PoolRadarItem(
+            id = "wl_sol",
+            poolAddress = "sol_native",
+            tokenAddress = SOL_MINT,
+            symbol = "SOL",
+            name = "Solana",
+            dexName = "Solana",
+            priceUsd = market.solPriceUsd,
+            priceChange5m = 0.0,
+            priceChange1h = 0.0,
+            priceChange24h = market.solChange24h,
+            liquidityUsd = market.solVolume24hUsd,
+            volume24hUsd = market.solVolume24hUsd,
+            fdvUsd = market.solMarketCapUsd,
+            buys1h = 0,
+            sells1h = 0,
+            poolAgeHours = null,
+            sparkline = market.solSparkline7d,
+            riskScore = 0,
+            healthScore = 100,
+            riskLevel = RiskLevel.LOW,
+            signals = emptyList(),
+            coingeckoCoinId = "solana",
+            imageUrl = market.solImageUrl,
+        )
 
     private fun syncSubscribedMints() {
         val state = _uiState.value
@@ -2003,16 +2011,17 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                             dataSourceMode = bundle.sourceMode,
                         )
                     }
-                    refreshWatchlistPools()
+                    refreshWatchlistPools(forceNetwork = fromPull)
                     syncSubscribedMints()
                     VigilHomeWidgetProvider.updateFromApp(getApplication(), bundle.market, bundle.pools)
                     evaluateGuards(bundle.market, bundle.pools)
                     evaluateExitPlans(bundle.pools)
-                    val activeTab = _uiState.value.activeFeedTab
-                    if (activeTab == FeedTab.NEWS) {
+                    val activeFeed = _uiState.value.activeFeedTab
+                    if (_uiState.value.activeTab == VigilTab.NEWS) {
                         loadNewsFeed(loadMore = false)
-                    } else if (activeTab == FeedTab.TOP_VOLUME || activeTab == FeedTab.NEW_POOLS || activeTab == FeedTab.STOCKS) {
-                        fetchPaginatedFeed(activeTab, page = 1, append = false)
+                    }
+                    if (activeFeed == FeedTab.TOP_VOLUME || activeFeed == FeedTab.NEW_POOLS || activeFeed == FeedTab.STOCKS) {
+                        fetchPaginatedFeed(activeFeed, page = 1, append = false)
                     }
                 }
                 .onFailure { err ->
@@ -3569,7 +3578,8 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 cleanupActiveSection = defaultTab,
             )
         }
-        if (report == null && !state.isScanningCleanup) {
+        val isStale = report == null || (System.currentTimeMillis() - report.scannedAtMs > 20_000L)
+        if (isStale && !state.isScanningCleanup) {
             scanOwnWalletCleanup(state.walletAddress)
         }
     }
@@ -4408,69 +4418,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-        }
-    }
-
-    fun signSeekerPassVerification(host: ComponentActivity) = host.lifecycleScope.launch {
-        val address = _uiState.value.walletAddress
-        if (address == null) {
-            connectWallet(host)
-            return@launch
-        }
-        _uiState.update { it.copy(isWalletBusy = true) }
-        val now = java.time.Instant.now()
-        val cluster = _uiState.value.solanaCluster
-        val siwsPayload = SeekerSignInPayload(
-            domain = "vigil-coingecko-proxy.mnajwananhardej.workers.dev",
-            address = address,
-            statement = "Verify wallet ownership for VIGIL Seeker Pass",
-            uri = VigilApiClient.DEFAULT_PROXY_URL,
-            version = "1",
-            chainId = if (cluster == "mainnet") "solana:mainnet" else "solana:devnet",
-            nonce = java.util.UUID.randomUUID().toString().replace("-", "").take(16),
-            issuedAt = now.toString(),
-            expirationTime = now.plusSeconds(300L).toString(),
-        )
-        UnifiedClusterAuthorizationCache.clearRejectedAccountMismatch()
-        try {
-            val result = seekerConnect.signIn(host, siwsPayload)
-            if (!result.address.equals(address, ignoreCase = false)) {
-                store.clearClusterAuthCache(getApplication(), cluster)
-                seekerConnect.restore()
-                showSnackbar(
-                    "Wallet app signed with ${PriceFormatter.shortAddress(result.address, 4, 4)}. Switch to ${PriceFormatter.shortAddress(address, 4, 4)} or reconnect in Settings.",
-                    isError = true,
-                )
-                return@launch
-            }
-            val sigBase58 = Base58.encodeToString(result.signature)
-            HapticEngine.pulseConfirm(getApplication())
-            prependActivityReceipt(
-                ActivityReceipt(
-                    id = "pass_${System.currentTimeMillis()}",
-                    type = "PASS_VERIFY",
-                    title = "Verified Seeker Pass ownership",
-                    subtitle = _uiState.value.walletSkrDomain ?: PriceFormatter.shortAddress(result.address, 6, 4),
-                    amountSummary = "Sign-In With Solana verified",
-                    feeSummary = "0 SOL",
-                    signatureBase58 = sigBase58,
-                    explorerUrl = null,
-                    cluster = cluster,
-                    status = "Signed",
-                    timestampMs = System.currentTimeMillis(),
-                    walletAddress = address,
-                ),
-            )
-            showSnackbar("Wallet ownership verified with Sign-In With Solana")
-            refreshWalletState(address)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: SeekerConnectException) {
-            handleSeekerException(e, isTransaction = false)
-        } catch (e: Exception) {
-            showSnackbar("Verification failed", isError = true)
-        } finally {
-            _uiState.update { it.copy(isWalletBusy = false) }
         }
     }
 
@@ -5336,19 +5283,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             showSnackbar("Enable Notifications in Android Settings", isError = true)
         }
-    }
-
-    fun updateProxyUrl(url: String) {
-        val clean = url.trim().trimEnd('/')
-        if (!clean.startsWith("https://")) {
-            showSnackbar("Proxy URL must start with https://", isError = true)
-            return
-        }
-        store.saveProxyUrl(clean)
-        priceStream.setProxyUrl(clean)
-        _uiState.update { it.copy(proxyUrl = clean) }
-        showSnackbar("Proxy endpoint updated")
-        refreshRadar(fromPull = false)
     }
 
     fun findKnownPriceForMint(mint: String): Double? {

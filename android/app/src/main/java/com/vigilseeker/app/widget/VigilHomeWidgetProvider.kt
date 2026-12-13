@@ -615,21 +615,10 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-            val refreshIntent = Intent(context, VigilHomeWidgetProvider::class.java).apply {
-                action = ACTION_REFRESH
-            }
-            val refreshPi = PendingIntent.getBroadcast(
-                context,
-                101,
-                refreshIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-
             views.setOnClickPendingIntent(R.id.widget_root, mainPi)
             views.setOnClickPendingIntent(R.id.widget_header_tap, mainPi)
             views.setOnClickPendingIntent(R.id.widget_portfolio_hero, mainPi)
             views.setOnClickPendingIntent(R.id.widget_edit_btn, editPi)
-            views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
         }
 
         private fun formatUpdatedTime(tsMs: Long): String {

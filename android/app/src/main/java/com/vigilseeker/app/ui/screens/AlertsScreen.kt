@@ -70,6 +70,8 @@ import com.vigilseeker.app.data.GuardCondition
 import com.vigilseeker.app.data.LivePriceTick
 import com.vigilseeker.app.data.WatchedWallet
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
+import com.vigilseeker.app.ui.components.VexMascot
+import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilEditorialTabs
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.vigilPressable
@@ -195,9 +197,7 @@ fun AlertsScreen(
     PullToRefreshBox(
         isRefreshing = state.isCheckingAlertsNow,
         onRefresh = onRunCheckNow,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VigilPalette.Canvas),
+        modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -650,11 +650,9 @@ fun AlertsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Image(
-                            painter = painterResource(R.drawable.art_empty_alerts),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(148.dp),
+                        VexMascot(
+                            mood = VexMood.CALM,
+                            size = 112.dp,
                         )
                         Text(
                             text = "No alerts yet",

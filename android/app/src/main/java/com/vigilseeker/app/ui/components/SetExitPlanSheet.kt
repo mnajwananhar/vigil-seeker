@@ -172,10 +172,7 @@ fun SetExitPlanSheet(
         parsedEntryPrice > 0.0 &&
         hasAnyRule
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = VigilPalette.Canvas,
-    ) {
+    VigilAmbientSurface {
         Column(
             modifier = Modifier
                 .fillMaxSize()

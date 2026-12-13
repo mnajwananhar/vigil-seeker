@@ -14,10 +14,12 @@ import androidx.compose.ui.graphics.Color
 object VigilPalette {
     // Warm Matte Carbon OLED Ground & Borderless Tonal Elevation Ladder
     val Canvas = Color(0xFF0B0A09)
-    val SurfaceLow = Color(0xFF141311)
-    val SurfaceMid = Color(0xFF1C1A18)
-    val SurfaceHigh = Color(0xFF252320)
-    val SurfaceElevated = Color(0xFF302D29)
+    val CanvasWarmTop = Color(0xFF28130B)     // MoonPay-style warm ember-espresso crown
+    val CanvasWarmMid = Color(0xFF160E0A)     // Smooth toasted umber transition
+    val SurfaceLow = Color(0xE6161311)        // Translucent matte carbon absorbing subtle warm wash
+    val SurfaceMid = Color(0xF01E1B18)
+    val SurfaceHigh = Color(0xFF272420)
+    val SurfaceElevated = Color(0xFF322E2A)
 
     // Warm Carbon Hairlines & Interactive Outlines (used sparingly)
     val Hairline = Color(0xFF262421)
