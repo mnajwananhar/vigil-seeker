@@ -12,10 +12,17 @@ import {
   fetchWalletPnl,
   searchSolanaPools,
 } from "./coingecko.js";
+import {
+  buildDevnetSwapTx,
+  fetchDevnetSwapQuote,
+  requestDevnetSolFaucet,
+  resolveDevnetMirrorMints,
+} from "./devnetDex.js";
 import { buildJupiterSwapTx, fetchJupiterQuote, simulateRoundTrip } from "./jupiter.js";
 import { VIGIL_FAVICON_PNG_BASE64 } from "./favicon.js";
 import { assessPoolRisk } from "./riskEngine.js";
 import { setRuntimeEnv } from "./runtimeEnv.js";
+import { fetchJupiterTokensV2Meta } from "./securityClients.js";
 import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
 import {
   SGT_GROUP_ADDRESS,
@@ -23,6 +30,8 @@ import {
   scanWalletPortfolioXray,
   verifySeekerGenesisToken,
 } from "./solanaRpc.js";
+import type { WatchedWalletQuery } from "./types.js";
+import { fetchWalletWatchFeed } from "./walletWatch.js";
 import { handleLivePriceWebSocket } from "./wsRelay.js";
 
 export interface WorkerEnv {
@@ -245,40 +254,83 @@ export default {
         );
       }
 
-      if (path === "/api/v1/swap/quote" && request.method === "GET") {
+      if (
+        (path === "/api/v1/swap/quote" || path === "/api/v1/devnet/swap/quote") &&
+        request.method === "GET"
+      ) {
         const inputMint = (url.searchParams.get("inputMint") ?? "So11111111111111111111111111111111111111112").trim();
         const outputMint = (url.searchParams.get("outputMint") ?? "").trim();
         const amount = (url.searchParams.get("amount") ?? "100000000").trim();
         const slippageBps = Math.min(1500, Math.max(10, Number(url.searchParams.get("slippageBps") ?? 50)));
+        const isDevnetQuote =
+          path === "/api/v1/devnet/swap/quote" ||
+          (url.searchParams.get("cluster") ?? "").toLowerCase() === "devnet";
         if (!BASE58_ADDR.test(inputMint) || !BASE58_ADDR.test(outputMint)) {
           return jsonResponse({ error: "Invalid inputMint or outputMint" }, 400);
         }
         if (!/^\d+$/.test(amount) || Number(amount) <= 0) {
           return jsonResponse({ error: "Invalid lamport amount" }, 400);
         }
-        const quote = await fetchJupiterQuote({
-          inputMint,
-          outputMint,
-          amountLamports: amount,
-          slippageBps,
-        });
+        const quote = isDevnetQuote
+          ? await fetchDevnetSwapQuote({
+              inputMint,
+              outputMint,
+              amountRaw: amount,
+              slippageBps,
+            })
+          : await fetchJupiterQuote({
+              inputMint,
+              outputMint,
+              amountLamports: amount,
+              slippageBps,
+            });
         return jsonResponse(quote, 200, 0);
       }
 
-      if (path === "/api/v1/swap/build" && request.method === "POST") {
+      if (
+        (path === "/api/v1/swap/build" || path === "/api/v1/devnet/swap/build") &&
+        request.method === "POST"
+      ) {
         const body = (await request.json().catch(() => null)) as {
           quoteResponse?: Record<string, unknown>;
           userPublicKey?: string;
+          cluster?: string;
+          clientDevnetState?: {
+            recentBlockhash: string;
+            lastValidBlockHeight?: number;
+            mintExists?: boolean;
+            vaultLamports?: string;
+          };
         } | null;
         const userPublicKey = (body?.userPublicKey ?? "").trim();
         if (!body?.quoteResponse || !BASE58_ADDR.test(userPublicKey)) {
           return jsonResponse({ error: "Missing quoteResponse or valid userPublicKey" }, 400);
         }
-        const built = await buildJupiterSwapTx({
-          quoteResponse: body.quoteResponse,
-          userPublicKey,
-        });
+        const isDevnetBuild =
+          path === "/api/v1/devnet/swap/build" ||
+          body.cluster === "devnet" ||
+          body.quoteResponse.cluster === "devnet";
+        const built = isDevnetBuild
+          ? await buildDevnetSwapTx({
+              quoteResponse: body.quoteResponse,
+              userPublicKey,
+              clientDevnetState: body.clientDevnetState,
+            })
+          : await buildJupiterSwapTx({
+              quoteResponse: body.quoteResponse,
+              userPublicKey,
+            });
         return jsonResponse(built, 200, 0);
+      }
+
+      if (path === "/api/v1/devnet/faucet" && request.method === "POST") {
+        const body = (await request.json().catch(() => null)) as { address?: string } | null;
+        const recipient = (body?.address ?? "").trim();
+        if (!BASE58_ADDR.test(recipient)) {
+          return jsonResponse({ error: "Provide a valid Solana wallet address" }, 400);
+        }
+        const drip = await requestDevnetSolFaucet(recipient);
+        return jsonResponse(drip, 200, 0);
       }
 
       if (path === "/api/v1/fx") {
@@ -331,47 +383,94 @@ export default {
         if (mints.length === 0) {
           return jsonResponse({ error: "Provide 1..30 comma-separated Solana mint addresses" }, 400);
         }
-        const [metricsMap, liveBatch] = await Promise.all([
-          fetchMultiTokenMetrics(mints),
-          fetchBatchLivePrices(mints).catch(() => ({ prices: {} as Record<string, { priceUsd: number; change24h: number | null }> })),
+        const isDevnetReq = (url.searchParams.get("network") ?? "").toLowerCase() === "devnet";
+        const mirrorMap = isDevnetReq
+          ? await resolveDevnetMirrorMints(mints).catch(() => new Map())
+          : new Map();
+        const lookupMints = Array.from(
+          new Set(mints.map((m) => mirrorMap.get(m)?.mainnetMint ?? m))
+        );
+        const [metricsMap, liveBatch, jupV2Map, solOverview] = await Promise.all([
+          fetchMultiTokenMetrics(lookupMints),
+          fetchBatchLivePrices(lookupMints).catch(() => ({
+            prices: {} as Record<string, { priceUsd: number; change24h: number | null }>,
+          })),
+          fetchJupiterTokensV2Meta(lookupMints).catch(() => new Map()),
+          lookupMints.includes("So11111111111111111111111111111111111111112")
+            ? fetchMarketOverview().catch(() => null)
+            : Promise.resolve(null),
         ]);
         const liveMap = liveBatch.prices ?? {};
-        const tokens = Array.from(metricsMap.entries()).map(([mint, m]) => {
-          const live = liveMap[mint];
-          const priceUsd = live && Number.isFinite(live.priceUsd) && live.priceUsd > 0 ? live.priceUsd : m.priceUsd;
-          const priceChange24h =
-            live && typeof live.change24h === "number" && Number.isFinite(live.change24h)
-              ? live.change24h
-              : 0;
-          const assessment = assessPoolRisk({
-            tokenAddress: mint,
-            symbol: m.symbol,
-            liquidityUsd: m.liquidityUsd,
-            volume24hUsd: m.volume24hUsd,
-            fdvUsd: m.fdvUsd,
-            priceChange5m: 0,
-            priceChange1h: 0,
-            priceChange24h,
-            buys1h: 0,
-            sells1h: 0,
-            poolAgeHours: null,
-            hasCoingeckoId: Boolean(m.coingeckoCoinId),
-          });
-          return {
-            mint,
-            symbol: m.symbol,
-            name: m.name,
-            imageUrl: m.imageUrl,
-            priceUsd,
-            priceChange24h,
-            liquidityUsd: m.liquidityUsd,
-            volume24hUsd: m.volume24hUsd,
-            fdvUsd: m.fdvUsd,
-            riskScore: assessment.riskScore,
-            healthScore: assessment.healthScore,
-            riskLevel: assessment.riskLevel,
-          };
-        });
+        const tokens = mints
+          .map((requestedMint) => {
+            const canonicalMint = mirrorMap.get(requestedMint)?.mainnetMint ?? requestedMint;
+            if (
+              canonicalMint === "So11111111111111111111111111111111111111112" &&
+              solOverview?.data
+            ) {
+              return {
+                mint: requestedMint,
+                canonicalMint,
+                symbol: "SOL",
+                name: "Solana",
+                imageUrl:
+                  solOverview.data.solImageUrl ??
+                  "https://coin-images.coingecko.com/coins/images/4128/large/solana.png",
+                priceUsd: solOverview.data.solPriceUsd,
+                priceChange24h: solOverview.data.solChange24h,
+                liquidityUsd: solOverview.data.solVolume24hUsd,
+                volume24hUsd: solOverview.data.solVolume24hUsd,
+                fdvUsd: solOverview.data.solMarketCapUsd,
+                riskScore: 0,
+                healthScore: 100,
+                riskLevel: "LOW",
+              };
+            }
+            const m = metricsMap.get(canonicalMint);
+            const jupMeta = jupV2Map.get(canonicalMint) ?? null;
+            if (!m && !jupMeta) return null;
+            const live = liveMap[canonicalMint];
+            const priceUsd =
+              live && Number.isFinite(live.priceUsd) && live.priceUsd > 0
+                ? live.priceUsd
+                : m?.priceUsd ?? 0;
+            const priceChange24h =
+              live && typeof live.change24h === "number" && Number.isFinite(live.change24h)
+                ? live.change24h
+                : 0;
+            const assessment = assessPoolRisk({
+              tokenAddress: canonicalMint,
+              symbol: m?.symbol ?? jupMeta?.symbol,
+              priceUsd,
+              liquidityUsd: m?.liquidityUsd ?? jupMeta?.jupLiquidityUsd ?? 0,
+              volume24hUsd: m?.volume24hUsd ?? 0,
+              fdvUsd: m?.fdvUsd ?? jupMeta?.jupMcapUsd ?? 0,
+              priceChange5m: 0,
+              priceChange1h: 0,
+              priceChange24h,
+              buys1h: 0,
+              sells1h: 0,
+              poolAgeHours: null,
+              hasCoingeckoId: Boolean(m?.coingeckoCoinId),
+              jupMeta,
+            });
+            return {
+              mint: requestedMint,
+              canonicalMint,
+              symbol: m?.symbol ?? jupMeta?.symbol ?? canonicalMint.slice(0, 4),
+              name: m?.name ?? jupMeta?.name ?? canonicalMint,
+              imageUrl: m?.imageUrl ?? jupMeta?.iconUrl ?? null,
+              priceUsd,
+              priceChange24h,
+              liquidityUsd: assessment.effectiveLiquidityUsd,
+              volume24hUsd: m?.volume24hUsd ?? 0,
+              fdvUsd: m?.fdvUsd ?? jupMeta?.jupMcapUsd ?? 0,
+              riskScore: assessment.riskScore,
+              healthScore: assessment.healthScore,
+              riskLevel: assessment.riskLevel,
+            };
+          })
+          .filter((t): t is NonNullable<typeof t> => t !== null);
         return jsonResponse(
           {
             tokens,
@@ -449,6 +548,24 @@ export default {
         const before = url.searchParams.get("before")?.trim() || null;
         const history = await fetchWalletHistory(address, network, limit, before);
         return jsonResponse(history, 200, 12);
+      }
+
+      if (path === "/api/v1/wallets/watch-feed" && request.method === "POST") {
+        const body = (await request.json().catch(() => null)) as {
+          wallets?: WatchedWalletQuery[];
+          network?: string;
+          limitPerWallet?: number;
+        } | null;
+        if (!body || !Array.isArray(body.wallets)) {
+          return jsonResponse({ error: "Provide a wallets array in POST body" }, 400);
+        }
+        const network = body.network === "devnet" ? "devnet" : "mainnet";
+        const feed = await fetchWalletWatchFeed({
+          wallets: body.wallets,
+          network,
+          limitPerWallet: body.limitPerWallet,
+        });
+        return jsonResponse(feed, 200, 0);
       }
 
       return jsonResponse({ error: "Not found" }, 404);

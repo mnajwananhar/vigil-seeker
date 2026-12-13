@@ -406,3 +406,70 @@ export interface WalletHistoryResponse {
   fetchedAt: string;
   attribution: string;
 }
+
+export type WalletWatchMode = "SWAPS_ONLY" | "ALL_MOVES";
+
+export type WatchedActionKind = "BUY" | "SELL" | "OUTFLOW" | "INFLOW";
+
+export type WatchedSafetyVerdict = "CLEAR" | "CAUTION" | "RISKY" | "HONEYPOT";
+
+export interface WatchedWalletQuery {
+  address: string;
+  label?: string | null;
+  mode?: WalletWatchMode;
+  minUsd?: number;
+  isOwnWallet?: boolean;
+}
+
+export interface WatchedTokenSafety {
+  mint: string;
+  symbol: string;
+  verdict: WatchedSafetyVerdict;
+  riskLevel: RiskLevel;
+  riskScore: number;
+  liquidityUsd: number;
+  marketCapUsd: number;
+  canSell: boolean;
+  roundTripLossPct: number | null;
+  summary: string;
+}
+
+export interface WatchedWalletEvent {
+  id: string;
+  signature: string;
+  blockTimeMs: number;
+  walletAddress: string;
+  walletLabel: string | null;
+  isOwnWallet: boolean;
+  actionKind: WatchedActionKind;
+  headline: string;
+  detailLine: string;
+  targetMint: string;
+  targetSymbol: string;
+  targetImageUrl: string | null;
+  targetAmount: number;
+  quoteMint: string | null;
+  quoteSymbol: string | null;
+  quoteAmount: number | null;
+  usdValue: number | null;
+  protocol: string | null;
+  counterparty: string | null;
+  explorerUrl: string;
+  safety: WatchedTokenSafety | null;
+  allowQuickBuy: boolean;
+}
+
+export interface WatchedWalletCursor {
+  address: string;
+  latestSignature: string | null;
+  latestBlockTimeMs: number;
+  eventCount: number;
+}
+
+export interface WalletWatchFeedResponse {
+  network: "mainnet" | "devnet";
+  cursors: WatchedWalletCursor[];
+  events: WatchedWalletEvent[];
+  fetchedAt: string;
+  attribution: string;
+}

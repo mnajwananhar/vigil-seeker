@@ -11,6 +11,11 @@ import {
   fetchTokenizedStocks,
   searchSolanaPools,
 } from "./coingecko.js";
+import {
+  buildDevnetSwapTx,
+  fetchDevnetSwapQuote,
+  requestDevnetSolFaucet,
+} from "./devnetDex.js";
 import { buildJupiterSwapTx, fetchJupiterQuote } from "./jupiter.js";
 import { assessPoolRisk } from "./riskEngine.js";
 import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
@@ -19,6 +24,8 @@ import {
   scanWalletPortfolioXray,
   verifySeekerGenesisToken,
 } from "./solanaRpc.js";
+import type { WatchedWalletQuery } from "./types.js";
+import { fetchWalletWatchFeed } from "./walletWatch.js";
 
 const app = express();
 app.use(cors());
@@ -117,35 +124,61 @@ app.get("/api/v1/feed", async (req, res) => {
   }
 });
 
-app.get("/api/v1/swap/quote", async (req, res) => {
+app.get(["/api/v1/swap/quote", "/api/v1/devnet/swap/quote"], async (req, res) => {
   const inputMint = String(req.query.inputMint ?? "So11111111111111111111111111111111111111112").trim();
   const outputMint = String(req.query.outputMint ?? "").trim();
   const amount = String(req.query.amount ?? "100000000").trim();
-  const slippageBps = Math.min(1000, Math.max(10, Number(req.query.slippageBps ?? 50)));
+  const slippageBps = Math.min(1500, Math.max(10, Number(req.query.slippageBps ?? 50)));
+  const isDevnet =
+    req.path === "/api/v1/devnet/swap/quote" ||
+    String(req.query.cluster ?? "").toLowerCase() === "devnet";
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(inputMint) || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(outputMint)) {
     res.status(400).json({ error: "Invalid mint address" });
     return;
   }
   try {
-    const quote = await fetchJupiterQuote({ inputMint, outputMint, amountLamports: amount, slippageBps });
+    const quote = isDevnet
+      ? await fetchDevnetSwapQuote({ inputMint, outputMint, amountRaw: amount, slippageBps })
+      : await fetchJupiterQuote({ inputMint, outputMint, amountLamports: amount, slippageBps });
     res.json(quote);
   } catch (err) {
-    res.status(502).json({ error: "Failed to fetch Jupiter quote", detail: err instanceof Error ? err.message : String(err) });
+    res.status(502).json({ error: "Failed to fetch swap quote", detail: err instanceof Error ? err.message : String(err) });
   }
 });
 
-app.post("/api/v1/swap/build", async (req, res) => {
+app.post(["/api/v1/swap/build", "/api/v1/devnet/swap/build"], async (req, res) => {
   const quoteResponse = req.body?.quoteResponse as Record<string, unknown> | undefined;
   const userPublicKey = String(req.body?.userPublicKey ?? "").trim();
+  const clientDevnetState = req.body?.clientDevnetState;
+  const isDevnet =
+    req.path === "/api/v1/devnet/swap/build" ||
+    req.body?.cluster === "devnet" ||
+    quoteResponse?.cluster === "devnet";
   if (!quoteResponse || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(userPublicKey)) {
     res.status(400).json({ error: "Missing quoteResponse or valid userPublicKey" });
     return;
   }
   try {
-    const built = await buildJupiterSwapTx({ quoteResponse, userPublicKey });
+    const built = isDevnet
+      ? await buildDevnetSwapTx({ quoteResponse, userPublicKey, clientDevnetState })
+      : await buildJupiterSwapTx({ quoteResponse, userPublicKey });
     res.json(built);
   } catch (err) {
-    res.status(502).json({ error: "Failed to build Jupiter swap tx", detail: err instanceof Error ? err.message : String(err) });
+    res.status(502).json({ error: "Failed to build swap tx", detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post("/api/v1/devnet/faucet", async (req, res) => {
+  const recipient = String(req.body?.address ?? "").trim();
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(recipient)) {
+    res.status(400).json({ error: "Provide a valid Solana wallet address" });
+    return;
+  }
+  try {
+    const drip = await requestDevnetSolFaucet(recipient);
+    res.json(drip);
+  } catch (err) {
+    res.status(502).json({ error: "Devnet faucet failed", detail: err instanceof Error ? err.message : String(err) });
   }
 });
 
@@ -314,6 +347,28 @@ app.get("/api/v1/wallet/:address/xray", async (req, res) => {
   } catch (err) {
     res.status(502).json({
       error: "Failed to scan Solana wallet portfolio",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+app.post("/api/v1/wallets/watch-feed", async (req, res) => {
+  const wallets = req.body?.wallets as WatchedWalletQuery[] | undefined;
+  if (!Array.isArray(wallets)) {
+    res.status(400).json({ error: "Provide a wallets array in POST body" });
+    return;
+  }
+  const network = req.body?.network === "devnet" ? "devnet" : "mainnet";
+  try {
+    const feed = await fetchWalletWatchFeed({
+      wallets,
+      network,
+      limitPerWallet: req.body?.limitPerWallet,
+    });
+    res.json(feed);
+  } catch (err) {
+    res.status(502).json({
+      error: "Failed to load wallet watch feed",
       detail: err instanceof Error ? err.message : String(err),
     });
   }

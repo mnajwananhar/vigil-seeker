@@ -1,3 +1,8 @@
+import {
+  isCustodialOrProtocolManagedAsset,
+  resolveEffectiveLiquidity,
+  resolveSolanaAssetArchetype,
+} from "./riskEngine.js";
 import type {
   RoundTripSimResult,
   SecurityCheckItem,
@@ -8,6 +13,147 @@ import type {
 
 const UA = "VIGIL-Seeker-Proxy/6.0";
 const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const BASE58_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+export interface JupiterTokenV2Meta {
+  mint: string;
+  symbol: string;
+  name: string;
+  iconUrl: string | null;
+  isVerified: boolean;
+  isStrict: boolean;
+  isStable: boolean;
+  isLst: boolean;
+  isMajor: boolean;
+  tags: string[];
+  organicScore: number;
+  organicScoreLabel: "high" | "medium" | "low";
+  jupLiquidityUsd: number | null;
+  jupMcapUsd: number | null;
+  holderCount: number | null;
+  isSus: boolean;
+  topHoldersPct: number | null;
+  devBalancePct: number | null;
+  devMints: number | null;
+  mintAuthorityDisabled: boolean | null;
+  freezeAuthorityDisabled: boolean | null;
+}
+
+const jupTokenV2Cache = new Map<string, { expiresAt: number; value: JupiterTokenV2Meta | null }>();
+const JUP_V2_CACHE_TTL_MS = 3 * 60_000;
+
+/**
+ * Batched Jupiter Tokens API v2 metadata & verification lookup (up to 100 mints, ~120ms).
+ * Provides ecosystem-authoritative verification tags (`verified`, `strict`, `stable`, `lst`, `major`),
+ * quote-side executable liquidity (defeating single-sided CLMM $99M paper-reserve spoofs),
+ * organic activity scores, holder counts, and serial-deployer audit telemetry.
+ */
+export async function fetchJupiterTokensV2Meta(
+  mints: string[]
+): Promise<Map<string, JupiterTokenV2Meta>> {
+  const out = new Map<string, JupiterTokenV2Meta>();
+  const unique = Array.from(new Set(mints.map((m) => m.trim()).filter((m) => BASE58_MINT_RE.test(m)))).slice(
+    0,
+    100
+  );
+  if (unique.length === 0) return out;
+
+  const now = Date.now();
+  const missing: string[] = [];
+  for (const mint of unique) {
+    const hit = jupTokenV2Cache.get(mint);
+    if (hit && hit.expiresAt > now) {
+      if (hit.value) out.set(mint, hit.value);
+    } else {
+      missing.push(mint);
+    }
+  }
+
+  for (let offset = 0; offset < missing.length; offset += 45) {
+    const batch = missing.slice(offset, offset + 45);
+    try {
+      const res = await fetch(
+        `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(batch.join(","))}`,
+        {
+          headers: { Accept: "application/json", "User-Agent": UA },
+          signal: AbortSignal.timeout(4_500),
+        }
+      );
+      if (!res.ok) continue;
+      const rows = (await res.json()) as Array<Record<string, any>>;
+      if (!Array.isArray(rows)) continue;
+
+      const foundInBatch = new Set<string>();
+      for (const row of rows) {
+        const id = typeof row?.id === "string" ? row.id.trim() : "";
+        if (!id || !batch.includes(id)) continue;
+        const tags: string[] = Array.isArray(row.tags)
+          ? row.tags.map((t: unknown) => String(t).toLowerCase())
+          : [];
+        const isVerified =
+          Boolean(row.isVerified) || tags.includes("verified") || tags.includes("strict");
+        const isStrict = tags.includes("strict");
+        const isStable = tags.includes("stable");
+        const isLst = tags.includes("lst") || tags.includes("original-lst");
+        const isMajor = tags.includes("major");
+        const orgRaw = Number(row.organicScore);
+        const organicScore = Number.isFinite(orgRaw) ? Math.max(0, orgRaw) : 0;
+        const orgLabelRaw = String(row.organicScoreLabel ?? "").toLowerCase();
+        const organicScoreLabel: "high" | "medium" | "low" =
+          orgLabelRaw === "high" ? "high" : orgLabelRaw === "medium" ? "medium" : "low";
+        const liqNum = Number(row.liquidity);
+        const mcapNum = Number(row.mcap ?? row.fdv);
+        const holdersNum = Number(row.holderCount);
+        const audit = row.audit && typeof row.audit === "object" ? row.audit : null;
+        const topHoldersNum = Number(audit?.topHoldersPercentage);
+        const devBalNum = Number(audit?.devBalancePercentage);
+        const devMintsNum = Number(audit?.devMints);
+
+        const parsed: JupiterTokenV2Meta = {
+          mint: id,
+          symbol: String(row.symbol ?? id.slice(0, 4)),
+          name: String(row.name ?? row.symbol ?? id),
+          iconUrl: typeof row.icon === "string" && row.icon.startsWith("http") ? row.icon : null,
+          isVerified,
+          isStrict,
+          isStable,
+          isLst,
+          isMajor,
+          tags,
+          organicScore,
+          organicScoreLabel,
+          jupLiquidityUsd: Number.isFinite(liqNum) && liqNum >= 0 ? liqNum : null,
+          jupMcapUsd: Number.isFinite(mcapNum) && mcapNum >= 0 ? mcapNum : null,
+          holderCount: Number.isFinite(holdersNum) && holdersNum >= 0 ? Math.round(holdersNum) : null,
+          isSus: Boolean(audit?.isSus),
+          topHoldersPct:
+            Number.isFinite(topHoldersNum) && topHoldersNum >= 0 ? topHoldersNum : null,
+          devBalancePct: Number.isFinite(devBalNum) && devBalNum >= 0 ? devBalNum : null,
+          devMints: Number.isFinite(devMintsNum) && devMintsNum >= 0 ? Math.round(devMintsNum) : null,
+          mintAuthorityDisabled:
+            typeof audit?.mintAuthorityDisabled === "boolean" ? audit.mintAuthorityDisabled : null,
+          freezeAuthorityDisabled:
+            typeof audit?.freezeAuthorityDisabled === "boolean"
+              ? audit.freezeAuthorityDisabled
+              : null,
+        };
+        foundInBatch.add(id);
+        jupTokenV2Cache.set(id, { expiresAt: now + JUP_V2_CACHE_TTL_MS, value: parsed });
+        out.set(id, parsed);
+      }
+
+      for (const mint of batch) {
+        if (!foundInBatch.has(mint)) {
+          jupTokenV2Cache.set(mint, { expiresAt: now + 60_000, value: null });
+        }
+      }
+    } catch {
+      // Non-fatal: downstream risk engine falls back cleanly to CoinGecko + RugCheck + Shield
+    }
+  }
+
+  return out;
+}
 
 export interface RugCheckSummary {
   tokenProgram: string | null;
@@ -276,11 +422,21 @@ export interface SecurityFusionInput {
   roundTrip: RoundTripSimResult | null;
   isCanonical: boolean;
   rwaIssuerName?: string | null;
+  hasCoingeckoId?: boolean;
+  jupMeta?: JupiterTokenV2Meta | null;
 }
+
+const REGULATED_AUTHORITY_SHIELD_TYPES = new Set([
+  "HAS_MINT_AUTHORITY",
+  "HAS_FREEZE_AUTHORITY",
+  "HAS_PERMANENT_DELEGATE",
+  "MUTABLE_TRANSFER_FEES",
+  "LOW_ORGANIC_ACTIVITY",
+]);
 
 /**
  * Produces transparent, plain-English, source-attributed security checks combining
- * CoinGecko Pro + RugCheck.xyz + Jupiter Shield + Jupiter Round-Trip Exit Sim.
+ * CoinGecko Pro + Jupiter Tokens v2 + RugCheck.xyz + Jupiter Shield + Jupiter Round-Trip Exit Sim.
  */
 export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
   checks: SecurityCheckItem[];
@@ -291,9 +447,32 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
   const shield = input.shieldWarnings ?? [];
   const shieldTypes = new Set(shield.map((w) => w.type.toUpperCase()));
   const rwaIssuer = input.rwaIssuerName?.trim() || null;
+  const hasCoingeckoId = Boolean(input.hasCoingeckoId);
+  const jupMeta = input.jupMeta ?? null;
 
-  // 1. Mint Authority (regulated RWA issuers & canonical assets are expected to manage minting)
-  const rcMintSafe = input.rugcheck !== null && !input.rugcheck.mintAuthorityRisk;
+  const archetype = resolveSolanaAssetArchetype({
+    tokenAddress: input.mint,
+    hasCoingeckoId,
+    verifiedRwaIssuer: rwaIssuer,
+    jupMeta,
+  });
+  const isVerifiedAsset = archetype !== "UNVERIFIED" || input.isCanonical;
+  const isCustodialOrManaged = isCustodialOrProtocolManagedAsset({
+    tokenAddress: input.mint,
+    archetype,
+    hasCoingeckoId,
+    jupMeta,
+  });
+  const { effectiveLiquidityUsd, spoofedLiquidity } = resolveEffectiveLiquidity({
+    rawLiquidityUsd: input.liquidityUsd,
+    archetype,
+    jupMeta,
+  });
+
+  // 1. Mint Authority
+  const rcMintSafe =
+    (input.rugcheck !== null && !input.rugcheck.mintAuthorityRisk) ||
+    jupMeta?.mintAuthorityDisabled === true;
   const shieldMintSafe = input.shieldWarnings !== null && !shieldTypes.has("HAS_MINT_AUTHORITY");
   const cgOnlyBurnFalsePositive =
     input.cgSecurity?.mintAuthority === "yes" && rcMintSafe && shieldMintSafe;
@@ -301,13 +480,14 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
   const hasMintAuth =
     Boolean(input.rugcheck?.mintAuthorityRisk) ||
     shieldTypes.has("HAS_MINT_AUTHORITY") ||
+    jupMeta?.mintAuthorityDisabled === false ||
     (input.cgSecurity?.mintAuthority === "yes" && !cgOnlyBurnFalsePositive);
   const mintRevoked =
-    input.isCanonical ||
+    archetype === "NATIVE_BASE" ||
     input.cgSecurity?.mintAuthority === "no" ||
     rcMintSafe;
 
-  if (rwaIssuer) {
+  if (archetype === "VERIFIED_RWA" && rwaIssuer) {
     checks.push({
       id: "mint_authority",
       title: `Regulated issuer (${rwaIssuer})`,
@@ -315,7 +495,50 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
       detail: `Verified Solana RWA issued by ${rwaIssuer}. Minting backs tokenized shares 1:1 with underlying equity.`,
       source: "CoinGecko RWA Registry",
     });
-  } else if (hasMintAuth && !input.isCanonical) {
+  } else if (archetype === "VERIFIED_STABLE") {
+    checks.push({
+      id: "mint_authority",
+      title: mintRevoked ? "Supply is locked" : "Regulated stablecoin issuer",
+      status: "PASS",
+      detail: mintRevoked
+        ? "Mint authority is disabled on this stablecoin mint."
+        : "Verified stablecoin issuer mints and burns supply against backing reserves.",
+      source: "Jupiter Verified + CoinGecko",
+    });
+  } else if (archetype === "VERIFIED_LST") {
+    checks.push({
+      id: "mint_authority",
+      title: "Solana Stake Pool authority",
+      status: "PASS",
+      detail: "Stake pool program mints and burns liquid staking tokens against staked SOL.",
+      source: "Jupiter Verified + CoinGecko",
+    });
+  } else if (mintRevoked) {
+    checks.push({
+      id: "mint_authority",
+      title: "Supply is locked",
+      status: "PASS",
+      detail: "Mint authority is disabled. Creator cannot print extra coins.",
+      source: input.rugcheck ? "RugCheck + CoinGecko" : "CoinGecko",
+    });
+  } else if (hasMintAuth && isCustodialOrManaged) {
+    checks.push({
+      id: "mint_authority",
+      title: "Verified bridge or protocol authority",
+      status: "PASS",
+      detail: "Minting is managed by official cross-chain bridge custody or audited protocol governance.",
+      source: "Jupiter Verified + CoinGecko",
+    });
+  } else if (hasMintAuth && isVerifiedAsset) {
+    checks.push({
+      id: "mint_authority",
+      title: "Protocol mint authority enabled",
+      status: "WARN",
+      detail: "Verified ecosystem token still retains an active protocol mint authority.",
+      source: "Jupiter Shield + CoinGecko",
+    });
+    extraPenalty += 8;
+  } else if (hasMintAuth) {
     const mintSources = [
       input.rugcheck?.mintAuthorityRisk ? "RugCheck" : null,
       shieldTypes.has("HAS_MINT_AUTHORITY") ? "Jupiter Shield" : null,
@@ -329,14 +552,6 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
       source: mintSources.join(" + ") || "CoinGecko",
     });
     extraPenalty += 22;
-  } else if (mintRevoked) {
-    checks.push({
-      id: "mint_authority",
-      title: "Supply is locked",
-      status: "PASS",
-      detail: "Mint authority is disabled. Creator cannot print extra coins.",
-      source: input.rugcheck ? "RugCheck + CoinGecko" : "CoinGecko",
-    });
   } else {
     checks.push({
       id: "mint_authority",
@@ -348,7 +563,9 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
   }
 
   // 2. Freeze Authority
-  const rcFreezeSafe = input.rugcheck !== null && !input.rugcheck.freezeAuthorityRisk;
+  const rcFreezeSafe =
+    (input.rugcheck !== null && !input.rugcheck.freezeAuthorityRisk) ||
+    jupMeta?.freezeAuthorityDisabled === true;
   const shieldFreezeSafe = input.shieldWarnings !== null && !shieldTypes.has("HAS_FREEZE_AUTHORITY");
   const cgOnlyFreezeFalsePositive =
     input.cgSecurity?.freezeAuthority === "yes" && rcFreezeSafe && shieldFreezeSafe;
@@ -356,13 +573,14 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
   const hasFreezeAuth =
     Boolean(input.rugcheck?.freezeAuthorityRisk) ||
     shieldTypes.has("HAS_FREEZE_AUTHORITY") ||
+    jupMeta?.freezeAuthorityDisabled === false ||
     (input.cgSecurity?.freezeAuthority === "yes" && !cgOnlyFreezeFalsePositive);
   const freezeRevoked =
-    input.isCanonical ||
+    archetype === "NATIVE_BASE" ||
     input.cgSecurity?.freezeAuthority === "no" ||
     rcFreezeSafe;
 
-  if (rwaIssuer) {
+  if (archetype === "VERIFIED_RWA" && rwaIssuer) {
     checks.push({
       id: "freeze_authority",
       title: "Regulated compliance controls",
@@ -370,7 +588,42 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
       detail: `${rwaIssuer} maintains standard issuer custody controls required for tokenized stocks.`,
       source: "CoinGecko RWA Registry",
     });
-  } else if (hasFreezeAuth && !input.isCanonical) {
+  } else if (archetype === "VERIFIED_STABLE") {
+    checks.push({
+      id: "freeze_authority",
+      title: freezeRevoked ? "Transfers cannot be frozen" : "Standard stablecoin compliance",
+      status: "PASS",
+      detail: freezeRevoked
+        ? "Freeze authority is disabled on this stablecoin mint."
+        : "Regulated stablecoins maintain standard issuer compliance freeze controls.",
+      source: "Jupiter Verified + CoinGecko",
+    });
+  } else if (freezeRevoked) {
+    checks.push({
+      id: "freeze_authority",
+      title: "Transfers cannot be frozen",
+      status: "PASS",
+      detail: "Freeze authority is disabled on this token mint.",
+      source: input.rugcheck ? "RugCheck + CoinGecko" : "CoinGecko",
+    });
+  } else if (hasFreezeAuth && isCustodialOrManaged) {
+    checks.push({
+      id: "freeze_authority",
+      title: "Verified custodian compliance control",
+      status: "PASS",
+      detail: "Maintained by an official institutional custodian or cross-chain bridge issuer.",
+      source: "Jupiter Verified + CoinGecko",
+    });
+  } else if (hasFreezeAuth && isVerifiedAsset) {
+    checks.push({
+      id: "freeze_authority",
+      title: "Protocol freeze authority enabled",
+      status: "WARN",
+      detail: "Verified asset retains freeze authority on token accounts.",
+      source: "Jupiter Shield + CoinGecko",
+    });
+    extraPenalty += 8;
+  } else if (hasFreezeAuth) {
     const freezeSources = [
       input.rugcheck?.freezeAuthorityRisk ? "RugCheck" : null,
       shieldTypes.has("HAS_FREEZE_AUTHORITY") ? "Jupiter Shield" : null,
@@ -384,14 +637,6 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
       source: freezeSources.join(" + ") || "CoinGecko",
     });
     extraPenalty += 20;
-  } else if (freezeRevoked) {
-    checks.push({
-      id: "freeze_authority",
-      title: "Transfers cannot be frozen",
-      status: "PASS",
-      detail: "Freeze authority is disabled on this token mint.",
-      source: input.rugcheck ? "RugCheck + CoinGecko" : "CoinGecko",
-    });
   } else {
     checks.push({
       id: "freeze_authority",
@@ -404,7 +649,26 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
 
   // 3. Round-Trip Exit & Honeypot Check
   if (input.roundTrip) {
-    if (input.roundTrip.honeypotSuspected || !input.roundTrip.canSell) {
+    if (input.roundTrip.verdict === "UNAVAILABLE" && !input.roundTrip.honeypotSuspected) {
+      if (!isVerifiedAsset && effectiveLiquidityUsd < 10_000) {
+        checks.push({
+          id: "roundtrip_exit",
+          title: "No executable swap route",
+          status: "FAIL",
+          detail: "Jupiter could not route a 0.1 SOL buy and sell through any active Solana pool.",
+          source: "Jupiter Live Sim",
+        });
+        extraPenalty += 38;
+      } else {
+        checks.push({
+          id: "roundtrip_exit",
+          title: "Live route check unavailable",
+          status: "UNKNOWN",
+          detail: input.roundTrip.summary,
+          source: "Jupiter Live Sim",
+        });
+      }
+    } else if (input.roundTrip.honeypotSuspected || !input.roundTrip.canSell) {
       checks.push({
         id: "roundtrip_exit",
         title: "Honeypot or blocked exit",
@@ -412,7 +676,7 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
         detail: input.roundTrip.summary,
         source: "Jupiter Live Sim",
       });
-      extraPenalty += 40;
+      extraPenalty += 45;
     } else if (
       input.roundTrip.roundTripLossPct !== null &&
       input.roundTrip.roundTripLossPct >= 15
@@ -448,9 +712,18 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
     }
   }
 
-  // 4. Liquidity Depth & LP Lock
+  // 4. Liquidity Depth & Anti-Spoof Verification
   const lpPct = input.rugcheck?.lpLockedPct ?? null;
-  if (input.liquidityUsd >= 250_000 || input.isCanonical) {
+  if (spoofedLiquidity) {
+    checks.push({
+      id: "liquidity",
+      title: "Spoofed single-sided pool reserve",
+      status: "FAIL",
+      detail: `Displayed pool value is single-sided paper reserve; real quote-side exit liquidity is $${effectiveLiquidityUsd.toFixed(2)}.`,
+      source: "Jupiter Liquidity Audit",
+    });
+    extraPenalty += 35;
+  } else if (effectiveLiquidityUsd >= 250_000 || archetype === "NATIVE_BASE") {
     const lpNote =
       lpPct !== null && lpPct >= 10
         ? ` (${Math.min(100, Math.round(lpPct))}% LP locked/burned)`
@@ -459,40 +732,70 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
       id: "liquidity",
       title: "Deep pool liquidity",
       status: "PASS",
-      detail: `Active Solana reserves total $${Math.round(input.liquidityUsd).toLocaleString("en-US")}${lpNote}.`,
-      source: lpPct !== null && lpPct >= 10 ? "CoinGecko + RugCheck" : "CoinGecko",
+      detail: `Active Solana reserves total $${Math.round(effectiveLiquidityUsd).toLocaleString("en-US")}${lpNote}.`,
+      source: lpPct !== null && lpPct >= 10 ? "CoinGecko + RugCheck" : "CoinGecko + Jupiter",
     });
-  } else if (input.liquidityUsd >= 50_000) {
+  } else if (effectiveLiquidityUsd >= 50_000) {
     checks.push({
       id: "liquidity",
       title: "Mid-depth liquidity",
+      status: isVerifiedAsset ? "PASS" : "WARN",
+      detail: `$${Math.round(effectiveLiquidityUsd).toLocaleString("en-US")} in active Solana pools.${isVerifiedAsset ? "" : " Larger exits can move price sharply."}`,
+      source: "CoinGecko + Jupiter",
+    });
+  } else if (isVerifiedAsset && (input.roundTrip?.roundTripLossPct ?? 99) < 3) {
+    checks.push({
+      id: "liquidity",
+      title: "Exchange-primary liquidity",
       status: "WARN",
-      detail: `$${Math.round(input.liquidityUsd).toLocaleString("en-US")} in pools. Larger exits can move price sharply.`,
-      source: "CoinGecko + DexScreener",
+      detail: `On-chain Solana pools hold $${Math.round(effectiveLiquidityUsd).toLocaleString("en-US")}; 0.1 SOL swap verified cleanly, check slippage on large orders.`,
+      source: "CoinGecko + Jupiter",
     });
   } else {
     checks.push({
       id: "liquidity",
       title: "Thin liquidity pool",
       status: "FAIL",
-      detail: `Only $${Math.round(input.liquidityUsd).toLocaleString("en-US")} available. High rug or slippage risk.`,
+      detail: `Only $${Math.round(effectiveLiquidityUsd).toLocaleString("en-US")} available. High rug or slippage risk.`,
       source: "CoinGecko + DexScreener",
     });
   }
 
   // 5. Top-10 Holder Concentration
-  const top10 = input.cgSecurity?.top10HolderPct ?? null;
+  const top10 = input.cgSecurity?.top10HolderPct ?? jupMeta?.topHoldersPct ?? null;
+  const holderCount = input.cgSecurity?.holdersCount ?? jupMeta?.holderCount ?? null;
+  const devBalancePct = input.cgSecurity?.devHoldingPct ?? jupMeta?.devBalancePct ?? 0;
+
   if (top10 !== null && Number.isFinite(top10)) {
-    if (input.isCanonical || rwaIssuer) {
+    const verifiedVaultConcentration =
+      archetype === "NATIVE_BASE" ||
+      archetype === "VERIFIED_RWA" ||
+      archetype === "VERIFIED_STABLE" ||
+      archetype === "VERIFIED_LST" ||
+      (isVerifiedAsset && (holderCount ?? 0) >= 3_500 && (devBalancePct ?? 0) < 5);
+
+    if (verifiedVaultConcentration) {
       checks.push({
         id: "holders",
         title: `Top 10 wallets hold ${top10.toFixed(1)}%`,
         status: "PASS",
         detail: rwaIssuer
           ? `Includes ${rwaIssuer} custody reserves, authorized market makers, and Solana DEX pools.`
-          : "Includes major exchange custody, protocol vaults, and liquidity pools.",
+          : "Includes major exchange custody, protocol vaults, and DEX liquidity pools.",
         source: "CoinGecko On-Chain",
       });
+    } else if (!isVerifiedAsset && (top10 >= 80 || (holderCount !== null && holderCount < 25))) {
+      checks.push({
+        id: "holders",
+        title:
+          holderCount !== null && holderCount < 25
+            ? `Only ${holderCount} wallets hold supply (${top10.toFixed(1)}% top 10)`
+            : `Top 10 wallets control ${top10.toFixed(1)}%`,
+        status: "FAIL",
+        detail: "Extreme insider concentration. A single wallet cluster can drain liquidity.",
+        source: "CoinGecko + Jupiter Audit",
+      });
+      extraPenalty += 18;
     } else if (top10 >= 50) {
       checks.push({
         id: "holders",
@@ -501,12 +804,12 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
         detail: "Concentrated supply. Check the Holders tab to see if vaults or exchanges hold it.",
         source: "CoinGecko On-Chain",
       });
-      extraPenalty += 10;
+      extraPenalty += isVerifiedAsset ? 0 : 10;
     } else if (top10 >= 30) {
       checks.push({
         id: "holders",
         title: `Top 10 wallets hold ${top10.toFixed(1)}%`,
-        status: "WARN",
+        status: isVerifiedAsset ? "PASS" : "WARN",
         detail: "Moderate holder concentration across top addresses.",
         source: "CoinGecko On-Chain",
       });
@@ -523,8 +826,27 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
 
   // 6. Token Program / Transfer Tax & Jupiter Shield
   const isToken2022 = input.rugcheck?.tokenProgram === TOKEN_2022_PROGRAM;
-  const criticalShield = shield.filter((w) => w.severity === "critical");
-  if (rwaIssuer) {
+  const cleanExitTax =
+    input.roundTrip === null ||
+    (input.roundTrip.canSell && (input.roundTrip.roundTripLossPct ?? 0) < 2.5);
+
+  // On verified regulated stablecoins, LSTs, and custodial bridged assets, filter out expected
+  // issuer-authority Shield notices while still catching any real NOT_SELLABLE / scam alert!
+  const effectiveCriticalShield = shield.filter((w) => {
+    if (w.severity !== "critical") return false;
+    if (
+      (archetype === "VERIFIED_STABLE" ||
+        archetype === "VERIFIED_RWA" ||
+        isCustodialOrManaged) &&
+      cleanExitTax &&
+      REGULATED_AUTHORITY_SHIELD_TYPES.has(w.type.toUpperCase())
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  if (archetype === "VERIFIED_RWA" && rwaIssuer) {
     checks.push({
       id: "token_extensions",
       title: "Verified Token-2022 RWA standard",
@@ -532,16 +854,29 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
       detail: `${rwaIssuer} uses regulated Solana token extensions for share custody and settlement.`,
       source: "CoinGecko RWA Registry",
     });
-  } else if (criticalShield.length > 0) {
+  } else if (archetype === "VERIFIED_STABLE" && effectiveCriticalShield.length === 0 && cleanExitTax) {
+    checks.push({
+      id: "token_extensions",
+      title: isToken2022 ? "Verified Token-2022 stablecoin standard" : "Verified Solana stablecoin",
+      status: "PASS",
+      detail: isToken2022
+        ? "Uses regulated issuer Token-2022 extensions with 0% swap fee verified live."
+        : "Passed Jupiter verification and routing checks with clean 1:1 swap execution.",
+      source: "Jupiter Verified + Live Sim",
+    });
+  } else if (effectiveCriticalShield.length > 0) {
     checks.push({
       id: "jupiter_shield",
       title: "Jupiter Shield danger flag",
       status: "FAIL",
-      detail: criticalShield.map((w) => w.message).slice(0, 2).join(" "),
+      detail: effectiveCriticalShield.map((w) => w.message).slice(0, 2).join(" "),
       source: "Jupiter Shield",
     });
     extraPenalty += 25;
-  } else if (input.rugcheck?.transferFeeRisk || shieldTypes.has("HAS_PERMANENT_DELEGATE")) {
+  } else if (
+    !isCustodialOrManaged &&
+    (input.rugcheck?.transferFeeRisk || shieldTypes.has("HAS_PERMANENT_DELEGATE"))
+  ) {
     checks.push({
       id: "token_extensions",
       title: "Token-2022 fee or delegate extension",
@@ -549,7 +884,7 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
       detail: "Token uses Token-2022 extensions that can charge transfer fees or alter permissions.",
       source: "RugCheck + Jupiter Shield",
     });
-    extraPenalty += 12;
+    extraPenalty += isVerifiedAsset ? 4 : 12;
   } else if (isToken2022) {
     checks.push({
       id: "token_extensions",
@@ -558,12 +893,14 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
       detail: "No harmful transfer-fee or permanent-delegate warning detected.",
       source: "RugCheck",
     });
-  } else if (input.shieldWarnings !== null && shield.length === 0) {
+  } else if (input.shieldWarnings !== null) {
     checks.push({
       id: "jupiter_shield",
-      title: "No Jupiter Shield warnings",
+      title: isVerifiedAsset ? "Jupiter verified token" : "No Jupiter Shield warnings",
       status: "PASS",
-      detail: "Token passed Jupiter Shield routing and verification checks.",
+      detail: isVerifiedAsset
+        ? "Verified in Jupiter strict/community token registry with clean routing."
+        : "Token passed Jupiter Shield routing and verification checks.",
       source: "Jupiter Shield",
     });
   }

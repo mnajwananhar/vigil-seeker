@@ -5,9 +5,16 @@ import {
   fetchMultiTokenMetrics,
   lookupSolanaRwaIssuerByMint,
 } from "./coingecko.js";
-import { assessPoolRisk, classifyRiskLevel } from "./riskEngine.js";
+import { getDevnetVaultSigner, resolveDevnetMirrorMints } from "./devnetDex.js";
+import {
+  KNOWN_REGULATED_STABLE_MINTS,
+  KNOWN_VERIFIED_ECOSYSTEM_MINTS,
+  KNOWN_VERIFIED_LST_MINTS,
+  assessPoolRisk,
+  classifyRiskLevel,
+} from "./riskEngine.js";
 import { getEnv } from "./runtimeEnv.js";
-import { fetchJupiterShield } from "./securityClients.js";
+import { fetchJupiterShield, fetchJupiterTokensV2Meta } from "./securityClients.js";
 import type {
   WalletHistoryItem,
   WalletHistoryResponse,
@@ -190,7 +197,7 @@ export async function scanWalletPortfolioXray(
   const solValueUsd = solBalance * solPrice;
 
   // Aggregate non-zero fungible SPL balances by mint
-  const balanceByMint = new Map<string, number>();
+  const rawBalanceByMint = new Map<string, number>();
   for (const acc of [...(splRes?.value ?? []), ...(t22Res?.value ?? [])]) {
     const info = acc?.account?.data?.parsed?.info;
     const mint: string | undefined = info?.mint;
@@ -200,19 +207,26 @@ export async function scanWalletPortfolioXray(
     if (!mint || !Number.isFinite(uiAmount) || uiAmount <= 0 || (decimals === 0 && uiAmount === 1)) {
       continue;
     }
-    balanceByMint.set(mint, (balanceByMint.get(mint) ?? 0) + uiAmount);
+    rawBalanceByMint.set(mint, (rawBalanceByMint.get(mint) ?? 0) + uiAmount);
+  }
+
+  // On Devnet, transparently map any VIGIL Devnet Mirror SPL Mint back to its canonical Mainnet mint
+  // so CoinGecko valuation, logos, Dossier audit, Sell quotes, and Exit Plans work end-to-end!
+  const devnetMirrorMap =
+    network === "devnet" && rawBalanceByMint.size > 0
+      ? await resolveDevnetMirrorMints(Array.from(rawBalanceByMint.keys())).catch(() => new Map())
+      : new Map();
+  const balanceByMint = new Map<string, number>();
+  for (const [rawMint, bal] of rawBalanceByMint.entries()) {
+    const canonical = devnetMirrorMap.get(rawMint)?.mainnetMint ?? rawMint;
+    balanceByMint.set(canonical, (balanceByMint.get(canonical) ?? 0) + bal);
   }
 
   // Prioritize well-known Solana blue-chips first, then remaining SPL accounts (up to 30)
   const priorityMints = new Set([
-    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
-    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
-    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", // JUP
-    "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", // BONK
-    "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", // RAY
-    "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", // WIF
-    "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",  // mSOL
-    "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+    ...KNOWN_REGULATED_STABLE_MINTS,
+    ...KNOWN_VERIFIED_LST_MINTS,
+    ...KNOWN_VERIFIED_ECOSYSTEM_MINTS,
   ]);
   const allMints = Array.from(balanceByMint.keys());
   const prioritized = [
@@ -220,13 +234,23 @@ export async function scanWalletPortfolioXray(
     ...allMints.filter((m) => !priorityMints.has(m)),
   ];
   const mintList = prioritized.slice(0, 30);
-  const [tokenMetrics, shieldOutcome, liveBatchPrices] = await Promise.all([
+  const [tokenMetrics, shieldOutcome, liveBatchPrices, jupV2Map] = await Promise.all([
     fetchMultiTokenMetrics(mintList),
     fetchJupiterShield(mintList),
-    fetchBatchLivePrices(mintList).catch(() => ({ prices: {} as Record<string, { priceUsd: number; change24h: number | null }> })),
+    fetchBatchLivePrices(mintList).catch(() => ({
+      prices: {} as Record<string, { priceUsd: number; change24h: number | null }>,
+    })),
+    fetchJupiterTokensV2Meta(mintList).catch(() => new Map()),
   ]);
   const shieldMap = shieldOutcome.data ?? new Map();
   const livePriceMap = liveBatchPrices.prices ?? {};
+  const regulatedAuthorityShieldTypes = new Set([
+    "HAS_MINT_AUTHORITY",
+    "HAS_FREEZE_AUTHORITY",
+    "HAS_PERMANENT_DELEGATE",
+    "MUTABLE_TRANSFER_FEES",
+    "LOW_ORGANIC_ACTIVITY",
+  ]);
 
   const holdings: WalletHoldingXray[] = [];
 
@@ -295,10 +319,12 @@ export async function scanWalletPortfolioXray(
         : 0;
     const valueUsd = balance * effectivePriceUsd;
     const isDust = valueUsd < 0.25;
+    const jupMeta = jupV2Map.get(mint) ?? null;
     const rwaIssuer = await lookupSolanaRwaIssuerByMint(mint);
     const assessment = assessPoolRisk({
       tokenAddress: mint,
       symbol: m.symbol,
+      priceUsd: effectivePriceUsd,
       liquidityUsd: m.liquidityUsd,
       volume24hUsd: m.volume24hUsd,
       fdvUsd: m.fdvUsd,
@@ -310,33 +336,48 @@ export async function scanWalletPortfolioXray(
       poolAgeHours: null,
       hasCoingeckoId: Boolean(m.coingeckoCoinId),
       verifiedRwaIssuer: rwaIssuer,
+      jupMeta,
     });
+
+    const isVerifiedAsset = assessment.archetype !== "UNVERIFIED";
+    const actionableShieldWarnings = isVerifiedAsset
+      ? shieldWarnings.filter(
+          (w: { type: string }) => !regulatedAuthorityShieldTypes.has(String(w.type).toUpperCase())
+        )
+      : shieldWarnings;
+    const actionableFlags: string[] = actionableShieldWarnings.map((w: { type: string }) => w.type);
+    const actionableCritical = actionableShieldWarnings.some(
+      (w: { severity: string }) => w.severity === "critical"
+    );
 
     const boostedRisk = rwaIssuer
       ? assessment.riskScore
       : Math.min(
           100,
-          assessment.riskScore + (hasCriticalShield ? 30 : shieldFlags.length > 0 ? 10 : 0)
+          assessment.riskScore +
+            (actionableCritical ? 30 : actionableFlags.length > 0 ? 10 : 0)
         );
     const boostedLevel = classifyRiskLevel(boostedRisk);
-    const isSpamOrDust = !rwaIssuer && (isDust || (hasCriticalShield && valueUsd < 5));
+    const isSpamOrDust =
+      !isVerifiedAsset && (isDust || (actionableCritical && valueUsd < 5));
 
     holdings.push({
       mint,
       symbol: m.symbol,
       name: m.name,
-      imageUrl: m.imageUrl,
+      imageUrl: m.imageUrl ?? jupMeta?.iconUrl ?? null,
       balance,
       priceUsd: effectivePriceUsd,
       valueUsd,
       priceChange24h: rawChange24h,
-      liquidityUsd: m.liquidityUsd,
+      liquidityUsd: assessment.effectiveLiquidityUsd,
       riskScore: boostedRisk,
       healthScore: 100 - boostedRisk,
       riskLevel: boostedLevel,
       isNativeSol: false,
-      securityFlags: rwaIssuer ? [] : shieldFlags,
-      isVerified: Boolean(rwaIssuer) || (Boolean(m.coingeckoCoinId) && shieldFlags.length === 0),
+      securityFlags: actionableFlags,
+      isVerified:
+        isVerifiedAsset || (Boolean(m.coingeckoCoinId) && actionableFlags.length === 0),
       isSpamOrDust,
     });
   }
@@ -569,9 +610,15 @@ export async function fetchWalletHistory(
     };
   }
 
-  // Only call RPC getTransaction for signatures not already richly decoded by CoinGecko Analyst
-  const missingSigs = rows.map((r) => r.signature).filter((s) => !cgBySig.has(s));
-  const txMap = missingSigs.length > 0 ? await rpcBatchGetTransactions(uniqueRpcs, missingSigs) : new Map();
+  // Only call RPC getTransaction for confirmed signatures not already richly decoded by CoinGecko Analyst
+  const missingSigs = rows
+    .filter((r) => !r.err && !cgBySig.has(r.signature))
+    .map((r) => r.signature);
+  const [txMap, devnetVaultSigner] = await Promise.all([
+    missingSigs.length > 0 ? rpcBatchGetTransactions(uniqueRpcs, missingSigs) : Promise.resolve(new Map()),
+    network === "devnet" ? getDevnetVaultSigner().catch(() => null) : Promise.resolve(null),
+  ]);
+  const devnetVaultPubkey = devnetVaultSigner?.publicKeyBase58 ?? null;
 
   const solPriceUsd = marketRes?.data.solPriceUsd ?? 0;
   const solImageUrl = marketRes?.data.solImageUrl ?? null;
@@ -663,15 +710,23 @@ export async function fetchWalletHistory(
       }
     }
 
-    // Detect known Solana protocol & counterparty
-    let protocol: string | null = null;
-    for (const pk of pubkeys) {
-      const name = KNOWN_PROGRAMS[pk];
-      if (name && name !== "Compute") {
-        protocol = name;
-        break;
+    // Detect known Solana protocol (prioritizing DEX/AMM programs over Memo / Vote / Compute) & counterparty
+    const NON_DEX_PROTOCOLS = new Set(["Memo", "Solana Stake", "Solana Vote", "Compute"]);
+    let protocol: string | null =
+      devnetVaultPubkey && pubkeys.includes(devnetVaultPubkey) ? "VIGIL Devnet Pool" : null;
+    let fallbackNonDex: string | null = null;
+    if (!protocol) {
+      for (const pk of pubkeys) {
+        const name = KNOWN_PROGRAMS[pk];
+        if (!name || name === "Compute") continue;
+        if (!NON_DEX_PROTOCOLS.has(name)) {
+          protocol = name;
+          break;
+        }
+        if (!fallbackNonDex) fallbackNonDex = name;
       }
     }
+    if (!protocol) protocol = fallbackNonDex;
 
     let counterparty: string | null = null;
     const instructions: any[] = Array.isArray(message?.instructions) ? message.instructions : [];
@@ -717,21 +772,40 @@ export async function fetchWalletHistory(
     };
   });
 
+  const historyMirrorMap =
+    network === "devnet" && seenMints.size > 0
+      ? await resolveDevnetMirrorMints(Array.from(seenMints)).catch(() => new Map())
+      : new Map();
+  const canonicalSeenMints = Array.from(
+    new Set(Array.from(seenMints).map((m) => historyMirrorMap.get(m)?.mainnetMint ?? m))
+  ).slice(0, 25);
   const metricsMap =
-    network === "mainnet" && seenMints.size > 0
-      ? await fetchMultiTokenMetrics(Array.from(seenMints).slice(0, 25)).catch(() => new Map())
+    canonicalSeenMints.length > 0
+      ? await fetchMultiTokenMetrics(canonicalSeenMints).catch(() => new Map())
       : new Map();
 
   const resolveMeta = (mint: string) => {
     if (mint === NATIVE_SOL_MINT) {
-      return { symbol: "SOL", imageUrl: solImageUrl, priceUsd: solPriceUsd };
+      return {
+        canonicalMint: NATIVE_SOL_MINT,
+        symbol: "SOL",
+        imageUrl: solImageUrl,
+        priceUsd: solPriceUsd,
+      };
     }
-    const m = metricsMap.get(mint);
+    const canonical = historyMirrorMap.get(mint)?.mainnetMint ?? mint;
+    const m = metricsMap.get(canonical);
     if (m) {
-      return { symbol: m.symbol, imageUrl: m.imageUrl, priceUsd: m.priceUsd };
+      return {
+        canonicalMint: canonical,
+        symbol: m.symbol,
+        imageUrl: m.imageUrl,
+        priceUsd: m.priceUsd,
+      };
     }
     return {
-      symbol: KNOWN_MINT_SYMBOLS[mint] ?? mint.slice(0, 4).toUpperCase(),
+      canonicalMint: canonical,
+      symbol: KNOWN_MINT_SYMBOLS[canonical] ?? canonical.slice(0, 4).toUpperCase(),
       imageUrl: null,
       priceUsd: 0,
     };
@@ -801,12 +875,16 @@ export async function fetchWalletHistory(
       subtitle = p.memo ?? shortAddr(p.sigRow.signature);
     }
 
-    const pMeta = primaryMint ? resolveMeta(primaryMint) : { symbol: "SOL", imageUrl: solImageUrl, priceUsd: solPriceUsd };
+    const pMeta = primaryMint
+      ? resolveMeta(primaryMint)
+      : { canonicalMint: NATIVE_SOL_MINT, symbol: "SOL", imageUrl: solImageUrl, priceUsd: solPriceUsd };
     const sMeta = secondaryMint ? resolveMeta(secondaryMint) : null;
     const usdVal =
       pMeta.priceUsd > 0 && Math.abs(primaryDelta) > 0
         ? Math.abs(primaryDelta) * pMeta.priceUsd
-        : null;
+        : sMeta && sMeta.priceUsd > 0 && secondaryDelta !== null && Math.abs(secondaryDelta) > 0
+          ? Math.abs(secondaryDelta) * sMeta.priceUsd
+          : null;
 
     const cgRich = cgBySig.get(p.sigRow.signature);
     if (cgRich) {
@@ -825,12 +903,12 @@ export async function fetchWalletHistory(
       title,
       subtitle,
       primarySymbol: pMeta.symbol,
-      primaryMint,
+      primaryMint: pMeta.canonicalMint,
       primaryImageUrl: pMeta.imageUrl,
       primaryDelta,
       primaryUsdValue: usdVal,
       secondarySymbol: sMeta?.symbol ?? null,
-      secondaryMint,
+      secondaryMint: sMeta?.canonicalMint ?? secondaryMint,
       secondaryDelta,
       counterparty: p.counterparty,
       protocol: p.protocol,
