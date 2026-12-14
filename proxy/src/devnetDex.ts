@@ -16,6 +16,7 @@ export const NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112";
 export const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
 export const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const ASSOCIATED_TOKEN_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+export const MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 
 const LAMPORTS_PER_SOL = 1_000_000_000n;
 const MINT_ACCOUNT_SPACE = 82n;
@@ -53,6 +54,62 @@ let cachedVaultSigner: VaultSigner | null = null;
 const mirrorToMainnetCache = new Map<string, DevnetMintResolution>();
 const mainnetToMirrorCache = new Map<string, { devnetMint: string; seed: string }>();
 const faucetCooldownByWallet = new Map<string, number>();
+
+const CANONICAL_MIRROR_CATALOG: Array<{ mint: string; decimals: number }> = [
+  { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6 }, // USDC
+  { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", decimals: 6 }, // USDT
+  { mint: "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", decimals: 6 }, // USDG
+  { mint: "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", decimals: 6 }, // PYUSD
+  { mint: "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", decimals: 6 }, // USDS
+  { mint: "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr", decimals: 6 }, // EURC
+  { mint: "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", decimals: 9 }, // mSOL
+  { mint: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", decimals: 9 }, // JitoSOL
+  { mint: "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", decimals: 9 }, // bSOL
+  { mint: "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v", decimals: 9 }, // JupSOL
+  { mint: "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3", decimals: 6 }, // SKR
+  { mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", decimals: 6 }, // JUP
+  { mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", decimals: 5 }, // BONK
+  { mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", decimals: 6 }, // RAY
+  { mint: "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", decimals: 6 }, // ORCA
+  { mint: "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", decimals: 9 }, // JTO
+  { mint: "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", decimals: 6 }, // PYTH
+  { mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", decimals: 6 }, // WIF
+  { mint: "2zMMhcVQEXDtdEjfvsFS7oL7H13fA26zK1zQ8E7Zpump", decimals: 6 }, // PENGU
+  { mint: "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN", decimals: 6 }, // TRUMP
+  { mint: "rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof", decimals: 8 }, // RENDER
+  { mint: "hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux", decimals: 8 }, // HNT
+  { mint: "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", decimals: 9 }, // POPCAT
+  { mint: "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump", decimals: 6 }, // FARTCOIN
+  { mint: "MEW1gQWJ3nEXg2qgERiKu7FAFj79PHvQVREQUzScPP5", decimals: 5 }, // MEW
+  { mint: "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS", decimals: 6 }, // KMNO
+  { mint: "DriFtupJYLTosbwoN8koMbEYSx54aFAVLddWsbksjwg7", decimals: 6 }, // DRIFT
+  { mint: "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh", decimals: 8 }, // WBTC
+  { mint: "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij", decimals: 8 }, // cbBTC
+  { mint: "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs", decimals: 8 }, // WETH
+];
+
+let canonicalReverseIndexVault: string | null = null;
+let canonicalReverseIndex: Map<string, DevnetMintResolution> | null = null;
+
+async function getCanonicalV2ReverseIndex(vaultPubkey: string): Promise<Map<string, DevnetMintResolution>> {
+  if (canonicalReverseIndex && canonicalReverseIndexVault === vaultPubkey) {
+    return canonicalReverseIndex;
+  }
+  const map = new Map<string, DevnetMintResolution>();
+  await Promise.all(
+    CANONICAL_MIRROR_CATALOG.map(async (entry) => {
+      const derived = await deriveDevnetMirrorMint(entry.mint, vaultPubkey);
+      map.set(derived.devnetMint, {
+        devnetMint: derived.devnetMint,
+        mainnetMint: entry.mint,
+        decimals: entry.decimals,
+      });
+    })
+  );
+  canonicalReverseIndexVault = vaultPubkey;
+  canonicalReverseIndex = map;
+  return map;
+}
 
 export function getDevnetRpcUrls(): string[] {
   const custom = getEnv("SOLANA_RPC_URL")?.trim();
@@ -223,8 +280,8 @@ export async function deriveDevnetMirrorMint(
       new TextEncoder().encode(`vigil-devnet-mint-v1:${cleanMainnet}`)
     )
   );
-  // 12 bytes = 24 lowercase hex chars (<= 32-byte Solana create_with_seed max length, 96-bit collision resistance)
-  const seed = `vm:${bytesToHex(digest.slice(0, 12))}`;
+  // 12 bytes = 24 lowercase hex chars (v2 prefix: freeze-free SPL Mint, <= 32-byte create_with_seed max)
+  const seed = `v2:${bytesToHex(digest.slice(0, 12))}`;
   const baseBytes = encodePubkey(vaultPubkey);
   const seedBytes = new TextEncoder().encode(seed);
   const ownerBytes = encodePubkey(SPL_TOKEN_PROGRAM_ID);
@@ -286,8 +343,35 @@ export function parseDevnetMirrorMintAccountData(
   return { devnetMint, mainnetMint, decimals };
 }
 
+export function parseDevnetMirrorMemo(
+  memoText: string | null | undefined,
+  expectedDevnetMint: string
+): string | null {
+  if (!memoText) return null;
+  const re = /VIGIL_M2:([1-9A-HJ-NP-Za-km-z]{32,44}):([1-9A-HJ-NP-Za-km-z]{32,44})/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(memoText)) !== null) {
+    if (match[1] === expectedDevnetMint && match[2]) {
+      return match[2];
+    }
+  }
+  return null;
+}
+
+export function ixMemo(text: string): RawInstruction {
+  return {
+    programId: MEMO_PROGRAM_ID,
+    accounts: [],
+    data: new TextEncoder().encode(text),
+  };
+}
+
 /**
  * Batch-resolves any on-chain Devnet SPL Mint addresses back to their canonical Mainnet mints.
+ * Supports:
+ *   1. In-memory cache & canonical v2 reverse index
+ *   2. Legacy v1 mirrors (mainnetMint stored in freezeAuthority)
+ *   3. Freeze-free v2 mirrors for ANY of 1,000,000+ Solana tokens via on-chain SPL Memo (`VIGIL_M2:<devnet>:<mainnet>`)
  */
 export async function resolveDevnetMirrorMints(
   candidateDevnetMints: string[]
@@ -307,8 +391,23 @@ export async function resolveDevnetMirrorMints(
   if (uncached.length === 0) return out;
 
   const vault = await getDevnetVaultSigner();
-  for (let offset = 0; offset < uncached.length; offset += 50) {
-    const chunk = uncached.slice(offset, offset + 50);
+  const reverseIdx = await getCanonicalV2ReverseIndex(vault.publicKeyBase58);
+  const stillUnresolved: string[] = [];
+  for (const devMint of uncached) {
+    const known = reverseIdx.get(devMint);
+    if (known) {
+      mirrorToMainnetCache.set(devMint, known);
+      out.set(devMint, known);
+    } else {
+      stillUnresolved.push(devMint);
+    }
+  }
+  if (stillUnresolved.length === 0) return out;
+
+  const v2MemoCandidates: Array<{ devMint: string; decimals: number }> = [];
+
+  for (let offset = 0; offset < stillUnresolved.length; offset += 50) {
+    const chunk = stillUnresolved.slice(offset, offset + 50);
     const res = await devnetRpcCall<{
       value: Array<{ owner?: string; data?: [string, string] } | null>;
     }>("getMultipleAccounts", [chunk, { encoding: "base64", commitment: "confirmed" }]).catch(
@@ -319,17 +418,48 @@ export async function resolveDevnetMirrorMints(
       const acc = vals[i];
       const b64 = acc?.data?.[0];
       if (!acc || acc.owner !== SPL_TOKEN_PROGRAM_ID || !b64) continue;
+      const rawBytes = base64ToBytes(b64);
       const parsed = parseDevnetMirrorMintAccountData(
-        base64ToBytes(b64),
+        rawBytes,
         chunk[i]!,
         vault.publicKeyBase58
       );
       if (parsed) {
         mirrorToMainnetCache.set(parsed.devnetMint, parsed);
         out.set(parsed.devnetMint, parsed);
+      } else if (rawBytes.length >= 82) {
+        // Check if this is a freeze-free v2 VIGIL vault mirror mint (`mintAuthority === vault`, `freezeAuthority === null`)
+        const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+        const mintAuthOpt = view.getUint32(0, true);
+        const decimals = rawBytes[44] ?? 6;
+        const isInitialized = rawBytes[45] ?? 0;
+        if (isInitialized === 1 && mintAuthOpt === 1) {
+          const mintAuth = decodePubkey(rawBytes.slice(4, 36));
+          if (mintAuth === vault.publicKeyBase58) {
+            v2MemoCandidates.push({ devMint: chunk[i]!, decimals });
+          }
+        }
       }
     }
   }
+
+  // Tier 3: Resolve freeze-free v2 mirrors for ANY arbitrary token via on-chain SPL Memo in getSignaturesForAddress
+  for (const { devMint, decimals } of v2MemoCandidates.slice(0, 8)) {
+    const sigs = await devnetRpcCall<Array<{ memo?: string | null }>>("getSignaturesForAddress", [
+      devMint,
+      { limit: 5, commitment: "confirmed" },
+    ]).catch(() => []);
+    for (const s of sigs) {
+      const mainnetMint = parseDevnetMirrorMemo(s.memo, devMint);
+      if (mainnetMint) {
+        const entry: DevnetMintResolution = { devnetMint: devMint, mainnetMint, decimals };
+        mirrorToMainnetCache.set(devMint, entry);
+        out.set(devMint, entry);
+        break;
+      }
+    }
+  }
+
   return out;
 }
 
@@ -393,14 +523,19 @@ export function ixInitializeMint2(params: {
   mintPubkey: string;
   decimals: number;
   mintAuthorityPubkey: string;
-  freezeAuthorityMainnetMint: string;
+  freezeAuthorityMainnetMint?: string | null;
 }): RawInstruction {
-  const data = new Uint8Array(67);
+  const freezeAuth = params.freezeAuthorityMainnetMint?.trim() || null;
+  const data = new Uint8Array(freezeAuth ? 67 : 35);
   data[0] = 20; // TokenInstruction::InitializeMint2 = 20
   data[1] = params.decimals & 0xff;
   data.set(encodePubkey(params.mintAuthorityPubkey), 2);
-  data[34] = 1; // COption::Some
-  data.set(encodePubkey(params.freezeAuthorityMainnetMint), 35);
+  if (freezeAuth) {
+    data[34] = 1; // COption::Some
+    data.set(encodePubkey(freezeAuth), 35);
+  } else {
+    data[34] = 0; // COption::None — zero freeze authority (avoids wallet freeze warnings)
+  }
   return {
     programId: SPL_TOKEN_PROGRAM_ID,
     accounts: [{ pubkey: params.mintPubkey, isSigner: false, isWritable: true }],
@@ -745,8 +880,90 @@ export async function fetchDevnetSwapQuote(params: {
   const safeSlippage = Math.min(1500, Math.max(10, Math.round(params.slippageBps)));
   const isBuy = params.inputMint === NATIVE_SOL_MINT;
   const isSell = params.outputMint === NATIVE_SOL_MINT;
-  if ((!isBuy && !isSell) || params.inputMint === params.outputMint) {
-    throw new Error("Devnet swaps pair SOL with any SPL token");
+  if (params.inputMint === params.outputMint) {
+    throw new Error("Select two different tokens to swap");
+  }
+
+  // Full SPL -> SPL Devnet Mirror Swap (e.g. USDC -> JUP, BONK -> USDC, JUP -> SKR)
+  if (!isBuy && !isSell) {
+    const [inInfo, outInfo, vault] = await Promise.all([
+      resolveCanonicalTokenForDevnetQuote(params.inputMint),
+      resolveCanonicalTokenForDevnetQuote(params.outputMint),
+      getDevnetVaultSigner(),
+    ]);
+    if (inInfo.mainnetMint === outInfo.mainnetMint) {
+      throw new Error("Select two different tokens to swap");
+    }
+
+    let outAmountStr = "0";
+    let priceImpactStr = "0.14";
+    let routeLabels = ["VIGIL Devnet Pool"];
+
+    try {
+      const jup = await fetchJupiterQuote({
+        inputMint: inInfo.mainnetMint,
+        outputMint: outInfo.mainnetMint,
+        amountLamports: params.amountRaw,
+        slippageBps: safeSlippage,
+      });
+      if (/^\d+$/.test(jup.outAmount) && BigInt(jup.outAmount) > 0n) {
+        outAmountStr = jup.outAmount;
+        const rawImpact = Math.abs(Number(jup.priceImpactPct) || 0);
+        priceImpactStr = rawImpact > 0 ? String(Number(rawImpact.toFixed(4))) : "0.10";
+        const upstream = jup.routeLabels[0];
+        routeLabels = upstream ? [`VIGIL Devnet Pool (${upstream} rate)`] : ["VIGIL Devnet Pool"];
+      }
+    } catch {
+      // Fall back to live CoinGecko USD ratio below
+    }
+
+    if (outAmountStr === "0") {
+      if (inInfo.priceUsd <= 0 || outInfo.priceUsd <= 0) {
+        throw new Error("Live CoinGecko market price unavailable for this token pair");
+      }
+      const inUi = Number(BigInt(params.amountRaw)) / Math.pow(10, inInfo.decimals);
+      const usdVal = inUi * inInfo.priceUsd * 0.9985;
+      const outUi = usdVal / outInfo.priceUsd;
+      const outRaw = BigInt(Math.max(1, Math.floor(outUi * Math.pow(10, outInfo.decimals))));
+      outAmountStr = outRaw.toString();
+      routeLabels = ["VIGIL Devnet Pool (CoinGecko rate)"];
+    }
+
+    const rawQuote: Record<string, unknown> = {
+      cluster: "devnet",
+      swapKind: "spl_to_spl",
+      isBuy: false,
+      inputMint: inInfo.mainnetMint,
+      outputMint: outInfo.mainnetMint,
+      inMainnetMint: inInfo.mainnetMint,
+      inDevnetMint: inInfo.devnetMint,
+      inTokenDecimals: inInfo.decimals,
+      outMainnetMint: outInfo.mainnetMint,
+      outDevnetMint: outInfo.devnetMint,
+      outDevnetMintSeed: outInfo.seed,
+      outTokenDecimals: outInfo.decimals,
+      mainnetMint: outInfo.mainnetMint,
+      devnetMint: outInfo.devnetMint,
+      devnetMintSeed: outInfo.seed,
+      tokenDecimals: outInfo.decimals,
+      vaultPublicKey: vault.publicKeyBase58,
+      inAmount: params.amountRaw,
+      outAmount: outAmountStr,
+      priceImpactPct: priceImpactStr,
+      slippageBps: safeSlippage,
+      routeLabels,
+    };
+
+    return {
+      inputMint: inInfo.mainnetMint,
+      outputMint: outInfo.mainnetMint,
+      inAmount: params.amountRaw,
+      outAmount: outAmountStr,
+      priceImpactPct: priceImpactStr,
+      slippageBps: safeSlippage,
+      routeLabels,
+      rawQuote,
+    };
   }
 
   const rawTokenMint = isBuy ? params.outputMint : params.inputMint;
@@ -833,6 +1050,8 @@ export interface ClientDevnetChainState {
   recentBlockhash: string;
   lastValidBlockHeight?: number;
   mintExists?: boolean;
+  inMintExists?: boolean;
+  outMintExists?: boolean;
   vaultLamports?: string;
 }
 
@@ -853,9 +1072,7 @@ export async function buildDevnetSwapTx(params: {
   const outputMint = String(q.outputMint ?? "");
   const isBuy = inputMint === NATIVE_SOL_MINT;
   const isSell = outputMint === NATIVE_SOL_MINT;
-  if (!isBuy && !isSell) {
-    throw new Error("Invalid Devnet swap quote mints");
-  }
+  const isSplToSpl = q.swapKind === "spl_to_spl" || (!isBuy && !isSell);
 
   const inAmountRaw = BigInt(String(q.inAmount ?? "0"));
   const outAmountRaw = BigInt(String(q.outAmount ?? "0"));
@@ -863,8 +1080,146 @@ export async function buildDevnetSwapTx(params: {
     throw new Error("Invalid Devnet swap amounts");
   }
 
-  const rawTargetMint = String(q.mainnetMint ?? (isBuy ? outputMint : inputMint)).trim();
   const vault = await getDevnetVaultSigner();
+
+  if (isSplToSpl) {
+    const inMainnetMint = String(q.inMainnetMint ?? inputMint).trim();
+    const outMainnetMint = String(q.outMainnetMint ?? outputMint).trim();
+    if (!inMainnetMint || !outMainnetMint || inMainnetMint === outMainnetMint) {
+      throw new Error("Invalid Devnet SPL token swap mints");
+    }
+    const [inMirror, outMirror] = await Promise.all([
+      deriveDevnetMirrorMint(inMainnetMint, vault.publicKeyBase58),
+      deriveDevnetMirrorMint(outMainnetMint, vault.publicKeyBase58),
+    ]);
+    const outDecimals = Math.min(12, Math.max(0, Number(q.outTokenDecimals ?? q.tokenDecimals ?? 6) || 6));
+    const [userInAta, userOutAta] = await Promise.all([
+      deriveAssociatedTokenAccount(userWallet, inMirror.devnetMint),
+      deriveAssociatedTokenAccount(userWallet, outMirror.devnetMint),
+    ]);
+
+    const clientState = params.clientDevnetState;
+    let blockhash: string;
+    let lastValidBlockHeight = 0;
+    let inMintExists: boolean;
+    let outMintExists: boolean;
+    let vaultLamports: bigint;
+
+    if (
+      clientState &&
+      typeof clientState.recentBlockhash === "string" &&
+      clientState.recentBlockhash.length >= 32 &&
+      typeof clientState.inMintExists === "boolean" &&
+      typeof clientState.outMintExists === "boolean"
+    ) {
+      blockhash = clientState.recentBlockhash.trim();
+      lastValidBlockHeight = Number(clientState.lastValidBlockHeight ?? 0);
+      inMintExists = clientState.inMintExists;
+      outMintExists = clientState.outMintExists;
+      vaultLamports = /^\d+$/.test(String(clientState.vaultLamports ?? ""))
+        ? BigInt(String(clientState.vaultLamports))
+        : 0n;
+    } else {
+      const [bhRes, inMintRes, outMintRes, vaultBalRes] = await Promise.all([
+        devnetRpcCall<{ value: { blockhash: string; lastValidBlockHeight: number } }>(
+          "getLatestBlockhash",
+          [{ commitment: "confirmed" }]
+        ),
+        devnetRpcCall<{ value: { owner?: string } | null }>(
+          "getAccountInfo",
+          [inMirror.devnetMint, { encoding: "base64", commitment: "confirmed" }]
+        ),
+        devnetRpcCall<{ value: { owner?: string } | null }>(
+          "getAccountInfo",
+          [outMirror.devnetMint, { encoding: "base64", commitment: "confirmed" }]
+        ),
+        devnetRpcCall<{ value: number }>("getBalance", [
+          vault.publicKeyBase58,
+          { commitment: "confirmed" },
+        ]).catch(() => ({ value: 0 })),
+      ]);
+      blockhash = bhRes.value.blockhash;
+      lastValidBlockHeight = Number(bhRes.value.lastValidBlockHeight ?? 0);
+      inMintExists = Boolean(inMintRes?.value && inMintRes.value.owner === SPL_TOKEN_PROGRAM_ID);
+      outMintExists = Boolean(outMintRes?.value && outMintRes.value.owner === SPL_TOKEN_PROGRAM_ID);
+      vaultLamports = BigInt(vaultBalRes?.value ?? 0);
+    }
+
+    if (!inMintExists) {
+      throw new Error("You do not hold this Devnet input token yet. Swap SOL for it on Devnet first.");
+    }
+
+    const instructions: RawInstruction[] = [
+      ixBurn({
+        sourceAta: userInAta,
+        mintPubkey: inMirror.devnetMint,
+        ownerPubkey: userWallet,
+        amountRaw: inAmountRaw,
+      }),
+    ];
+
+    if (!outMintExists) {
+      if (vaultLamports < MINT_RENT_EXEMPT_LAMPORTS + 10_000n) {
+        vaultLamports = await ensureDevnetVaultFunded(MINT_RENT_EXEMPT_LAMPORTS + 10_000_000n);
+      }
+      instructions.push(
+        ixCreateAccountWithSeed({
+          fundingPubkey: vault.publicKeyBase58,
+          createdPubkey: outMirror.devnetMint,
+          basePubkey: vault.publicKeyBase58,
+          seed: outMirror.seed,
+          lamports: MINT_RENT_EXEMPT_LAMPORTS,
+          space: MINT_ACCOUNT_SPACE,
+          ownerProgramId: SPL_TOKEN_PROGRAM_ID,
+        }),
+        ixInitializeMint2({
+          mintPubkey: outMirror.devnetMint,
+          decimals: outDecimals,
+          mintAuthorityPubkey: vault.publicKeyBase58,
+          freezeAuthorityMainnetMint: null,
+        })
+      );
+    }
+
+    instructions.push(
+      ixCreateAssociatedTokenAccountIdempotent({
+        payerPubkey: userWallet,
+        ataPubkey: userOutAta,
+        ownerPubkey: userWallet,
+        mintPubkey: outMirror.devnetMint,
+      }),
+      ixMintTo({
+        mintPubkey: outMirror.devnetMint,
+        destinationAta: userOutAta,
+        mintAuthorityPubkey: vault.publicKeyBase58,
+        amountRaw: outAmountRaw,
+      }),
+      ixMemo(`VIGIL_M2:${outMirror.devnetMint}:${outMainnetMint}`)
+    );
+
+    mirrorToMainnetCache.set(outMirror.devnetMint, {
+      devnetMint: outMirror.devnetMint,
+      mainnetMint: outMainnetMint,
+      decimals: outDecimals,
+    });
+
+    const compiled = await compileLegacyTransaction({
+      feePayer: userWallet,
+      recentBlockhash: blockhash,
+      instructions,
+      coSigners: [vault],
+    });
+
+    return {
+      swapTransaction: compiled.transactionBase64,
+      lastValidBlockHeight,
+      devnetMint: outMirror.devnetMint,
+      mainnetMint: outMainnetMint,
+      vaultPublicKey: vault.publicKeyBase58,
+    };
+  }
+
+  const rawTargetMint = String(q.mainnetMint ?? (isBuy ? outputMint : inputMint)).trim();
   const mirror = await deriveDevnetMirrorMint(rawTargetMint, vault.publicKeyBase58);
   const decimals = Math.min(12, Math.max(0, Number(q.tokenDecimals ?? 6) || 6));
   const userAta = await deriveAssociatedTokenAccount(userWallet, mirror.devnetMint);
@@ -928,7 +1283,7 @@ export async function buildDevnetSwapTx(params: {
           mintPubkey: mirror.devnetMint,
           decimals,
           mintAuthorityPubkey: vault.publicKeyBase58,
-          freezeAuthorityMainnetMint: rawTargetMint,
+          freezeAuthorityMainnetMint: null,
         })
       );
     } else {
@@ -947,7 +1302,7 @@ export async function buildDevnetSwapTx(params: {
             mintPubkey: mirror.devnetMint,
             decimals,
             mintAuthorityPubkey: vault.publicKeyBase58,
-            freezeAuthorityMainnetMint: rawTargetMint,
+            freezeAuthorityMainnetMint: null,
           })
         );
       }
@@ -966,7 +1321,8 @@ export async function buildDevnetSwapTx(params: {
         destinationAta: userAta,
         mintAuthorityPubkey: vault.publicKeyBase58,
         amountRaw: outAmountRaw,
-      })
+      }),
+      ixMemo(`VIGIL_M2:${mirror.devnetMint}:${rawTargetMint}`)
     );
   } else {
     // SELL: Token -> SOL

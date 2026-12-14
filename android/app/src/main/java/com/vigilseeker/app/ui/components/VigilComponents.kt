@@ -81,6 +81,7 @@ import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.ui.theme.VigilSpacing
+import com.vigilseeker.app.ui.theme.VigilType
 import com.vigilseeker.app.util.HapticEngine
 import java.time.Instant
 import java.time.ZoneOffset
@@ -177,6 +178,26 @@ fun VigilAmbientSurface(
             content()
         }
     }
+}
+
+/**
+ * Tier 6 Modular Overline — crisp uppercase wide-tracked eyebrow label (`10.5sp Bold +1.05sp`)
+ * used above metric heroes, swap wells, and settings groups to establish unmistakable visual contrast.
+ */
+@Composable
+fun VigilSectionOverline(
+    text: String,
+    color: Color = VigilPalette.InkMuted,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text.uppercase(Locale.US),
+        color = color,
+        style = VigilType.overline,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
 }
 
 /**

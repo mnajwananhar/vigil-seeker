@@ -27,19 +27,30 @@ object QrCodeGenerator {
     fun buildSolanaPayUri(
         recipient: String,
         amountSol: Double?,
+        splTokenMint: String? = null,
+        referencePubkey: String? = null,
         label: String = "VIGIL Seeker Pay",
         message: String? = null,
     ): String {
+        fun urlEnc(s: String): String =
+            java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
         val sb = StringBuilder("solana:").append(recipient.trim())
         val params = mutableListOf<String>()
         if (amountSol != null && amountSol > 0.0) {
             params += "amount=${String.format(java.util.Locale.US, "%.6f", amountSol).trimEnd('0').trimEnd('.')}"
         }
+        if (!splTokenMint.isNullOrBlank() && splTokenMint != "So11111111111111111111111111111111111111112") {
+            params += "spl-token=${splTokenMint.trim()}"
+        }
+        if (!referencePubkey.isNullOrBlank()) {
+            params += "reference=${referencePubkey.trim()}"
+        }
         if (label.isNotBlank()) {
-            params += "label=${Uri.encode(label)}"
+            params += "label=${urlEnc(label)}"
         }
         if (!message.isNullOrBlank()) {
-            params += "message=${Uri.encode(message)}"
+            params += "message=${urlEnc(message)}"
         }
         if (params.isNotEmpty()) {
             sb.append("?").append(params.joinToString("&"))

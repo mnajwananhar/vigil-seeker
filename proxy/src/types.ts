@@ -265,8 +265,83 @@ export interface TokenAuditResponse {
   topHolders: TopWhaleHolder[];
   holdersChart: HolderGrowthPoint[];
   recentTrades: LiveTokenTrade[];
+  impersonatorOf?: CanonicalTokenComparison | null;
   fetchedAt: string;
   attribution: string;
+}
+
+export interface CanonicalTokenComparison {
+  officialMint: string;
+  symbol: string;
+  name: string;
+  imageUrl: string | null;
+  priceUsd: number;
+  liquidityUsd: number;
+  fdvUsd: number;
+  reason: string;
+}
+
+export interface LstEarnOption {
+  mint: string;
+  symbol: string;
+  name: string;
+  protocol: string;
+  imageUrl: string | null;
+  apyPct: number;
+  apySource: string;
+  priceUsd: number;
+  solExchangeRate: number;
+  liquidityUsd: number;
+  fdvUsd: number;
+  highlight: string;
+}
+
+export interface LstEarnResponse {
+  solPriceUsd: number;
+  options: LstEarnOption[];
+  updatedAt: string;
+  attribution: string;
+}
+
+export type DomainTrustStatus =
+  | "VERIFIED_OFFICIAL"
+  | "LOOKALIKE_PHISHING"
+  | "UNVERIFIED_EXTERNAL"
+  | "INSECURE";
+
+export interface LinkActionMetadata {
+  title: string;
+  description: string;
+  label: string;
+  iconUrl: string | null;
+}
+
+export interface LinkTxInspection {
+  programLabels: string[];
+  unknownProgramIds: string[];
+  hasTokenApprove: boolean;
+  hasSetAuthority: boolean;
+  requiredSignatures: number;
+  simulationSucceeded: boolean | null;
+  simulationError: string | null;
+}
+
+export interface LinkInspectionResponse {
+  inputUrl: string;
+  targetUrl: string;
+  hostname: string;
+  matchedOfficialBrand: string | null;
+  matchedOfficialDomain: string | null;
+  domainStatus: DomainTrustStatus;
+  isBlinkOrAction: boolean;
+  riskScore: number;
+  riskLevel: RiskLevel;
+  verdictTitle: string;
+  verdictSummary: string;
+  actionMeta: LinkActionMetadata | null;
+  txInspection: LinkTxInspection | null;
+  checks: SecurityCheckItem[];
+  inspectedAt: string;
 }
 
 export interface WalletSgtStatus {
@@ -283,6 +358,7 @@ export interface WalletHoldingXray {
   symbol: string;
   name: string;
   imageUrl?: string | null;
+  decimals?: number;
   balance: number;
   priceUsd: number;
   valueUsd: number;

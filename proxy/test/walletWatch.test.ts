@@ -5,6 +5,7 @@ import {
   buildWatchedTokenSafety,
   classifyHistoryItemForWatch,
 } from "../src/walletWatch.js";
+import { evaluateUnifiedTokenRisk } from "../src/securityClients.js";
 
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -185,4 +186,101 @@ test("fetchWalletWatchFeed returns empty bundle cleanly when zero valid wallets 
   });
   assert.equal(res.cursors.length, 0);
   assert.equal(res.events.length, 0);
+});
+
+test("Watch Alerts and Token Inspect share exact single-source-of-truth riskScore & verdict", () => {
+  const verifiedMint = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
+  const benignShield = [{ type: "NOT_VERIFIED_EXTRA", message: "Info note", severity: "info" as const }];
+  const metrics = {
+    symbol: "JUP",
+    name: "Jupiter",
+    imageUrl: null,
+    priceUsd: 0.85,
+    liquidityUsd: 0, // Missing from CG multi-tokens, recovered via DexScreener snapshot!
+    volume24hUsd: 25_000_000,
+    fdvUsd: 8_500_000_000,
+    coingeckoCoinId: "jupiter-exchange-solana",
+  };
+  const dexSnap = {
+    priceUsd: 0.85,
+    liquidityUsd: 18_000_000,
+    volume24hUsd: 25_000_000,
+    fdvUsd: 8_500_000_000,
+    pairAgeHours: 8000,
+    buys1h: 420,
+    sells1h: 380,
+    buys24h: 8200,
+    sells24h: 7900,
+    change5m: 0.1,
+    change1h: 0.4,
+    change6h: 1.2,
+    change24h: 2.5,
+    dexId: "meteora",
+    pairAddress: "pool123",
+  };
+
+  const watchSafety = buildWatchedTokenSafety({
+    mint: verifiedMint,
+    symbol: "JUP",
+    metrics,
+    shieldWarnings: benignShield,
+    roundTrip: null,
+    rwaIssuer: null,
+    dexSnap,
+  });
+  const inspectResult = evaluateUnifiedTokenRisk({
+    mint: verifiedMint,
+    symbol: "JUP",
+    priceUsd: 0.85,
+    liquidityUsd: 18_000_000,
+    volume24hUsd: 25_000_000,
+    fdvUsd: 8_500_000_000,
+    priceChange5m: dexSnap.change5m,
+    priceChange1h: dexSnap.change1h,
+    priceChange24h: dexSnap.change24h,
+    buys1h: dexSnap.buys1h,
+    sells1h: dexSnap.sells1h,
+    poolAgeHours: dexSnap.pairAgeHours,
+    hasCoingeckoId: true,
+    verifiedRwaIssuer: null,
+    shieldWarnings: benignShield,
+    roundTrip: null,
+  });
+
+  assert.equal(watchSafety.riskScore, inspectResult.riskScore);
+  assert.equal(watchSafety.riskLevel, inspectResult.riskLevel);
+  assert.equal(watchSafety.verdict, "CLEAR");
+  assert.equal(inspectResult.riskLevel, "LOW");
+});
+
+test("Native SOL System Program alias (11111111111111111111111111111111) normalizes to canonical SOL and never flags High Risk", () => {
+  const item = makeHistoryItem({
+    kind: "RECEIVE",
+    primarySymbol: "SOL",
+    primaryMint: "11111111111111111111111111111111",
+    primaryDelta: 0.000423,
+    primaryUsdValue: null,
+    secondaryMint: null,
+    secondarySymbol: null,
+    secondaryDelta: null,
+    protocol: "SPL Transfer",
+    counterparty: "2W2qTestSender1111111111111111111111111VJ2G",
+  });
+  const ev = classifyHistoryItemForWatch(item, { address: WHALE_ADDR, label: "Punch Trader", mode: "ALL_MOVES" }, 140.0);
+  assert.ok(ev);
+  assert.equal(ev.targetMint, SOL_MINT);
+  assert.equal(ev.targetSymbol, "SOL");
+  assert.ok(ev.usdValue !== null && ev.usdValue > 0);
+
+  const safety = buildWatchedTokenSafety({
+    mint: "11111111111111111111111111111111",
+    symbol: "SOL",
+    metrics: undefined,
+    shieldWarnings: null,
+    roundTrip: null,
+    rwaIssuer: null,
+  });
+  assert.equal(safety.verdict, "CLEAR");
+  assert.equal(safety.riskScore, 0);
+  assert.equal(safety.riskLevel, "LOW");
 });

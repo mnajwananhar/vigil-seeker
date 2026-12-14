@@ -258,10 +258,13 @@ fun VigilLivePriceText(
     Text(
         text = PriceFormatter.formatDisplayPrice(displayPrice, currency, usdToFiatRate),
         color = animatedColor,
-        fontFamily = VigilFonts.Body,
-        fontWeight = fontWeight,
-        fontSize = fontSizeSp.sp,
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.labelLarge.copy(
+            fontFamily = VigilFonts.Display,
+            fontWeight = fontWeight,
+            fontSize = fontSizeSp.sp,
+            letterSpacing = if (fontSizeSp >= 28f) (-1.0).sp else (-0.25).sp,
+            fontFeatureSettings = "tnum",
+        ),
         maxLines = 1,
         modifier = modifier,
     )

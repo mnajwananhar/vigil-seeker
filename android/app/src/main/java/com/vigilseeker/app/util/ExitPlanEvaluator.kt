@@ -67,30 +67,44 @@ object ExitPlanEvaluator {
             }
         }
 
-        // 2. Stop Loss (downside protection -> 100% exit)
-        val slPct = plan.stopLossPct
-        if (slPct != null && slPct < 0.0 && pctFromEntry != null && pctFromEntry <= slPct) {
-            val priceStr = PriceFormatter.formatUsdPrice(livePrice ?: plan.entryPriceUsd)
+        // 2. Stop Loss (downside protection -> 100% exit; exact typed price takes precedence over legacy %)
+        val effectiveSlPrice = effectiveStopLossPriceUsd(plan)
+        val hitStopLoss = when {
+            effectiveSlPrice != null && livePrice != null -> livePrice <= effectiveSlPrice
+            plan.stopLossPct != null && plan.stopLossPct < 0.0 && pctFromEntry != null -> pctFromEntry <= plan.stopLossPct
+            else -> false
+        }
+        if (hitStopLoss && livePrice != null) {
+            val priceStr = PriceFormatter.formatUsdPrice(livePrice)
+            val targetStr = PriceFormatter.formatUsdPrice(effectiveSlPrice ?: livePrice)
+            val pctBadge = pctFromEntry?.let { " ${PriceFormatter.formatSignedPct(it)}" }.orEmpty()
             return ExitEvalResult(
                 triggeredKind = ExitTriggerKind.STOP_LOSS,
                 sellPct = 100,
                 pctFromEntry = pctFromEntry,
-                title = "Stop Loss: ${plan.symbol} ${PriceFormatter.formatSignedPct(pctFromEntry)}",
-                reason = "${plan.symbol} dropped to $priceStr (entry ${PriceFormatter.formatUsdPrice(plan.entryPriceUsd)}). Tap to sell 100% to SOL.",
+                title = "Stop Loss: ${plan.symbol}$pctBadge",
+                reason = "${plan.symbol} dropped to $priceStr (stop $targetStr). Tap to sell 100% to SOL.",
             )
         }
 
-        // 3. Take Profit (lock gains -> configured 50% or 100% exit)
-        val tpPct = plan.takeProfitPct
-        if (tpPct != null && tpPct > 0.0 && pctFromEntry != null && pctFromEntry >= tpPct) {
+        // 3. Take Profit (lock gains -> configured sell %; exact typed price takes precedence over legacy %)
+        val effectiveTpPrice = effectiveTakeProfitPriceUsd(plan)
+        val hitTakeProfit = when {
+            effectiveTpPrice != null && livePrice != null -> livePrice >= effectiveTpPrice
+            plan.takeProfitPct != null && plan.takeProfitPct > 0.0 && pctFromEntry != null -> pctFromEntry >= plan.takeProfitPct
+            else -> false
+        }
+        if (hitTakeProfit && livePrice != null) {
             val sellPct = plan.takeProfitSellPct.coerceIn(10, 100)
-            val priceStr = PriceFormatter.formatUsdPrice(livePrice ?: plan.entryPriceUsd)
+            val priceStr = PriceFormatter.formatUsdPrice(livePrice)
+            val targetStr = PriceFormatter.formatUsdPrice(effectiveTpPrice ?: livePrice)
+            val pctBadge = pctFromEntry?.let { " ${PriceFormatter.formatSignedPct(it)}" }.orEmpty()
             return ExitEvalResult(
                 triggeredKind = ExitTriggerKind.TAKE_PROFIT,
                 sellPct = sellPct,
                 pctFromEntry = pctFromEntry,
-                title = "Take Profit: ${plan.symbol} ${PriceFormatter.formatSignedPct(pctFromEntry)}",
-                reason = "${plan.symbol} reached $priceStr (entry ${PriceFormatter.formatUsdPrice(plan.entryPriceUsd)}). Tap to sell $sellPct% to SOL.",
+                title = "Take Profit: ${plan.symbol}$pctBadge",
+                reason = "${plan.symbol} reached $priceStr (target $targetStr). Tap to sell $sellPct% to SOL.",
             )
         }
 
@@ -102,16 +116,27 @@ object ExitPlanEvaluator {
         return (entryPriceUsd * (1.0 + pct / 100.0)).coerceAtLeast(0.0)
     }
 
+    fun effectiveTakeProfitPriceUsd(plan: ExitPlan): Double? {
+        plan.takeProfitPriceUsd?.takeIf { it.isFinite() && it > 0.0 }?.let { return it }
+        val pct = plan.takeProfitPct?.takeIf { it.isFinite() && it > 0.0 } ?: return null
+        return targetPriceUsd(plan.entryPriceUsd, pct).takeIf { it > 0.0 }
+    }
+
+    fun effectiveStopLossPriceUsd(plan: ExitPlan): Double? {
+        plan.stopLossPriceUsd?.takeIf { it.isFinite() && it > 0.0 }?.let { return it }
+        val pct = plan.stopLossPct?.takeIf { it.isFinite() && it < 0.0 } ?: return null
+        return targetPriceUsd(plan.entryPriceUsd, pct).takeIf { it > 0.0 }
+    }
+
     fun compactRulesText(plan: ExitPlan): String {
         val parts = mutableListOf<String>()
-        plan.takeProfitPct?.takeIf { it > 0.0 }?.let { tp ->
-            val label = if (abs(tp - 100.0) < 0.1) "2x"
-            else if (abs(tp - 200.0) < 0.1) "3x"
-            else "+${tp.toInt()}%"
-            parts += "TP $label (${plan.takeProfitSellPct}%)"
+        val tpPrice = effectiveTakeProfitPriceUsd(plan)
+        if (tpPrice != null) {
+            parts += "TP ${PriceFormatter.formatUsdPrice(tpPrice)} (${plan.takeProfitSellPct}%)"
         }
-        plan.stopLossPct?.takeIf { it < 0.0 }?.let { sl ->
-            parts += "SL ${sl.toInt()}%"
+        val slPrice = effectiveStopLossPriceUsd(plan)
+        if (slPrice != null) {
+            parts += "SL ${PriceFormatter.formatUsdPrice(slPrice)}"
         }
         plan.rugLiquidityDropPct?.takeIf { it > 0.0 }?.let { rug ->
             parts += "Rug -${rug.toInt()}%"

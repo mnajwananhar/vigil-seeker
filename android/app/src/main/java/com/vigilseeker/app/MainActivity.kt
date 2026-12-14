@@ -85,15 +85,18 @@ import com.vigilseeker.app.ui.screens.AddressBookScreen
 import com.vigilseeker.app.ui.screens.AlertsScreen
 import com.vigilseeker.app.ui.screens.AppLockScreen
 import com.vigilseeker.app.ui.screens.DisplayTradingScreen
+import com.vigilseeker.app.ui.screens.LinkInspectionScreen
 import com.vigilseeker.app.ui.screens.NetworkDiagnosticsScreen
 import com.vigilseeker.app.ui.screens.NewsScreen
 import com.vigilseeker.app.ui.screens.OnboardingScreen
 import com.vigilseeker.app.ui.screens.PinSetupScreen
 import com.vigilseeker.app.ui.screens.PulseScreen
+import com.vigilseeker.app.ui.screens.SafeHavenSweepScreen
 import com.vigilseeker.app.ui.screens.ScanPayScreen
 import com.vigilseeker.app.ui.screens.SecurityPrivacyScreen
 import com.vigilseeker.app.ui.screens.SendFlowScreen
 import com.vigilseeker.app.ui.screens.SettingsHubScreen
+import com.vigilseeker.app.ui.screens.SolEarnScreen
 import com.vigilseeker.app.ui.screens.TransactionAuthOverlay
 import com.vigilseeker.app.ui.screens.VaultScreen
 import com.vigilseeker.app.ui.screens.WatchedWalletsScreen
@@ -181,6 +184,7 @@ class MainActivity : FragmentActivity() {
                 PredictiveBackHandler(
                     enabled = hasSubScreen &&
                         !anyDialogOpen &&
+                        !state.showWalletCleanupSheet &&
                         !state.isAppLocked &&
                         state.pendingTxAuthSummary == null &&
                         !state.showOnboarding &&
@@ -223,8 +227,9 @@ class MainActivity : FragmentActivity() {
                         state.confirmDeleteWatchedWallet != null -> viewModel.dismissDeleteWatchedWalletDialog()
                         state.confirmDisconnectWallet -> viewModel.dismissDisconnectWalletDialog()
                         state.confirmSwitchCluster != null -> viewModel.dismissClusterSwitchDialog()
-                        hasSubScreen -> viewModel.popSubScreen()
                         state.showWalletCleanupSheet -> viewModel.dismissWalletCleanupSheet()
+                        hasSubScreen -> viewModel.popSubScreen()
+                        state.showBuySheet && state.swapPickerSide != null -> viewModel.closeSwapTokenPicker()
                         state.showBuySheet -> viewModel.dismissBuySheet()
                         showDossier -> viewModel.dismissAuditSheet()
                         state.showWalletInspectorSheet -> viewModel.dismissWalletInspectorSheet()
@@ -361,7 +366,10 @@ class MainActivity : FragmentActivity() {
                                             viewModel.scanOwnWalletCleanup()
                                         },
                                         onOpenReceive = viewModel::openReceiveSheet,
+                                        onOpenSwap = viewModel::openSwapHub,
                                         onOpenSend = viewModel::openPaySheet,
+                                        onOpenEarn = viewModel::openSolEarnScreen,
+                                        onOpenSafeHavenSweep = { viewModel.openSafeHavenSweep() },
                                         onToggleHideBalances = viewModel::toggleHideBalances,
                                         onSaveCounterpartyContact = viewModel::saveCounterpartyAsContact,
                                         onRetryOwnScan = {
@@ -371,17 +379,9 @@ class MainActivity : FragmentActivity() {
                                         onRefreshOwnHistory = { viewModel.loadOwnWalletHistory(loadMore = false) },
                                         onLoadMoreOwnHistory = { viewModel.loadOwnWalletHistory(loadMore = true) },
                                         onInspectHoldingMint = viewModel::openTokenAudit,
-                                        onOpenExitPlans = {
-                                            viewModel.selectAlertsSection(1)
-                                            viewModel.selectTab(VigilTab.ALERTS)
-                                        },
-                                        onProtectHolding = { preset ->
-                                            viewModel.openNewExitPlanSheet(preset)
-                                        },
                                         onOpenWalletCleanup = { preferApprovals ->
                                             viewModel.openWalletCleanupSheet(preferApprovals)
                                         },
-                                        onRescanCleanup = { viewModel.scanOwnWalletCleanup() },
                                         onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
                                     )
                                 }
@@ -485,21 +485,26 @@ class MainActivity : FragmentActivity() {
                             },
                             onCheckAsWallet = viewModel::openScannedAddressInWalletCheck,
                             onSendSolToAddress = viewModel::openScannedAddressInPay,
+                            onOpenOfficialMint = viewModel::openTokenAudit,
                         )
                     }
 
-                    // Full-Screen Two-Way Swap Sheet + Post-Swap Receipt
+                    // Full-Screen Any-to-Any Swap Sheet + Token Picker + Post-Swap Receipt
                     AnimatedVisibility(
                         visible = state.showBuySheet,
                         enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 5 },
                         exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
                     ) {
-                        val mint = state.tokenAudit?.tokenAddress ?: state.selectedPool?.tokenAddress.orEmpty()
                         BuyTokenSheet(
                             state = state,
-                            tokenBalance = viewModel.connectedTokenBalance(mint),
+                            payBalance = viewModel.swapAssetBalance(state.swapPayAsset.mint),
+                            receiveBalance = viewModel.swapAssetBalance(state.swapReceiveAsset.mint),
                             isHighExitDanger = viewModel.isCurrentTokenHighExitDanger(),
                             onDismiss = viewModel::dismissBuySheet,
+                            onOpenTokenPicker = viewModel::openSwapTokenPicker,
+                            onCloseTokenPicker = viewModel::closeSwapTokenPicker,
+                            onPickerQueryChange = viewModel::updateSwapPickerQuery,
+                            onSelectSwapToken = viewModel::selectSwapToken,
                             onFlipDirection = viewModel::flipSwapDirection,
                             onAmountChange = viewModel::updateBuySolAmount,
                             onApplyPreset = viewModel::applySwapPercentagePreset,
@@ -507,30 +512,6 @@ class MainActivity : FragmentActivity() {
                             onConfirmBuy = { viewModel.requestExecuteSwap(this@MainActivity) },
                             onSetExitPlan = { preset -> viewModel.openNewExitPlanSheet(preset) },
                             onCopyTx = { viewModel.showSnackbar("Transaction signature copied") },
-                        )
-                    }
-
-                    // Full-Screen Wallet Cleanup & Approval Revoker Sheet
-                    AnimatedVisibility(
-                        visible = state.showWalletCleanupSheet,
-                        enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 5 },
-                        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
-                    ) {
-                        val liveSolPrice = livePrices[VigilViewModel.SOL_MINT]?.priceUsd
-                            ?.takeIf { it > 0.0 }
-                            ?: state.market.solPriceUsd
-                        WalletCleanupSheet(
-                            state = state,
-                            solPriceUsd = liveSolPrice,
-                            onSelectSection = viewModel::selectCleanupSection,
-                            onRescan = { viewModel.scanOwnWalletCleanup() },
-                            onToggleEmptyAccount = viewModel::toggleEmptyAccountSelection,
-                            onToggleBatchSelection = viewModel::toggleSelectBatchEmptyAccounts,
-                            onRequestReclaimSelected = viewModel::requestReclaimSelectedRent,
-                            onRequestRevokeSingle = viewModel::requestRevokeSingleApproval,
-                            onRequestRevokeAll = viewModel::requestRevokeAllApprovals,
-                            onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
-                            onDismiss = viewModel::dismissWalletCleanupSheet,
                         )
                     }
 
@@ -566,6 +547,7 @@ class MainActivity : FragmentActivity() {
                                     VigilSubScreen.SETTINGS_HUB -> SettingsHubScreen(
                                         state = state,
                                         onNavigateSubScreen = viewModel::pushSubScreen,
+                                        onOpenWalletCleanup = viewModel::openWalletCleanupSheet,
                                         onConnectWallet = { viewModel.connectWallet(this@MainActivity) },
                                         onCopyAddress = { addr ->
                                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -585,7 +567,6 @@ class MainActivity : FragmentActivity() {
                                         onToggleBiometric = viewModel::setBiometricEnabled,
                                         onSelectAutoLockTimeout = viewModel::setAutoLockTimeout,
                                         onToggleRequireTxAuth = viewModel::setRequireAuthForTransactions,
-                                        onToggleHideBalances = viewModel::setHideBalances,
                                         onToggleHideInRecents = viewModel::setHideScreenInRecents,
                                         onShowMessage = { msg, isErr -> viewModel.showSnackbar(msg, isError = isErr) },
                                         onBack = viewModel::popSubScreen,
@@ -747,13 +728,75 @@ class MainActivity : FragmentActivity() {
                                             viewModel.dismissReceiveSheet()
                                             viewModel.selectTab(VigilTab.VAULT)
                                         },
+                                        onCreateSplitSession = viewModel::createSplitBillSession,
+                                        onSelectSplitSession = viewModel::selectSplitBillSession,
+                                        onCheckSplitPayments = viewModel::checkSplitBillPaymentsNow,
+                                        onToggleSplitCashPaid = viewModel::toggleSplitParticipantCashPaid,
+                                        onDeleteSplitSession = viewModel::deleteSplitBillSession,
                                         onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
+                                    )
+
+                                    VigilSubScreen.SAFE_HAVEN_SWEEP -> {
+                                        val sweepCandidates = remember(
+                                            state.ownWalletXray,
+                                            state.safeHavenTarget,
+                                        ) {
+                                            viewModel.swappableSafeHavenHoldings(state.safeHavenTarget)
+                                        }
+                                        SafeHavenSweepScreen(
+                                            state = state,
+                                            candidates = sweepCandidates,
+                                            onBack = viewModel::popSubScreen,
+                                            onSelectTarget = viewModel::setSafeHavenTarget,
+                                            onToggleMint = viewModel::toggleSafeHavenMint,
+                                            onConfirmSweep = { viewModel.requestExecuteSafeHavenSweep(this@MainActivity) },
+                                        )
+                                    }
+
+                                    VigilSubScreen.SOL_EARN -> SolEarnScreen(
+                                        state = state,
+                                        onBack = viewModel::popSubScreen,
+                                        onRefresh = viewModel::loadLstEarnOptions,
+                                        onStakeOption = viewModel::stakeSolIntoLst,
+                                        onUnstakeOption = viewModel::unstakeLstToSol,
+                                    )
+
+                                    VigilSubScreen.LINK_INSPECTOR -> LinkInspectionScreen(
+                                        state = state,
+                                        onBack = viewModel::popSubScreen,
+                                        onRetry = viewModel::retryLinkInspection,
                                     )
 
                                     null -> Unit
                                 }
                             }
                         }
+                    }
+
+                    // Full-Screen Token Accounts & Approvals Overlay (renders cleanly above both Vault and Settings)
+                    AnimatedVisibility(
+                        visible = state.showWalletCleanupSheet,
+                        enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 5 },
+                        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
+                    ) {
+                        val liveSolPrice = livePrices[VigilViewModel.SOL_MINT]?.priceUsd
+                            ?.takeIf { it > 0.0 }
+                            ?: state.market.solPriceUsd
+                        WalletCleanupSheet(
+                            state = state,
+                            solPriceUsd = liveSolPrice,
+                            onSelectSection = viewModel::selectCleanupSection,
+                            onRescan = { viewModel.scanOwnWalletCleanup() },
+                            onToggleEmptyAccount = viewModel::toggleEmptyAccountSelection,
+                            onToggleDustAccount = viewModel::toggleDustAccountSelection,
+                            onToggleBatchSelection = viewModel::toggleSelectBatchEmptyAccounts,
+                            onToggleDustBatchSelection = viewModel::toggleSelectBatchDustAccounts,
+                            onRequestReclaimSelected = viewModel::requestReclaimSelectedRent,
+                            onRequestRevokeSingle = viewModel::requestRevokeSingleApproval,
+                            onRequestRevokeAll = viewModel::requestRevokeAllApprovals,
+                            onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
+                            onDismiss = viewModel::dismissWalletCleanupSheet,
+                        )
                     }
 
                     // Confirmation Dialogs (Bank-Login Safety Discipline)
@@ -802,7 +845,7 @@ class MainActivity : FragmentActivity() {
                     }
 
                     if (state.confirmHoneypotSwap) {
-                        val sym = state.tokenAudit?.symbol ?: "this token"
+                        val sym = state.swapReceiveAsset.symbol.ifBlank { "this token" }
                         VigilConfirmDialog(
                             title = "High exit loss detected",
                             body = "Live Jupiter exit simulation shows selling $sym may fail or lose at least 25% right away. Cancel to stay protected.",
@@ -816,26 +859,57 @@ class MainActivity : FragmentActivity() {
 
                     if (state.confirmReclaimRent) {
                         val report = state.walletCleanupReport
-                        val selectedBatch = report?.emptyAccounts
-                            .orEmpty()
-                            .filter { it.tokenAccountAddress in state.selectedEmptyAccountAddresses }
-                            .take(SolanaRpcClient.MAX_CLEANUP_BATCH)
-                        val count = selectedBatch.size
-                        val reclaimSol = selectedBatch.sumOf { it.lamports }.toDouble() / 1_000_000_000.0
-                        val solFormatted = String.format(Locale.US, "%.4f", reclaimSol)
+                        val isBurnTab = state.cleanupActiveSection == 1
+                        val dustBatch = if (isBurnTab) {
+                            report?.dustAccounts
+                                .orEmpty()
+                                .filter { it.tokenAccountAddress in state.selectedDustAccountAddresses }
+                                .take(SolanaRpcClient.MAX_DUST_BURN_BATCH)
+                        } else {
+                            emptyList()
+                        }
+                        val emptyBatch = if (!isBurnTab) {
+                            report?.emptyAccounts
+                                .orEmpty()
+                                .filter { it.tokenAccountAddress in state.selectedEmptyAccountAddresses }
+                                .take(SolanaRpcClient.MAX_CLEANUP_BATCH)
+                        } else {
+                            emptyList()
+                        }
+                        val count = if (isBurnTab) dustBatch.size else emptyBatch.size
+                        val totalLamports = if (isBurnTab) {
+                            dustBatch.sumOf { it.lamports }
+                        } else {
+                            emptyBatch.sumOf { it.lamports }
+                        }
+                        val grossSol = totalLamports.toDouble() / 1_000_000_000.0
+                        val netSol = (grossSol - 0.000005).coerceAtLeast(0.0)
+                        val netFormatted = String.format(Locale.US, "%.4f", netSol)
                         val liveSolPrice = livePrices[VigilViewModel.SOL_MINT]?.priceUsd
                             ?.takeIf { it > 0.0 }
                             ?: state.market.solPriceUsd
-                        val usdVal = reclaimSol * liveSolPrice
+                        val usdVal = netSol * liveSolPrice
                         val fiatSuffix = if (usdVal >= 0.01) {
                             " (${PriceFormatter.formatDisplayPrice(usdVal, state.displayCurrency, state.usdToDisplayRate)})"
                         } else {
                             ""
                         }
+                        val dialogTitle = if (isBurnTab) {
+                            "Burn & close $count dust ${if (count == 1) "token" else "tokens"}?"
+                        } else {
+                            "Close $count empty ${if (count == 1) "account" else "accounts"}?"
+                        }
+                        val dialogBody = if (isBurnTab) {
+                            val dustNames = dustBatch.joinToString(", ") { it.symbol }
+                            "Permanently burns $count selected dust ${if (count == 1) "token" else "tokens"} ($dustNames), closes ${if (count == 1) "the account" else "all $count accounts"}, and returns +$netFormatted SOL$fiatSuffix net (after ~0.000005 SOL network fee, 0% VIGIL fee)."
+                        } else {
+                            "Closes $count zero-balance token ${if (count == 1) "account" else "accounts"} with zero loss of holdings and returns +$netFormatted SOL$fiatSuffix net to your wallet (after ~0.000005 SOL network fee, 0% VIGIL fee)."
+                        }
                         VigilConfirmDialog(
-                            title = "Claim +$solFormatted SOL rent?",
-                            body = "This closes $count zero-balance token ${if (count == 1) "account" else "accounts"} and returns +$solFormatted SOL$fiatSuffix directly to your wallet. Network fee is ~0.000005 SOL.",
-                            confirmLabel = "Sign & claim",
+                            title = dialogTitle,
+                            body = dialogBody,
+                            confirmLabel = if (isBurnTab) "Burn & close" else "Sign & close",
+                            destructive = isBurnTab,
                             onConfirm = { viewModel.executeReclaimSolRent(this@MainActivity) },
                             onDismiss = viewModel::dismissReclaimRentDialog,
                         )
@@ -982,15 +1056,22 @@ class MainActivity : FragmentActivity() {
         val openSellMint = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_SELL_MINT)
         val sellPercent = intent.getIntExtra(NotificationHelper.EXTRA_SELL_PERCENT, 100)
         val openWallet = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_WALLET)
-        if (openTab != null || openMint != null || openSwapMint != null || openSellMint != null || openWallet != null) {
-            viewModel.handleDeepLink(openTab, openMint, openSwapMint, openWallet, openSellMint, sellPercent)
+        val openLinkUrl = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_LINK_URL)
+        if (openTab != null || openMint != null || openSwapMint != null || openSellMint != null || openWallet != null || openLinkUrl != null) {
+            viewModel.handleDeepLink(openTab, openMint, openSwapMint, openWallet, openSellMint, sellPercent, openLinkUrl)
             return
         }
 
         val dataUri = intent.dataString
-        if (!dataUri.isNullOrBlank() && dataUri.lowercase().startsWith("solana:")) {
-            viewModel.handleScannedInput(dataUri)
-            return
+        if (!dataUri.isNullOrBlank()) {
+            val lower = dataUri.lowercase()
+            if (lower.startsWith("solana:") ||
+                lower.startsWith("solana-action:") ||
+                (lower.startsWith("https://") && lower.contains("/pay?"))
+            ) {
+                viewModel.handleScannedInput(dataUri)
+                return
+            }
         }
         if (intent.action == NfcAdapter.ACTION_NDEF_DISCOVERED) {
             @Suppress("DEPRECATION")

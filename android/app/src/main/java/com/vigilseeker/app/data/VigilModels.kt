@@ -217,6 +217,8 @@ data class JupiterQuoteResult(
 data class JupiterSwapTxResult(
     val swapTransactionBase64: String,
     val lastValidBlockHeight: Long,
+    val devnetMint: String? = null,
+    val mainnetMint: String? = null,
 )
 
 @Immutable
@@ -229,6 +231,8 @@ data class SolanaPayDraft(
     val tokenAmount: Double = 0.0,
     val label: String = "VIGIL Seeker Pay",
     val memo: String = "",
+    val splTokenMint: String? = null,
+    val referencePubkey: String? = null,
 )
 
 @Immutable
@@ -343,7 +347,165 @@ data class TokenAuditResult(
     val topHolders: List<TopWhaleHolder> = emptyList(),
     val holdersChart: List<HolderGrowthPoint> = emptyList(),
     val recentTrades: List<LiveTokenTrade> = emptyList(),
+    val impersonatorOf: CanonicalTokenComparison? = null,
     val attribution: String,
+)
+
+@Immutable
+data class CanonicalTokenComparison(
+    val officialMint: String,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String? = null,
+    val priceUsd: Double = 0.0,
+    val liquidityUsd: Double = 0.0,
+    val fdvUsd: Double = 0.0,
+    val reason: String = "",
+)
+
+@Immutable
+data class LstEarnOption(
+    val mint: String,
+    val symbol: String,
+    val name: String,
+    val protocol: String,
+    val imageUrl: String? = null,
+    val apyPct: Double,
+    val apySource: String,
+    val priceUsd: Double,
+    val solExchangeRate: Double,
+    val liquidityUsd: Double,
+    val fdvUsd: Double,
+    val highlight: String,
+)
+
+@Immutable
+data class LstEarnBundle(
+    val solPriceUsd: Double = 0.0,
+    val options: List<LstEarnOption> = emptyList(),
+    val updatedAt: String = "",
+)
+
+enum class DomainTrustStatus {
+    VERIFIED_OFFICIAL,
+    LOOKALIKE_PHISHING,
+    UNVERIFIED_EXTERNAL,
+    INSECURE,
+}
+
+@Immutable
+data class LinkActionMetadata(
+    val title: String,
+    val description: String,
+    val label: String,
+    val iconUrl: String? = null,
+)
+
+@Immutable
+data class LinkTxInspection(
+    val programLabels: List<String> = emptyList(),
+    val unknownProgramIds: List<String> = emptyList(),
+    val hasTokenApprove: Boolean = false,
+    val hasSetAuthority: Boolean = false,
+    val requiredSignatures: Int = 1,
+    val simulationSucceeded: Boolean? = null,
+    val simulationError: String? = null,
+)
+
+@Immutable
+data class LinkInspectionReport(
+    val inputUrl: String,
+    val targetUrl: String,
+    val hostname: String,
+    val matchedOfficialBrand: String? = null,
+    val matchedOfficialDomain: String? = null,
+    val domainStatus: DomainTrustStatus,
+    val isBlinkOrAction: Boolean,
+    val riskScore: Int,
+    val riskLevel: RiskLevel,
+    val verdictTitle: String,
+    val verdictSummary: String,
+    val actionMeta: LinkActionMetadata? = null,
+    val txInspection: LinkTxInspection? = null,
+    val checks: List<SecurityCheckItem> = emptyList(),
+)
+
+enum class SplitBillMode {
+    EQUAL,
+    CUSTOM,
+}
+
+enum class SplitPaymentStatus {
+    UNPAID,
+    ON_CHAIN,
+    CASH,
+}
+
+@Immutable
+data class SplitBillParticipant(
+    val index: Int,
+    val label: String,
+    val referencePubkey: String,
+    val isHost: Boolean = false,
+    val fiatAmount: Double = 0.0,
+    val tokenAmount: Double = 0.0,
+    val status: SplitPaymentStatus = SplitPaymentStatus.UNPAID,
+    val isPaid: Boolean = false,
+    val signature: String? = null,
+    val paidAtMs: Long? = null,
+)
+
+@Immutable
+data class SplitBillSession(
+    val id: String,
+    val title: String,
+    val hostWalletAddress: String,
+    val cluster: String,
+    val currencyCode: String,
+    val subtotalFiat: Double,
+    val tipPercent: Int,
+    val totalFiat: Double,
+    val tokenSymbol: String,
+    val splitMode: SplitBillMode,
+    val includeHostShare: Boolean,
+    val participants: List<SplitBillParticipant>,
+    val createdAtMs: Long,
+) {
+    val collectableParticipants: List<SplitBillParticipant>
+        get() = participants.filter { !it.isHost }
+    val paidCount: Int
+        get() = collectableParticipants.count { it.isPaid }
+    val totalCollectableCount: Int
+        get() = collectableParticipants.size
+    val collectedTokenAmount: Double
+        get() = collectableParticipants.filter { it.isPaid }.sumOf { it.tokenAmount }
+    val totalCollectableTokenAmount: Double
+        get() = collectableParticipants.sumOf { it.tokenAmount }
+    val collectedFiatAmount: Double
+        get() = collectableParticipants.filter { it.isPaid }.sumOf { it.fiatAmount }
+    val totalCollectableFiatAmount: Double
+        get() = collectableParticipants.sumOf { it.fiatAmount }
+    val isFullySettled: Boolean
+        get() = collectableParticipants.isNotEmpty() && collectableParticipants.all { it.isPaid }
+}
+
+enum class SafeHavenTarget(val symbol: String, val mint: String, val decimals: Int) {
+    USDC("USDC", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", 6),
+    SOL("SOL", "So11111111111111111111111111111111111111112", 9),
+}
+
+@Immutable
+data class SafeHavenQuoteItem(
+    val mint: String,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String?,
+    val decimals: Int,
+    val heldBalance: Double,
+    val heldValueUsd: Double,
+    val quote: JupiterQuoteResult? = null,
+    val estimatedOutUi: Double = 0.0,
+    val error: String? = null,
 )
 
 @Immutable
@@ -352,6 +514,7 @@ data class WalletHoldingXray(
     val symbol: String,
     val name: String,
     val imageUrl: String? = null,
+    val decimals: Int? = null,
     val balance: Double,
     val priceUsd: Double,
     val valueUsd: Double,
@@ -540,8 +703,10 @@ data class ExitPlan(
     val imageUrl: String? = null,
     val entryPriceUsd: Double,
     val baselineLiquidityUsd: Double = 0.0,
+    val takeProfitPriceUsd: Double? = null,
     val takeProfitPct: Double? = 100.0,
     val takeProfitSellPct: Int = 50,
+    val stopLossPriceUsd: Double? = null,
     val stopLossPct: Double? = -25.0,
     val rugLiquidityDropPct: Double? = 30.0,
     val active: Boolean = true,
@@ -612,17 +777,46 @@ data class TokenDelegateApprovalItem(
 }
 
 @Immutable
+data class DustTokenAccountItem(
+    val tokenAccountAddress: String,
+    val mint: String,
+    val programId: String,
+    val lamports: Long,
+    val rawAmount: String,
+    val decimals: Int,
+    val uiBalance: Double,
+    val valueUsd: Double,
+    val symbol: String,
+    val name: String,
+    val imageUrl: String? = null,
+) {
+    val reclaimSol: Double
+        get() = lamports.toDouble() / 1_000_000_000.0
+
+    val isToken2022: Boolean
+        get() = programId == SolanaRpcClient.TOKEN_2022_PROGRAM_ID
+}
+
+@Immutable
 data class WalletCleanupReport(
     val walletAddress: String,
     val network: String,
     val emptyAccounts: List<EmptyTokenAccountItem>,
+    val dustAccounts: List<DustTokenAccountItem> = emptyList(),
     val activeApprovals: List<TokenDelegateApprovalItem>,
     val totalReclaimableLamports: Long,
+    val totalDustReclaimableLamports: Long = 0L,
     val totalExposedNowUsd: Double,
     val scannedAtMs: Long,
 ) {
     val totalReclaimableSol: Double
         get() = totalReclaimableLamports.toDouble() / 1_000_000_000.0
+
+    val totalDustReclaimableSol: Double
+        get() = totalDustReclaimableLamports.toDouble() / 1_000_000_000.0
+
+    val totalCombinedReclaimableSol: Double
+        get() = (totalReclaimableLamports + totalDustReclaimableLamports).toDouble() / 1_000_000_000.0
 
     val revocableApprovals: List<TokenDelegateApprovalItem>
         get() = activeApprovals.filterNot { it.isFrozen }
@@ -750,6 +944,23 @@ data class SignedAttestation(
     val timestampLabel: String,
 )
 
+enum class SwapPickerSide {
+    PAY,
+    RECEIVE,
+}
+
+@Immutable
+data class SwapTokenAsset(
+    val mint: String,
+    val symbol: String,
+    val name: String,
+    val decimals: Int,
+    val imageUrl: String? = null,
+    val priceUsd: Double = 0.0,
+    val riskLevel: RiskLevel? = null,
+    val isVerified: Boolean = false,
+)
+
 @Immutable
 data class SwapReceiptState(
     val isBuy: Boolean,
@@ -768,6 +979,8 @@ data class SwapReceiptState(
     val tokenImageUrl: String? = null,
     val entryPriceUsd: Double = 0.0,
     val baselineLiquidityUsd: Double = 0.0,
+    val paySymbol: String? = null,
+    val receiveSymbol: String? = null,
 )
 
 enum class DataSourceMode {
@@ -834,6 +1047,9 @@ enum class VigilSubScreen {
     SET_EXIT_PLAN,
     SEND_FLOW,
     RECEIVE_FLOW,
+    SAFE_HAVEN_SWEEP,
+    SOL_EARN,
+    LINK_INSPECTOR,
 }
 
 enum class PinSetupMode {

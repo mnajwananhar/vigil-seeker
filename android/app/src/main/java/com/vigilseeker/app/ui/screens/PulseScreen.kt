@@ -224,8 +224,8 @@ fun PulseScreen(
                     color = VigilPalette.InkPrimary,
                     fontFamily = VigilFonts.Display,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 20.sp,
-                    letterSpacing = 0.6.sp,
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.3).sp,
                 )
             }
 
@@ -886,8 +886,9 @@ private fun MarketPoolRow(
                         text = displayTitle,
                         color = VigilPalette.InkPrimary,
                         fontFamily = VigilFonts.Body,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        letterSpacing = (-0.2).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -904,8 +905,9 @@ private fun MarketPoolRow(
                     text = ticker,
                     color = VigilPalette.InkMuted,
                     fontFamily = VigilFonts.Body,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.45.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -934,7 +936,7 @@ private fun MarketPoolRow(
                         VigilLivePriceText(
                             basePriceUsd = pool.priceUsd,
                             liveTick = liveTick,
-                            fontSizeSp = 15f,
+                            fontSizeSp = 17f,
                             fontWeight = FontWeight.Bold,
                             currency = currency,
                             usdToFiatRate = usdToFiatRate,
@@ -943,10 +945,13 @@ private fun MarketPoolRow(
                         Text(
                             text = PriceFormatter.formatCompactDisplay(pool.fdvUsd, currency, usdToFiatRate),
                             color = VigilPalette.InkPrimary,
-                            fontFamily = VigilFonts.Body,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                letterSpacing = (-0.3).sp,
+                                fontFeatureSettings = "tnum",
+                            ),
                             maxLines = 1,
                         )
                     }
@@ -965,8 +970,8 @@ private fun MarketPoolRow(
                         text = formattedPct,
                         color = trendColor,
                         fontFamily = VigilFonts.Body,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                     )
@@ -1033,8 +1038,9 @@ private fun TokenizedStockRow(
                         text = cleanStockTitle,
                         color = VigilPalette.InkPrimary,
                         fontFamily = VigilFonts.Body,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        letterSpacing = (-0.2).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -1054,7 +1060,9 @@ private fun TokenizedStockRow(
                     Text(
                         text = stock.symbol.uppercase(),
                         color = VigilPalette.InkMuted,
-                        fontSize = 13.sp,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.45.sp,
                         maxLines = 1,
                     )
                     stock.issuerName?.takeIf { it.isNotBlank() }?.let { issuer ->
@@ -1085,10 +1093,13 @@ private fun TokenizedStockRow(
                         PriceFormatter.formatCompactDisplay(stock.marketCapUsd, currency, usdToFiatRate)
                     },
                     color = VigilPalette.InkPrimary,
-                    fontFamily = VigilFonts.Body,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        letterSpacing = (-0.3).sp,
+                        fontFeatureSettings = "tnum",
+                    ),
                     maxLines = 1,
                 )
                 Box(
@@ -1101,8 +1112,8 @@ private fun TokenizedStockRow(
                     Text(
                         text = String.format(Locale.US, "%s %.1f%%", arrow, abs(stock.priceChange24h)),
                         color = trendColor,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                     )

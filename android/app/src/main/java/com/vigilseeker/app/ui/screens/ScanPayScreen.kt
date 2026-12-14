@@ -344,7 +344,7 @@ fun ScanPayScreen(
                             showShadow = false,
                         )
                         Text(
-                            text = "Scan a token QR, wallet, or Solana Pay code",
+                            text = "Scan a token QR, wallet, Blink, or Solana Pay code",
                             color = Color.White.copy(alpha = 0.94f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -427,7 +427,7 @@ fun ScanPayScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (manualInput.isEmpty()) {
                             Text(
-                                text = "Paste token CA, wallet, or .skr",
+                                text = "Paste CA, Blink / dApp URL, or .skr",
                                 color = VigilPalette.InkMuted,
                                 fontSize = 14.sp,
                                 maxLines = 1,

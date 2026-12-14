@@ -10,11 +10,14 @@ import {
   KNOWN_REGULATED_STABLE_MINTS,
   KNOWN_VERIFIED_ECOSYSTEM_MINTS,
   KNOWN_VERIFIED_LST_MINTS,
-  assessPoolRisk,
-  classifyRiskLevel,
 } from "./riskEngine.js";
 import { getEnv } from "./runtimeEnv.js";
-import { fetchJupiterShield, fetchJupiterTokensV2Meta } from "./securityClients.js";
+import {
+  evaluateUnifiedTokenRisk,
+  fetchDexScreenerToken,
+  fetchJupiterShield,
+  fetchJupiterTokensV2Meta,
+} from "./securityClients.js";
 import type {
   WalletHistoryItem,
   WalletHistoryResponse,
@@ -179,12 +182,17 @@ export async function scanWalletPortfolioXray(
     rpcCall<{ value: number }>(rpcs, "getBalance", [address]),
   ]);
 
-  // Run SPL & Token-2022 queries sequentially to avoid triggering public RPC burst 429s
+  // Run SPL & Token-2022 queries sequentially to avoid triggering public RPC burst 429s.
+  // CRITICAL: Never silently pretend a wallet has 0 SPL tokens when ALL RPC endpoints reject getTokenAccountsByOwner!
+  let splFetchFailed = false;
   const splRes = await rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
     address,
     { programId: SPL_TOKEN_PROGRAM_ID },
     { encoding: "jsonParsed" },
-  ]).catch(() => ({ value: [] }));
+  ]).catch(() => {
+    splFetchFailed = true;
+    return { value: [] };
+  });
 
   const t22Res = await rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
     address,
@@ -192,12 +200,17 @@ export async function scanWalletPortfolioXray(
     { encoding: "jsonParsed" },
   ]).catch(() => ({ value: [] }));
 
+  if (splFetchFailed && (t22Res?.value?.length ?? 0) === 0) {
+    throw new Error("Solana RPC unavailable for SPL token holdings scan");
+  }
+
   const solPrice = marketRes.data.solPriceUsd;
   const solBalance = (balRes?.value ?? 0) / 1_000_000_000;
   const solValueUsd = solBalance * solPrice;
 
-  // Aggregate non-zero fungible SPL balances by mint
+  // Aggregate non-zero fungible SPL balances and decimals by mint
   const rawBalanceByMint = new Map<string, number>();
+  const rawDecimalsByMint = new Map<string, number>();
   for (const acc of [...(splRes?.value ?? []), ...(t22Res?.value ?? [])]) {
     const info = acc?.account?.data?.parsed?.info;
     const mint: string | undefined = info?.mint;
@@ -208,6 +221,7 @@ export async function scanWalletPortfolioXray(
       continue;
     }
     rawBalanceByMint.set(mint, (rawBalanceByMint.get(mint) ?? 0) + uiAmount);
+    rawDecimalsByMint.set(mint, decimals);
   }
 
   // On Devnet, transparently map any VIGIL Devnet Mirror SPL Mint back to its canonical Mainnet mint
@@ -217,9 +231,15 @@ export async function scanWalletPortfolioXray(
       ? await resolveDevnetMirrorMints(Array.from(rawBalanceByMint.keys())).catch(() => new Map())
       : new Map();
   const balanceByMint = new Map<string, number>();
+  const decimalsByMint = new Map<string, number>();
   for (const [rawMint, bal] of rawBalanceByMint.entries()) {
-    const canonical = devnetMirrorMap.get(rawMint)?.mainnetMint ?? rawMint;
+    const mirror = devnetMirrorMap.get(rawMint);
+    const canonical = mirror?.mainnetMint ?? rawMint;
     balanceByMint.set(canonical, (balanceByMint.get(canonical) ?? 0) + bal);
+    const dec = mirror?.decimals ?? rawDecimalsByMint.get(rawMint);
+    if (typeof dec === "number" && Number.isFinite(dec)) {
+      decimalsByMint.set(canonical, dec);
+    }
   }
 
   // Prioritize well-known Solana blue-chips first, then remaining SPL accounts (up to 30)
@@ -260,6 +280,7 @@ export async function scanWalletPortfolioXray(
       symbol: "SOL",
       name: "Solana",
       imageUrl: marketRes.data.solImageUrl ?? null,
+      decimals: 9,
       balance: solBalance,
       priceUsd: solPrice,
       valueUsd: solValueUsd,
@@ -275,71 +296,108 @@ export async function scanWalletPortfolioXray(
     });
   }
 
+  // DexScreener fallback for SPL tokens missing CoinGecko/Jupiter price (e.g., fresh Pump.fun / PumpSwap launches)
+  const unpricedMints = mintList
+    .filter((mint) => {
+      const m = tokenMetrics.get(mint);
+      const lp = livePriceMap[mint]?.priceUsd ?? 0;
+      return (!m || m.priceUsd <= 0) && lp <= 0;
+    })
+    .slice(0, 6);
+  const dexFallbackMap = new Map<string, { priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; change24h: number }>();
+  if (unpricedMints.length > 0) {
+    const dexPairs = await Promise.all(
+      unpricedMints.map(async (mint) => {
+        const out = await fetchDexScreenerToken(mint).catch(() => ({ data: null }));
+        return [mint, out.data] as const;
+      })
+    );
+    for (const [mint, snap] of dexPairs) {
+      if (snap && snap.priceUsd !== null && snap.priceUsd > 0) {
+        dexFallbackMap.set(mint, {
+          priceUsd: snap.priceUsd,
+          liquidityUsd: snap.liquidityUsd,
+          volume24hUsd: snap.volume24hUsd,
+          fdvUsd: snap.fdvUsd,
+          change24h: snap.change24h ?? 0,
+        });
+      }
+    }
+  }
+
   for (const [mint, balance] of balanceByMint.entries()) {
     const m = tokenMetrics.get(mint);
+    const jupMeta = jupV2Map.get(mint) ?? null;
+    const dexSnap = dexFallbackMap.get(mint) ?? null;
     const shieldWarnings = shieldMap.get(mint) ?? [];
     const shieldFlags: string[] = shieldWarnings.map((w: { type: string }) => w.type);
     const hasCriticalShield = shieldWarnings.some(
       (w: { severity: string }) => w.severity === "critical"
     );
 
-    if (!m || m.priceUsd <= 0) {
-      // Surface unpriced/suspicious token accounts as quarantined dust instead of hiding silently
-      if (shieldFlags.length > 0) {
-        holdings.push({
-          mint,
-          symbol: mint.slice(0, 4).toUpperCase(),
-          name: "Unverified SPL Token",
-          imageUrl: null,
-          balance,
-          priceUsd: 0,
-          valueUsd: 0,
-          priceChange24h: 0,
-          liquidityUsd: 0,
-          riskScore: hasCriticalShield ? 90 : 65,
-          healthScore: hasCriticalShield ? 10 : 35,
-          riskLevel: hasCriticalShield ? "CRITICAL" : "HIGH",
-          isNativeSol: false,
-          securityFlags: shieldFlags,
-          isVerified: false,
-          isSpamOrDust: true,
-        });
-      }
+    const liveEntry = livePriceMap[mint];
+    const effectivePriceUsd =
+      (liveEntry && Number.isFinite(liveEntry.priceUsd) && liveEntry.priceUsd > 0
+        ? liveEntry.priceUsd
+        : 0) ||
+      (m && m.priceUsd > 0 ? m.priceUsd : 0) ||
+      (dexSnap && dexSnap.priceUsd > 0 ? dexSnap.priceUsd : 0);
+
+    const resolvedSymbol = m?.symbol || jupMeta?.symbol || mint.slice(0, 4).toUpperCase();
+    const resolvedName = m?.name || jupMeta?.name || "Solana SPL Token";
+    const resolvedImage = m?.imageUrl ?? jupMeta?.iconUrl ?? null;
+
+    if (effectivePriceUsd <= 0) {
+      // Never silently drop a non-zero SPL token the user holds!
+      holdings.push({
+        mint,
+        symbol: resolvedSymbol,
+        name: resolvedName,
+        imageUrl: resolvedImage,
+        decimals: decimalsByMint.get(mint) ?? m?.decimals ?? 6,
+        balance,
+        priceUsd: 0,
+        valueUsd: 0,
+        priceChange24h: 0,
+        liquidityUsd: m?.liquidityUsd ?? jupMeta?.jupLiquidityUsd ?? 0,
+        riskScore: hasCriticalShield ? 90 : 35,
+        healthScore: hasCriticalShield ? 10 : 65,
+        riskLevel: hasCriticalShield ? "CRITICAL" : "MODERATE",
+        isNativeSol: false,
+        securityFlags: shieldFlags,
+        isVerified: Boolean(jupMeta?.isVerified),
+        isSpamOrDust: hasCriticalShield,
+      });
       continue;
     }
 
-    const liveEntry = livePriceMap[mint];
-    const effectivePriceUsd =
-      liveEntry && Number.isFinite(liveEntry.priceUsd) && liveEntry.priceUsd > 0
-        ? liveEntry.priceUsd
-        : m.priceUsd;
     const rawChange24h =
       liveEntry && typeof liveEntry.change24h === "number" && Number.isFinite(liveEntry.change24h)
         ? liveEntry.change24h
-        : 0;
+        : (dexSnap?.change24h ?? 0);
     const valueUsd = balance * effectivePriceUsd;
-    const isDust = valueUsd < 0.25;
-    const jupMeta = jupV2Map.get(mint) ?? null;
+    const isDust = network !== "devnet" && valueUsd < 0.25;
     const rwaIssuer = await lookupSolanaRwaIssuerByMint(mint);
-    const assessment = assessPoolRisk({
-      tokenAddress: mint,
-      symbol: m.symbol,
+    const unified = evaluateUnifiedTokenRisk({
+      mint,
+      symbol: resolvedSymbol,
       priceUsd: effectivePriceUsd,
-      liquidityUsd: m.liquidityUsd,
-      volume24hUsd: m.volume24hUsd,
-      fdvUsd: m.fdvUsd,
+      liquidityUsd: Math.max(m?.liquidityUsd ?? 0, dexSnap?.liquidityUsd ?? 0),
+      volume24hUsd: m?.volume24hUsd || dexSnap?.volume24hUsd || 0,
+      fdvUsd: m?.fdvUsd || dexSnap?.fdvUsd || jupMeta?.jupMcapUsd || 0,
       priceChange5m: 0,
       priceChange1h: 0,
       priceChange24h: rawChange24h,
       buys1h: 0,
       sells1h: 0,
       poolAgeHours: null,
-      hasCoingeckoId: Boolean(m.coingeckoCoinId),
+      hasCoingeckoId: Boolean(m?.coingeckoCoinId),
       verifiedRwaIssuer: rwaIssuer,
       jupMeta,
+      shieldWarnings,
     });
 
-    const isVerifiedAsset = assessment.archetype !== "UNVERIFIED";
+    const isVerifiedAsset = unified.isVerifiedAsset;
     const actionableShieldWarnings = isVerifiedAsset
       ? shieldWarnings.filter(
           (w: { type: string }) => !regulatedAuthorityShieldTypes.has(String(w.type).toUpperCase())
@@ -350,40 +408,35 @@ export async function scanWalletPortfolioXray(
       (w: { severity: string }) => w.severity === "critical"
     );
 
-    const boostedRisk = rwaIssuer
-      ? assessment.riskScore
-      : Math.min(
-          100,
-          assessment.riskScore +
-            (actionableCritical ? 30 : actionableFlags.length > 0 ? 10 : 0)
-        );
-    const boostedLevel = classifyRiskLevel(boostedRisk);
+    const boostedRisk = unified.riskScore;
+    const boostedLevel = unified.riskLevel;
     const isSpamOrDust =
       !isVerifiedAsset && (isDust || (actionableCritical && valueUsd < 5));
 
     holdings.push({
       mint,
-      symbol: m.symbol,
-      name: m.name,
-      imageUrl: m.imageUrl ?? jupMeta?.iconUrl ?? null,
+      symbol: resolvedSymbol,
+      name: resolvedName,
+      imageUrl: resolvedImage,
+      decimals: decimalsByMint.get(mint) ?? m?.decimals ?? 6,
       balance,
       priceUsd: effectivePriceUsd,
       valueUsd,
       priceChange24h: rawChange24h,
-      liquidityUsd: assessment.effectiveLiquidityUsd,
+      liquidityUsd: unified.effectiveLiquidityUsd,
       riskScore: boostedRisk,
-      healthScore: 100 - boostedRisk,
+      healthScore: unified.healthScore,
       riskLevel: boostedLevel,
       isNativeSol: false,
       securityFlags: actionableFlags,
       isVerified:
-        isVerifiedAsset || (Boolean(m.coingeckoCoinId) && actionableFlags.length === 0),
+        isVerifiedAsset || (Boolean(m?.coingeckoCoinId) && actionableFlags.length === 0),
       isSpamOrDust,
     });
   }
 
   holdings.sort((a, b) => b.valueUsd - a.valueUsd);
-  const topHoldings = holdings.slice(0, 20);
+  const topHoldings = holdings.slice(0, 30);
   const totalValueUsd = topHoldings.reduce((acc, h) => acc + h.valueUsd, 0);
   let prevTotal24hUsd = 0;
   for (const h of topHoldings) {

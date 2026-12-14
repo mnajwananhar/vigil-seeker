@@ -35,7 +35,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.DisplayCurrency
+import com.vigilseeker.app.data.DustTokenAccountItem
 import com.vigilseeker.app.data.EmptyTokenAccountItem
 import com.vigilseeker.app.data.SolanaRpcClient
 import com.vigilseeker.app.data.TokenDelegateApprovalItem
@@ -60,12 +65,13 @@ import com.vigilseeker.app.util.PriceFormatter
 import java.util.Locale
 
 /**
- * Full-screen in-window overlay for reclaiming locked SOL rent from zero-balance SPL/Token-2022
- * accounts and revoking active third-party token spending delegates with 0% platform fee.
+ * Full-screen in-window overlay for managing Solana SPL/Token-2022 token accounts:
+ *   Tab 0: Empty (100% lossless zero-balance account closure to recover locked rent deposit)
+ *   Tab 1: Burn dust (explicit opt-in destructive burn & close for leftover balances under $1)
+ *   Tab 2: Approvals (third-party SPL delegate revocation)
  *
- * Rendered directly inside MainActivity's Compose window (like BuyTokenSheet and VigilPaySheet)
- * rather than a floating ModalBottomSheet Dialog so MWA LocalAssociationScenario never loses
- * window focus when Phantom/Solflare/Seed Vault launches on Android 16 / HyperOS.
+ * Rendered directly inside MainActivity's Compose window so MWA LocalAssociationScenario never
+ * loses window focus when Phantom, Solflare, or Seed Vault launches.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,7 +81,9 @@ fun WalletCleanupSheet(
     onSelectSection: (Int) -> Unit,
     onRescan: () -> Unit,
     onToggleEmptyAccount: (String) -> Unit,
+    onToggleDustAccount: (String) -> Unit = {},
     onToggleBatchSelection: () -> Unit,
+    onToggleDustBatchSelection: () -> Unit = {},
     onRequestReclaimSelected: () -> Unit,
     onRequestRevokeSingle: (TokenDelegateApprovalItem) -> Unit,
     onRequestRevokeAll: () -> Unit,
@@ -84,8 +92,9 @@ fun WalletCleanupSheet(
 ) {
     val ctx = LocalContext.current
     val report = state.walletCleanupReport
-    val isRentTab = state.cleanupActiveSection == 0
+    val activeTab = state.cleanupActiveSection.coerceIn(0, 2)
     val emptyCount = report?.emptyAccounts?.size ?: 0
+    val dustCount = report?.dustAccounts?.size ?: 0
     val approvalCount = report?.activeApprovals?.size ?: 0
 
     VigilAmbientSurface {
@@ -98,23 +107,25 @@ fun WalletCleanupSheet(
             verticalArrangement = Arrangement.spacedBy(VigilSpacing.md),
         ) {
             VigilSubScreenHeader(
-                title = "Rent & Approvals",
+                title = "Token Accounts",
                 subtitle = if (state.solanaCluster == "devnet") {
                     "Solana Devnet, 0% VIGIL fee"
                 } else {
-                    "0% VIGIL fee, returned straight to your wallet"
+                    "Close empty accounts, burn dust, or revoke approvals"
                 },
                 onBack = onDismiss,
             )
 
             VigilEditorialTabs(
                 tabs = listOf(
-                    if (emptyCount > 0) "Locked rent ($emptyCount)" else "Locked rent",
+                    if (emptyCount > 0) "Empty ($emptyCount)" else "Empty",
+                    if (dustCount > 0) "Burn dust ($dustCount)" else "Burn dust",
                     if (approvalCount > 0) "Approvals ($approvalCount)" else "Approvals",
                 ),
-                selectedIndex = state.cleanupActiveSection.coerceIn(0, 1),
+                selectedIndex = activeTab,
                 onSelect = onSelectSection,
                 scrollable = false,
+                spacing = 16.dp,
             )
 
             // Body (Loading / Error / Content with pull-to-refresh)
@@ -134,10 +145,17 @@ fun WalletCleanupSheet(
                 }
 
                 report != null -> {
+                    var pullRefreshing by remember { mutableStateOf(false) }
+                    LaunchedEffect(state.isScanningCleanup) {
+                        if (!state.isScanningCleanup) pullRefreshing = false
+                    }
                     PullToRefreshBox(
-                        isRefreshing = state.isScanningCleanup,
+                        isRefreshing = pullRefreshing && state.isScanningCleanup,
                         onRefresh = {
-                            if (!state.txInFlight) onRescan()
+                            if (!state.txInFlight) {
+                                pullRefreshing = true
+                                onRescan()
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -149,8 +167,8 @@ fun WalletCleanupSheet(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(VigilSpacing.sm),
                         ) {
-                            if (isRentTab) {
-                                LockedRentTabContent(
+                            when (activeTab) {
+                                0 -> EmptyAccountsTabContent(
                                     report = report,
                                     selectedAddresses = state.selectedEmptyAccountAddresses,
                                     solPriceUsd = solPriceUsd,
@@ -164,8 +182,23 @@ fun WalletCleanupSheet(
                                         onCopyFeedback("Token account address copied")
                                     },
                                 )
-                            } else {
-                                ApprovalsTabContent(
+
+                                1 -> BurnDustTabContent(
+                                    report = report,
+                                    selectedDustAddresses = state.selectedDustAccountAddresses,
+                                    solPriceUsd = solPriceUsd,
+                                    currency = state.displayCurrency,
+                                    usdToFiatRate = state.usdToDisplayRate,
+                                    onToggleDustAccount = onToggleDustAccount,
+                                    onToggleDustBatch = onToggleDustBatchSelection,
+                                    onCopyAddress = { addr ->
+                                        copyToClipboard(ctx, "Token account", addr)
+                                        HapticEngine.pulseTick(ctx)
+                                        onCopyFeedback("Token account address copied")
+                                    },
+                                )
+
+                                else -> ApprovalsTabContent(
                                     report = report,
                                     currency = state.displayCurrency,
                                     usdToFiatRate = state.usdToDisplayRate,
@@ -181,89 +214,165 @@ fun WalletCleanupSheet(
                         }
                     }
 
-                    // Sticky Bottom Execution CTA when actionable items exist
-                    if (isRentTab && report.emptyAccounts.isNotEmpty()) {
-                        val selectedItems = remember(report.emptyAccounts, state.selectedEmptyAccountAddresses) {
-                            report.emptyAccounts.filter { it.tokenAccountAddress in state.selectedEmptyAccountAddresses }
-                        }
-                        val selectedLamports = remember(selectedItems) {
-                            selectedItems.sumOf { it.lamports }
-                        }
-                        val selectedSol = selectedLamports.toDouble() / 1_000_000_000.0
-                        val solFormatted = String.format(Locale.US, "%.4f", selectedSol)
+                    // Transparent Net-SOL Breakdown + Sticky Bottom Execution CTA (strictly scoped to active tab)
+                    when (activeTab) {
+                        0 -> if (report.emptyAccounts.isNotEmpty()) {
+                            val selectedEmptyItems = remember(report.emptyAccounts, state.selectedEmptyAccountAddresses) {
+                                report.emptyAccounts.filter { it.tokenAccountAddress in state.selectedEmptyAccountAddresses }
+                            }
+                            val selectedCount = selectedEmptyItems.size
+                            val grossSol = selectedEmptyItems.sumOf { it.lamports }.toDouble() / 1_000_000_000.0
+                            val estimatedFeeSol = 0.000005
+                            val netSol = (grossSol - estimatedFeeSol).coerceAtLeast(0.0)
+                            val netFormatted = String.format(Locale.US, "%.4f", netSol)
 
-                        Button(
-                            onClick = onRequestReclaimSelected,
-                            enabled = selectedItems.isNotEmpty() && !state.txInFlight,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp),
-                            shape = RoundedCornerShape(VigilRadius.md),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VigilPalette.ActionPrimary,
-                                contentColor = VigilPalette.OnActionPrimary,
-                                disabledContainerColor = VigilPalette.SurfaceMid,
-                                disabledContentColor = VigilPalette.InkMuted,
-                            ),
-                        ) {
-                            if (state.txInFlight) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(VigilSpacing.md),
-                                    strokeWidth = 2.dp,
-                                    color = VigilPalette.OnActionPrimary,
-                                )
-                                Spacer(Modifier.width(VigilSpacing.xs))
-                                Text(
-                                    text = "Confirming in wallet...",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            } else {
-                                Text(
-                                    text = if (selectedItems.isEmpty()) {
-                                        "Select empty accounts to claim"
-                                    } else {
-                                        "Claim +$solFormatted SOL (${selectedItems.size})"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
+                            if (selectedCount > 0) {
+                                RentRecoveryBreakdownCard(
+                                    grossSol = grossSol,
+                                    estimatedFeeSol = estimatedFeeSol,
+                                    netSol = netSol,
+                                    solPriceUsd = solPriceUsd,
+                                    currency = state.displayCurrency,
+                                    usdToFiatRate = state.usdToDisplayRate,
                                 )
                             }
+
+                            Button(
+                                onClick = onRequestReclaimSelected,
+                                enabled = selectedCount > 0 && !state.txInFlight,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(VigilRadius.md),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VigilPalette.ActionPrimary,
+                                    contentColor = VigilPalette.OnActionPrimary,
+                                    disabledContainerColor = VigilPalette.SurfaceMid,
+                                    disabledContentColor = VigilPalette.InkMuted,
+                                ),
+                            ) {
+                                if (state.txInFlight) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(VigilSpacing.md),
+                                        strokeWidth = 2.dp,
+                                        color = VigilPalette.OnActionPrimary,
+                                    )
+                                    Spacer(Modifier.width(VigilSpacing.xs))
+                                    Text(
+                                        text = "Opening wallet to approve...",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (selectedCount == 0) {
+                                            "Select empty accounts to close"
+                                        } else {
+                                            "Close $selectedCount empty ${if (selectedCount == 1) "account" else "accounts"} (+$netFormatted SOL)"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
                         }
-                    } else if (!isRentTab && report.revocableApprovals.size > 1) {
-                        val batchCount = minOf(SolanaRpcClient.MAX_CLEANUP_BATCH, report.revocableApprovals.size)
-                        Button(
-                            onClick = onRequestRevokeAll,
-                            enabled = !state.txInFlight,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp),
-                            shape = RoundedCornerShape(VigilRadius.md),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VigilPalette.Danger,
-                                contentColor = VigilPalette.InkPrimary,
-                                disabledContainerColor = VigilPalette.SurfaceMid,
-                                disabledContentColor = VigilPalette.InkMuted,
-                            ),
-                        ) {
-                            if (state.txInFlight) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(VigilSpacing.md),
-                                    strokeWidth = 2.dp,
-                                    color = VigilPalette.InkPrimary,
+
+                        1 -> if (report.dustAccounts.isNotEmpty()) {
+                            val selectedDustItems = remember(report.dustAccounts, state.selectedDustAccountAddresses) {
+                                report.dustAccounts.filter { it.tokenAccountAddress in state.selectedDustAccountAddresses }
+                            }
+                            val selectedCount = selectedDustItems.size
+                            val grossSol = selectedDustItems.sumOf { it.lamports }.toDouble() / 1_000_000_000.0
+                            val estimatedFeeSol = 0.000005
+                            val netSol = (grossSol - estimatedFeeSol).coerceAtLeast(0.0)
+                            val netFormatted = String.format(Locale.US, "%.4f", netSol)
+
+                            if (selectedCount > 0) {
+                                RentRecoveryBreakdownCard(
+                                    grossSol = grossSol,
+                                    estimatedFeeSol = estimatedFeeSol,
+                                    netSol = netSol,
+                                    solPriceUsd = solPriceUsd,
+                                    currency = state.displayCurrency,
+                                    usdToFiatRate = state.usdToDisplayRate,
                                 )
-                                Spacer(Modifier.width(VigilSpacing.xs))
-                                Text(
-                                    text = "Revoking in wallet...",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            } else {
-                                Text(
-                                    text = "Revoke all ($batchCount)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                            }
+
+                            Button(
+                                onClick = onRequestReclaimSelected,
+                                enabled = selectedCount > 0 && !state.txInFlight,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(VigilRadius.md),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VigilPalette.Danger,
+                                    contentColor = VigilPalette.InkPrimary,
+                                    disabledContainerColor = VigilPalette.SurfaceMid,
+                                    disabledContentColor = VigilPalette.InkMuted,
+                                ),
+                            ) {
+                                if (state.txInFlight) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(VigilSpacing.md),
+                                        strokeWidth = 2.dp,
+                                        color = VigilPalette.InkPrimary,
+                                    )
+                                    Spacer(Modifier.width(VigilSpacing.xs))
+                                    Text(
+                                        text = "Opening wallet to approve...",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (selectedCount == 0) {
+                                            "Select dust tokens to burn"
+                                        } else {
+                                            "Burn & close $selectedCount dust (+$netFormatted SOL)"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> if (report.revocableApprovals.size > 1) {
+                            val batchCount = minOf(SolanaRpcClient.MAX_CLEANUP_BATCH, report.revocableApprovals.size)
+                            Button(
+                                onClick = onRequestRevokeAll,
+                                enabled = !state.txInFlight,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(VigilRadius.md),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VigilPalette.Danger,
+                                    contentColor = VigilPalette.InkPrimary,
+                                    disabledContainerColor = VigilPalette.SurfaceMid,
+                                    disabledContentColor = VigilPalette.InkMuted,
+                                ),
+                            ) {
+                                if (state.txInFlight) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(VigilSpacing.md),
+                                        strokeWidth = 2.dp,
+                                        color = VigilPalette.InkPrimary,
+                                    )
+                                    Spacer(Modifier.width(VigilSpacing.xs))
+                                    Text(
+                                        text = "Opening wallet to approve...",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Revoke all ($batchCount)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -276,7 +385,96 @@ fun WalletCleanupSheet(
 }
 
 @Composable
-private fun LockedRentTabContent(
+private fun RentRecoveryBreakdownCard(
+    grossSol: Double,
+    estimatedFeeSol: Double,
+    netSol: Double,
+    solPriceUsd: Double,
+    currency: DisplayCurrency,
+    usdToFiatRate: Double,
+) {
+    val netUsd = if (solPriceUsd > 0.0) netSol * solPriceUsd else 0.0
+    val netFiatSuffix = if (netUsd >= 0.01) {
+        " (${PriceFormatter.formatDisplayPrice(netUsd, currency, usdToFiatRate)})"
+    } else {
+        ""
+    }
+    Surface(
+        shape = RoundedCornerShape(VigilRadius.md),
+        color = VigilPalette.SurfaceLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = VigilSpacing.md, vertical = VigilSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            BreakdownRow(
+                label = "Rent deposit returned",
+                value = "+${String.format(Locale.US, "%.5f", grossSol)} SOL",
+                valueColor = VigilPalette.InkPrimary,
+                monoValue = true,
+            )
+            BreakdownRow(
+                label = "Solana network fee",
+                value = "~${String.format(Locale.US, "%.6f", estimatedFeeSol)} SOL",
+                valueColor = VigilPalette.InkMuted,
+                monoValue = true,
+            )
+            BreakdownRow(
+                label = "VIGIL fee",
+                value = "0%",
+                valueColor = VigilPalette.Safe,
+                monoValue = false,
+            )
+            HorizontalDivider(
+                color = VigilPalette.Hairline,
+                thickness = 0.5.dp,
+            )
+            BreakdownRow(
+                label = "Net to your wallet",
+                value = "+${String.format(Locale.US, "%.5f", netSol)} SOL$netFiatSuffix",
+                valueColor = VigilPalette.Safe,
+                monoValue = true,
+                emphasized = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BreakdownRow(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color,
+    monoValue: Boolean,
+    emphasized: Boolean = false,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            color = if (emphasized) VigilPalette.InkPrimary else VigilPalette.InkSecondary,
+            style = if (emphasized) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+        )
+        Text(
+            text = value,
+            color = valueColor,
+            fontFamily = if (monoValue) VigilFonts.Mono else VigilFonts.Body,
+            style = if (emphasized) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+            fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun EmptyAccountsTabContent(
     report: WalletCleanupReport,
     selectedAddresses: Set<String>,
     solPriceUsd: Double,
@@ -288,9 +486,8 @@ private fun LockedRentTabContent(
 ) {
     val totalSol = report.totalReclaimableSol
     val totalUsd = if (solPriceUsd > 0.0) totalSol * solPriceUsd else 0.0
-    val hasRent = report.emptyAccounts.isNotEmpty()
+    val hasEmpty = report.emptyAccounts.isNotEmpty()
 
-    // Tonal Hero Summary Card
     Surface(
         shape = RoundedCornerShape(VigilRadius.md),
         color = VigilPalette.SurfaceLow,
@@ -302,25 +499,21 @@ private fun LockedRentTabContent(
                 .padding(VigilSpacing.md),
             verticalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
         ) {
-            Text(
-                text = "Reclaimable rent deposit",
-                color = VigilPalette.InkSecondary,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            VigilSectionOverline(text = "Recoverable rent deposit")
             Row(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
             ) {
                 Text(
-                    text = if (hasRent) {
+                    text = if (hasEmpty) {
                         "+${String.format(Locale.US, "%.4f", totalSol)} SOL"
                     } else {
                         "0.0000 SOL"
                     },
-                    color = if (hasRent) VigilPalette.Safe else VigilPalette.InkPrimary,
+                    color = if (hasEmpty) VigilPalette.Safe else VigilPalette.InkPrimary,
                     style = MaterialTheme.typography.displayMedium,
                 )
-                if (hasRent && totalUsd >= 0.01) {
+                if (hasEmpty && totalUsd >= 0.01) {
                     Text(
                         text = "≈ ${PriceFormatter.formatDisplayPrice(totalUsd, currency, usdToFiatRate)}",
                         color = VigilPalette.InkSecondary,
@@ -330,14 +523,14 @@ private fun LockedRentTabContent(
                 }
             }
             Text(
-                text = "Closes zero-balance token accounts and returns 100% of locked SOL rent to your wallet. Non-zero holdings and NFTs are never touched.",
+                text = "Zero-balance token accounts lock ~0.00204 SOL each as a Solana rent deposit. Closing them is 100% lossless and returns the full deposit to your wallet.",
                 color = VigilPalette.InkSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
     }
 
-    if (!hasRent) {
+    if (!hasEmpty) {
         Surface(
             shape = RoundedCornerShape(VigilRadius.md),
             color = VigilPalette.SurfaceLow,
@@ -360,7 +553,7 @@ private fun LockedRentTabContent(
                         modifier = Modifier.size(VigilSpacing.md),
                     )
                     Text(
-                        text = "No locked rent found",
+                        text = "No empty token accounts",
                         color = VigilPalette.InkPrimary,
                         style = MaterialTheme.typography.titleMedium,
                         fontFamily = VigilFonts.Display,
@@ -368,7 +561,7 @@ private fun LockedRentTabContent(
                     )
                 }
                 Text(
-                    text = "Every open token account in this wallet currently holds a balance. After you sell 100% of a token on a DEX, return here to reclaim its ~0.00204 SOL deposit.",
+                    text = "All open token accounts in this wallet currently hold a balance. After you sell 100% of a token, come back here to close its empty account and recover ~0.00204 SOL.",
                     color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -377,7 +570,6 @@ private fun LockedRentTabContent(
         return
     }
 
-    // Batch Selection Control Row
     val topBatchSize = minOf(SolanaRpcClient.MAX_CLEANUP_BATCH, report.emptyAccounts.size)
     val topBatchSelected = selectedAddresses.size == topBatchSize &&
         report.emptyAccounts.take(topBatchSize).all { it.tokenAccountAddress in selectedAddresses }
@@ -388,7 +580,7 @@ private fun LockedRentTabContent(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            text = "Empty accounts (${selectedAddresses.size} of ${report.emptyAccounts.size} selected)",
+            text = "${selectedAddresses.size} of ${report.emptyAccounts.size} selected",
             color = VigilPalette.InkMuted,
             style = MaterialTheme.typography.labelMedium,
         )
@@ -427,7 +619,6 @@ private fun LockedRentTabContent(
         )
     }
 
-    // Tonal Borderless Account List
     Surface(
         shape = RoundedCornerShape(VigilRadius.md),
         color = VigilPalette.SurfaceLow,
@@ -451,6 +642,288 @@ private fun LockedRentTabContent(
                         modifier = Modifier.padding(horizontal = VigilSpacing.md),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BurnDustTabContent(
+    report: WalletCleanupReport,
+    selectedDustAddresses: Set<String>,
+    solPriceUsd: Double,
+    currency: DisplayCurrency,
+    usdToFiatRate: Double,
+    onToggleDustAccount: (String) -> Unit,
+    onToggleDustBatch: () -> Unit,
+    onCopyAddress: (String) -> Unit,
+) {
+    val totalDustSol = report.totalDustReclaimableSol
+    val totalDustUsd = if (solPriceUsd > 0.0) totalDustSol * solPriceUsd else 0.0
+    val hasDust = report.dustAccounts.isNotEmpty()
+
+    Surface(
+        shape = RoundedCornerShape(VigilRadius.md),
+        color = VigilPalette.CautionSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, VigilPalette.Caution.copy(alpha = 0.25f), RoundedCornerShape(VigilRadius.md)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(VigilSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_risk_warning),
+                    contentDescription = null,
+                    tint = VigilPalette.Caution,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Permanent token burn",
+                    color = VigilPalette.Caution,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Text(
+                text = "Opt-in only. Burning permanently destroys selected balances under $1 and closes each account to recover ~0.00204 SOL. SOL, USDC, USDT, and staked SOL are always protected.",
+                color = VigilPalette.InkSecondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (hasDust) {
+                val fiatPart = if (totalDustUsd >= 0.01) {
+                    " (≈ ${PriceFormatter.formatDisplayPrice(totalDustUsd, currency, usdToFiatRate)})"
+                } else {
+                    ""
+                }
+                Text(
+                    text = "Available rent in ${report.dustAccounts.size} dust ${if (report.dustAccounts.size == 1) "account" else "accounts"}: +${String.format(Locale.US, "%.4f", totalDustSol)} SOL$fiatPart",
+                    color = VigilPalette.InkPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+
+    if (!hasDust) {
+        Surface(
+            shape = RoundedCornerShape(VigilRadius.md),
+            color = VigilPalette.SurfaceLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(VigilSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_risk_verified),
+                        contentDescription = null,
+                        tint = VigilPalette.Safe,
+                        modifier = Modifier.size(VigilSpacing.md),
+                    )
+                    Text(
+                        text = "No dust accounts under $1",
+                        color = VigilPalette.InkPrimary,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Text(
+                    text = "Your wallet has no leftover low-value dust or spam token accounts eligible for burn and rent recovery.",
+                    color = VigilPalette.InkSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        return
+    }
+
+    val topBatchSize = minOf(SolanaRpcClient.MAX_DUST_BURN_BATCH, report.dustAccounts.size)
+    val topBatchSelected = selectedDustAddresses.size == topBatchSize &&
+        report.dustAccounts.take(topBatchSize).all { it.tokenAccountAddress in selectedDustAddresses }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = "${selectedDustAddresses.size} of ${report.dustAccounts.size} selected to burn",
+            color = VigilPalette.InkMuted,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Surface(
+            onClick = onToggleDustBatch,
+            shape = RoundedCornerShape(VigilRadius.full),
+            color = VigilPalette.SurfaceMid,
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = VigilSpacing.sm),
+            ) {
+                Text(
+                    text = when {
+                        topBatchSelected -> "Clear selection"
+                        report.dustAccounts.size > SolanaRpcClient.MAX_DUST_BURN_BATCH ->
+                            "Select batch (${SolanaRpcClient.MAX_DUST_BURN_BATCH})"
+                        else -> "Select all"
+                    },
+                    color = VigilPalette.Caution,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(VigilRadius.md),
+        color = VigilPalette.SurfaceLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            report.dustAccounts.forEachIndexed { idx, item ->
+                DustAccountRow(
+                    item = item,
+                    selected = item.tokenAccountAddress in selectedDustAddresses,
+                    currency = currency,
+                    usdToFiatRate = usdToFiatRate,
+                    onToggle = { onToggleDustAccount(item.tokenAccountAddress) },
+                    onCopyAddress = { onCopyAddress(item.tokenAccountAddress) },
+                )
+                if (idx < report.dustAccounts.lastIndex) {
+                    HorizontalDivider(
+                        color = VigilPalette.Hairline,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = VigilSpacing.md),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DustAccountRow(
+    item: DustTokenAccountItem,
+    selected: Boolean,
+    currency: DisplayCurrency,
+    usdToFiatRate: Double,
+    onToggle: () -> Unit,
+    onCopyAddress: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 62.dp)
+            .clickable { onToggle() }
+            .padding(horizontal = VigilSpacing.md, vertical = VigilSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VigilTokenAvatar(
+            symbol = item.symbol,
+            imageUrl = item.imageUrl,
+            size = 40.dp,
+            shape = RoundedCornerShape(VigilRadius.sm),
+        )
+        Spacer(Modifier.width(VigilSpacing.sm))
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(VigilSpacing.xxs),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
+            ) {
+                Text(
+                    text = item.symbol,
+                    color = VigilPalette.InkPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Surface(
+                    shape = RoundedCornerShape(VigilRadius.xs),
+                    color = VigilPalette.CautionSurface,
+                ) {
+                    Text(
+                        text = "Burn dust",
+                        color = VigilPalette.Caution,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = VigilSpacing.xs, vertical = 2.dp),
+                    )
+                }
+            }
+            Text(
+                text = "${PriceFormatter.formatTokenQty(item.uiBalance)} ${item.symbol} (${
+                    if (item.valueUsd >= 0.005) PriceFormatter.formatDisplayPrice(item.valueUsd, currency, usdToFiatRate) else "unpriced dust"
+                })",
+                color = VigilPalette.InkMuted,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { onCopyAddress() },
+            )
+        }
+
+        Spacer(Modifier.width(VigilSpacing.xs))
+
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = "+${String.format(Locale.US, "%.5f", item.reclaimSol)} SOL",
+                color = VigilPalette.Safe,
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = "rent refund",
+                color = VigilPalette.InkMuted,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+
+        Spacer(Modifier.width(VigilSpacing.sm))
+
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(if (selected) VigilPalette.Caution else VigilPalette.SurfaceHigh)
+                .then(
+                    if (!selected) Modifier.border(1.dp, VigilPalette.BorderInteractive, CircleShape)
+                    else Modifier,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_v_check),
+                    contentDescription = "Selected to burn",
+                    tint = VigilPalette.OnVolt,
+                    modifier = Modifier.size(14.dp),
+                )
             }
         }
     }
@@ -685,6 +1158,8 @@ private fun ApprovalsTabContent(
             report.activeApprovals.forEachIndexed { idx, item ->
                 ApprovalRow(
                     item = item,
+                    currency = currency,
+                    usdToFiatRate = usdToFiatRate,
                     isBusy = isBusy,
                     onRevoke = { onRevokeSingle(item) },
                     onCopyDelegate = { onCopyDelegate(item.delegateAddress) },
@@ -704,6 +1179,8 @@ private fun ApprovalsTabContent(
 @Composable
 private fun ApprovalRow(
     item: TokenDelegateApprovalItem,
+    currency: DisplayCurrency,
+    usdToFiatRate: Double,
     isBusy: Boolean,
     onRevoke: () -> Unit,
     onCopyDelegate: () -> Unit,
@@ -714,7 +1191,7 @@ private fun ApprovalRow(
         "Allowance: ${PriceFormatter.formatTokenQty(item.delegatedUiAmount)} ${item.symbol}"
     }
     val exposureText = when {
-        item.exposedNowUsd >= 0.01 -> "${PriceFormatter.formatUsdPrice(item.exposedNowUsd)} in wallet"
+        item.exposedNowUsd >= 0.01 -> "${PriceFormatter.formatDisplayPrice(item.exposedNowUsd, currency, usdToFiatRate)} in wallet"
         item.heldUiBalance > 0.0 -> "${PriceFormatter.formatTokenQty(item.heldUiBalance)} ${item.symbol} in wallet"
         else -> "0 in wallet, future deposits exposed"
     }

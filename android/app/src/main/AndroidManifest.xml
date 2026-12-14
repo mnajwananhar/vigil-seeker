@@ -49,6 +49,9 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
+                    android:host="vigil.dejanmna.my.id" />
+                <data
+                    android:scheme="https"
                     android:host="vigil-coingecko-proxy.mnajwananhardej.workers.dev" />
             </intent-filter>
             <intent-filter>
@@ -104,6 +107,16 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/vigil_widget_info" />
         </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/vigil_export_paths" />
+        </provider>
     </application>
 
 </manifest>

@@ -26,6 +26,7 @@ object NotificationHelper {
     const val EXTRA_OPEN_SELL_MINT = "vigil_extra_open_sell_mint"
     const val EXTRA_SELL_PERCENT = "vigil_extra_sell_percent"
     const val EXTRA_OPEN_WALLET = "vigil_extra_open_wallet"
+    const val EXTRA_OPEN_LINK_URL = "vigil_extra_open_link_url"
 
     fun ensureChannel(context: Context) {
         val channel = NotificationChannel(

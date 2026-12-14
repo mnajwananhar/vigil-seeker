@@ -81,4 +81,42 @@ class ExitPlanEvaluatorTest {
         assertNull(res.triggeredKind)
         assertNull(res.sellPct)
     }
+
+    @Test
+    fun `exact custom TP and SL prices trigger accurately without rounding drift`() {
+        val customPlan = ExitPlan(
+            id = "ep_custom",
+            tokenAddress = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+            symbol = "JUP",
+            name = "Jupiter",
+            entryPriceUsd = 0.85,
+            baselineLiquidityUsd = 5_000_000.0,
+            takeProfitPriceUsd = 1.25,
+            takeProfitPct = null,
+            takeProfitSellPct = 25,
+            stopLossPriceUsd = 0.72,
+            stopLossPct = null,
+            rugLiquidityDropPct = 30.0,
+        )
+        assertEquals(1.25, ExitPlanEvaluator.effectiveTakeProfitPriceUsd(customPlan) ?: 0.0, 1e-6)
+        assertEquals(0.72, ExitPlanEvaluator.effectiveStopLossPriceUsd(customPlan) ?: 0.0, 1e-6)
+        assertTrue(ExitPlanEvaluator.compactRulesText(customPlan).contains("TP \$1.25"))
+        assertTrue(ExitPlanEvaluator.compactRulesText(customPlan).contains("SL \$0.72"))
+
+        val tpHit = ExitPlanEvaluator.evaluate(
+            customPlan,
+            ExitPlanEvaluator.ExitObservation(priceUsd = 1.25, liquidityUsd = 5_000_000.0, riskScore = 5),
+        )
+        assertTrue(tpHit.triggered)
+        assertEquals(ExitTriggerKind.TAKE_PROFIT, tpHit.triggeredKind)
+        assertEquals(25, tpHit.sellPct)
+
+        val slHit = ExitPlanEvaluator.evaluate(
+            customPlan,
+            ExitPlanEvaluator.ExitObservation(priceUsd = 0.72, liquidityUsd = 5_000_000.0, riskScore = 5),
+        )
+        assertTrue(slHit.triggered)
+        assertEquals(ExitTriggerKind.STOP_LOSS, slHit.triggeredKind)
+        assertEquals(100, slHit.sellPct)
+    }
 }

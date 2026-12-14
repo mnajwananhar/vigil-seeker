@@ -296,6 +296,7 @@ fun VigilEditorialTabs(
                             fontFamily = VigilFonts.Display,
                             fontSize = 15.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            letterSpacing = (-0.2).sp,
                             maxLines = 1,
                         )
                     }
@@ -373,8 +374,9 @@ fun VigilSubScreenHeader(
                     text = title,
                     color = VigilPalette.InkPrimary,
                     fontFamily = VigilFonts.Display,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.5).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -382,7 +384,7 @@ fun VigilSubScreenHeader(
                     Text(
                         text = subtitle,
                         color = VigilPalette.InkMuted,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

@@ -84,6 +84,7 @@ import com.vigilseeker.app.ui.components.CoinGeckoFooter
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilAmbientSurface
+import com.vigilseeker.app.ui.components.VigilSectionOverline
 import com.vigilseeker.app.ui.components.VigilSubScreenHeader
 import com.vigilseeker.app.ui.components.vigilPressable
 import com.vigilseeker.app.ui.theme.VigilFonts
@@ -102,6 +103,7 @@ import java.util.Locale
 fun SettingsHubScreen(
     state: VigilUiState,
     onNavigateSubScreen: (VigilSubScreen) -> Unit,
+    onOpenWalletCleanup: (preferApprovals: Boolean) -> Unit,
     onConnectWallet: () -> Unit,
     onCopyAddress: (String) -> Unit,
     onLockAppNow: () -> Unit,
@@ -112,6 +114,22 @@ fun SettingsHubScreen(
         state.isPinEnabled && state.isBiometricEnabled -> "PIN and biometrics active"
         state.isPinEnabled -> "6-digit PIN active"
         else -> "App Lock off"
+    }
+    val cleanupReport = state.walletCleanupReport
+    val cleanupEmptyCount = cleanupReport?.emptyAccounts?.size ?: 0
+    val cleanupDustCount = cleanupReport?.dustAccounts?.size ?: 0
+    val cleanupApprovalCount = cleanupReport?.activeApprovals?.size ?: 0
+    val tokenAccountsSummary = when {
+        cleanupReport == null -> "Close empty accounts, burn dust, revoke delegates"
+        cleanupApprovalCount > 0 && cleanupEmptyCount > 0 ->
+            "$cleanupEmptyCount empty, $cleanupApprovalCount active ${if (cleanupApprovalCount == 1) "approval" else "approvals"}"
+        cleanupApprovalCount > 0 ->
+            "$cleanupApprovalCount active token ${if (cleanupApprovalCount == 1) "approval" else "approvals"} to review"
+        cleanupEmptyCount > 0 ->
+            "$cleanupEmptyCount empty ${if (cleanupEmptyCount == 1) "account" else "accounts"}, +${String.format(Locale.US, "%.4f", cleanupReport.totalReclaimableSol)} SOL rent"
+        cleanupDustCount > 0 ->
+            "$cleanupDustCount dust ${if (cleanupDustCount == 1) "account" else "accounts"} under $1"
+        else -> "Close empty accounts, burn dust, revoke delegates"
     }
     val slippageLabel = String.format(Locale.US, "%.1f%% slippage", state.swapSlippageBps / 100.0)
     val displaySummary = "${state.displayCurrency.code} (${state.displayCurrency.symbol.trim()}), $slippageLabel"
@@ -343,6 +361,17 @@ fun SettingsHubScreen(
                     badgeText = if (!state.isPinEnabled) "Recommended" else null,
                     onClick = { onNavigateSubScreen(VigilSubScreen.SETTINGS_SECURITY) },
                 )
+                if (state.walletAddress != null) {
+                    SettingsHairline()
+                    SettingsNavRow(
+                        iconRes = R.drawable.ic_v_sliders,
+                        iconTint = if (cleanupApprovalCount > 0) VigilPalette.Caution else VigilPalette.InkPrimary,
+                        title = "Token accounts & approvals",
+                        subtitle = tokenAccountsSummary,
+                        badgeText = if (cleanupApprovalCount > 0) "Review" else null,
+                        onClick = { onOpenWalletCleanup(cleanupApprovalCount > 0 && cleanupEmptyCount == 0) },
+                    )
+                }
                 SettingsHairline()
                 SettingsNavRow(
                     iconRes = R.drawable.ic_v_globe_currency,
@@ -436,7 +465,6 @@ fun SecurityPrivacyScreen(
     onToggleBiometric: (Boolean) -> Unit,
     onSelectAutoLockTimeout: (AutoLockTimeout) -> Unit,
     onToggleRequireTxAuth: (Boolean) -> Unit,
-    onToggleHideBalances: (Boolean) -> Unit,
     onToggleHideInRecents: (Boolean) -> Unit,
     onShowMessage: (String, Boolean) -> Unit,
     onBack: () -> Unit,
@@ -531,7 +559,7 @@ fun SecurityPrivacyScreen(
                         iconRes = R.drawable.ic_v_shield_check,
                         iconTint = VigilPalette.Volt,
                         title = "Unlock before transactions",
-                        subtitle = "Require PIN or biometrics before signing sends, swaps, or rent claims",
+                        subtitle = "Require PIN or biometrics before signing sends, swaps, or account actions",
                         checked = state.requireAuthForTransactions,
                         onCheckedChange = onToggleRequireTxAuth,
                     )
@@ -579,15 +607,6 @@ fun SecurityPrivacyScreen(
 
             SettingsSectionLabel("Screen Privacy")
             SettingsGroupCard {
-                SettingsSwitchRow(
-                    iconRes = if (state.hideBalances) R.drawable.ic_v_eye_off else R.drawable.ic_v_eye,
-                    iconTint = VigilPalette.InkPrimary,
-                    title = "Hide portfolio balances",
-                    subtitle = "Mask wallet net worth and token amounts in public",
-                    checked = state.hideBalances,
-                    onCheckedChange = onToggleHideBalances,
-                )
-                SettingsHairline()
                 SettingsSwitchRow(
                     iconRes = R.drawable.ic_v_overlay,
                     iconTint = VigilPalette.InkPrimary,
@@ -820,7 +839,7 @@ fun AddressBookScreen(
         ) {
             VigilSubScreenHeader(
                 title = "Address Book",
-                subtitle = "Trusted Solana addresses and .skr names for fast transfers",
+                subtitle = "Saved Solana & .skr contacts",
                 onBack = onBack,
                 trailing = {
                     Surface(
@@ -1491,7 +1510,7 @@ fun NetworkDiagnosticsScreen(
                                         fontSize = 15.sp,
                                     )
                                     Text(
-                                        text = "Fund your connected wallet to test swaps and transfers",
+                                        text = "Fund your connected wallet to test Devnet transfers",
                                         color = VigilPalette.InkSecondary,
                                         fontSize = 12.sp,
                                     )
@@ -1656,11 +1675,8 @@ fun AboutVigilScreen(
 
 @Composable
 private fun SettingsSectionLabel(text: String) {
-    Text(
+    VigilSectionOverline(
         text = text,
-        color = VigilPalette.InkMuted,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(horizontal = 4.dp),
     )
 }
@@ -1737,12 +1753,13 @@ private fun SettingsNavRow(
                 Text(
                     text = title,
                     color = VigilPalette.InkPrimary,
-                    fontSize = 15.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.15).sp,
                 )
                 Text(
                     text = subtitle,
-                    color = VigilPalette.InkSecondary,
+                    color = VigilPalette.InkMuted,
                     fontSize = 12.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1812,12 +1829,13 @@ private fun SettingsSwitchRow(
                 Text(
                     text = title,
                     color = if (enabled) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-                    fontSize = 15.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.15).sp,
                 )
                 Text(
                     text = subtitle,
-                    color = VigilPalette.InkSecondary,
+                    color = VigilPalette.InkMuted,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                 )

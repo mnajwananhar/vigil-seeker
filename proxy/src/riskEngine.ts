@@ -44,7 +44,18 @@ export function classifyRiskLevel(riskScore: number): RiskLevel {
   return "LOW";
 }
 
-const NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112";
+export const NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112";
+export const NATIVE_SOL_ALIASES = new Set([
+  NATIVE_SOL_MINT,
+  "So11111111111111111111111111111111111111111", // 43-char native SOL alias used by some indexers
+  "11111111111111111111111111111111",            // System Program ID returned by CoinGecko Wallet Transfers for native SOL
+]);
+
+export function normalizeSolanaMint(mint?: string | null): string {
+  const clean = (mint ?? "").trim();
+  if (!clean) return "";
+  return NATIVE_SOL_ALIASES.has(clean) ? NATIVE_SOL_MINT : clean;
+}
 
 // Zero-latency offline anchors for core regulated Solana stablecoins (complemented dynamically by Jupiter v2 `stable` + `verified`)
 export const KNOWN_REGULATED_STABLE_MINTS = new Set([
@@ -105,7 +116,7 @@ export function resolveSolanaAssetArchetype(params: {
   verifiedRwaIssuer?: string | null;
   jupMeta?: JupiterTokenV2Meta | null;
 }): SolanaAssetArchetype {
-  const addr = params.tokenAddress?.trim() ?? "";
+  const addr = normalizeSolanaMint(params.tokenAddress);
   if (addr === NATIVE_SOL_MINT) return "NATIVE_BASE";
   if (params.verifiedRwaIssuer?.trim()) return "VERIFIED_RWA";
 
@@ -222,7 +233,7 @@ export function resolveEffectiveLiquidity(params: {
  * GeckoTerminal DEX telemetry, and Jupiter Tokens v2 verification & anti-spoof liquidity.
  */
 export function assessPoolRisk(input: RiskInput): RiskAssessment {
-  const addr = input.tokenAddress?.trim() ?? "";
+  const addr = normalizeSolanaMint(input.tokenAddress);
   const archetype = resolveSolanaAssetArchetype({
     tokenAddress: addr,
     hasCoingeckoId: input.hasCoingeckoId,

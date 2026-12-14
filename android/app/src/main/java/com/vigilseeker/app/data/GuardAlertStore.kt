@@ -15,9 +15,19 @@ class GuardAlertStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("vigil_seeker_prefs", Context.MODE_PRIVATE)
 
-    fun loadProxyUrl(): String =
-        prefs.getString("proxy_url", VigilApiClient.DEFAULT_PROXY_URL)
-            ?: VigilApiClient.DEFAULT_PROXY_URL
+    fun loadProxyUrl(): String {
+        val saved = prefs.getString("proxy_url", VigilApiClient.DEFAULT_PROXY_URL)
+            ?.trim()
+            ?.trimEnd('/')
+            .orEmpty()
+        if (saved.isBlank() || saved.equals(VigilApiClient.LEGACY_WORKERS_PROXY_URL, ignoreCase = true)) {
+            if (saved.equals(VigilApiClient.LEGACY_WORKERS_PROXY_URL, ignoreCase = true)) {
+                prefs.edit().putString("proxy_url", VigilApiClient.DEFAULT_PROXY_URL).apply()
+            }
+            return VigilApiClient.DEFAULT_PROXY_URL
+        }
+        return saved
+    }
 
     fun saveProxyUrl(url: String) {
         prefs.edit().putString("proxy_url", url.trim()).apply()
@@ -61,6 +71,10 @@ class GuardAlertStore(context: Context) {
 
     fun clearClusterAuthCache(context: Context, cluster: String) {
         val clean = if (cluster == "devnet") "devnet" else "mainnet"
+        context.getSharedPreferences("vigil_auth_v4_$clean", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
         context.getSharedPreferences("vigil_auth_v3_$clean", Context.MODE_PRIVATE)
             .edit()
             .clear()
@@ -149,8 +163,10 @@ class GuardAlertStore(context: Context) {
                     imageUrl = o.optString("imageUrl").takeIf { it.isNotBlank() && it != "null" },
                     entryPriceUsd = o.optDouble("entryPriceUsd", 0.0),
                     baselineLiquidityUsd = o.optDouble("baselineLiquidityUsd", 0.0),
+                    takeProfitPriceUsd = if (o.isNull("takeProfitPriceUsd")) null else o.optDouble("takeProfitPriceUsd").takeIf { it > 0.0 },
                     takeProfitPct = if (o.isNull("takeProfitPct")) null else o.optDouble("takeProfitPct"),
                     takeProfitSellPct = o.optInt("takeProfitSellPct", 50).coerceIn(10, 100),
+                    stopLossPriceUsd = if (o.isNull("stopLossPriceUsd")) null else o.optDouble("stopLossPriceUsd").takeIf { it > 0.0 },
                     stopLossPct = if (o.isNull("stopLossPct")) null else o.optDouble("stopLossPct"),
                     rugLiquidityDropPct = if (o.isNull("rugLiquidityDropPct")) null else o.optDouble("rugLiquidityDropPct"),
                     active = o.optBoolean("active", true),
@@ -179,8 +195,10 @@ class GuardAlertStore(context: Context) {
                     .put("imageUrl", p.imageUrl ?: JSONObject.NULL)
                     .put("entryPriceUsd", p.entryPriceUsd)
                     .put("baselineLiquidityUsd", p.baselineLiquidityUsd)
+                    .put("takeProfitPriceUsd", p.takeProfitPriceUsd ?: JSONObject.NULL)
                     .put("takeProfitPct", p.takeProfitPct ?: JSONObject.NULL)
                     .put("takeProfitSellPct", p.takeProfitSellPct)
+                    .put("stopLossPriceUsd", p.stopLossPriceUsd ?: JSONObject.NULL)
                     .put("stopLossPct", p.stopLossPct ?: JSONObject.NULL)
                     .put("rugLiquidityDropPct", p.rugLiquidityDropPct ?: JSONObject.NULL)
                     .put("active", p.active)
@@ -760,6 +778,106 @@ class GuardAlertStore(context: Context) {
         prefs.edit().putString("address_book_contacts_v1", arr.toString()).apply()
     }
 
+    fun loadSplitBillSessions(): List<SplitBillSession> {
+        val raw = prefs.getString("split_bill_sessions_v1", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = ArrayList<SplitBillSession>(arr.length())
+            val seenIds = HashSet<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                val hostAddr = o.optString("hostWalletAddress").trim()
+                if (id.isBlank() || hostAddr.isBlank() || !seenIds.add(id)) continue
+                val pArr = o.optJSONArray("participants") ?: JSONArray()
+                val participants = ArrayList<SplitBillParticipant>(pArr.length())
+                for (j in 0 until pArr.length()) {
+                    val po = pArr.optJSONObject(j) ?: continue
+                    val ref = po.optString("referencePubkey").trim()
+                    val label = po.optString("label").trim().ifBlank { "Person ${j + 1}" }
+                    val isHost = po.optBoolean("isHost", false)
+                    val parsedStatus = runCatching {
+                        SplitPaymentStatus.valueOf(po.optString("status", "UNPAID"))
+                    }.getOrElse {
+                        if (po.optBoolean("isPaid", false)) SplitPaymentStatus.ON_CHAIN else SplitPaymentStatus.UNPAID
+                    }
+                    val paid = isHost || parsedStatus != SplitPaymentStatus.UNPAID || po.optBoolean("isPaid", false)
+                    participants += SplitBillParticipant(
+                        index = po.optInt("index", j + 1),
+                        label = label,
+                        referencePubkey = ref,
+                        isHost = isHost,
+                        fiatAmount = po.optDouble("fiatAmount", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        tokenAmount = po.optDouble("tokenAmount", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        status = parsedStatus,
+                        isPaid = paid,
+                        signature = po.optString("signature").takeIf { it.isNotBlank() && it != "null" },
+                        paidAtMs = if (po.has("paidAtMs") && !po.isNull("paidAtMs")) po.optLong("paidAtMs") else null,
+                    )
+                }
+                if (participants.isEmpty()) continue
+                val mode = runCatching {
+                    SplitBillMode.valueOf(o.optString("splitMode", "EQUAL"))
+                }.getOrDefault(SplitBillMode.EQUAL)
+                list += SplitBillSession(
+                    id = id,
+                    title = o.optString("title", "Split bill").ifBlank { "Split bill" },
+                    hostWalletAddress = hostAddr,
+                    cluster = if (o.optString("cluster") == "devnet") "devnet" else "mainnet",
+                    currencyCode = o.optString("currencyCode", "USD").ifBlank { "USD" },
+                    subtotalFiat = o.optDouble("subtotalFiat", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    tipPercent = o.optInt("tipPercent", 0).coerceIn(0, 50),
+                    totalFiat = o.optDouble("totalFiat", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    tokenSymbol = if (o.optString("tokenSymbol") == "SOL") "SOL" else "USDC",
+                    splitMode = mode,
+                    includeHostShare = o.optBoolean("includeHostShare", true),
+                    participants = participants,
+                    createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+                )
+            }
+            list.sortedByDescending { it.createdAtMs }.take(20)
+        }.getOrElse { emptyList() }
+    }
+
+    fun saveSplitBillSessions(sessions: List<SplitBillSession>) {
+        val arr = JSONArray()
+        sessions.take(20).forEach { s ->
+            val pArr = JSONArray()
+            s.participants.forEach { p ->
+                pArr.put(
+                    JSONObject()
+                        .put("index", p.index)
+                        .put("label", p.label)
+                        .put("referencePubkey", p.referencePubkey)
+                        .put("isHost", p.isHost)
+                        .put("fiatAmount", p.fiatAmount)
+                        .put("tokenAmount", p.tokenAmount)
+                        .put("status", p.status.name)
+                        .put("isPaid", p.isPaid)
+                        .put("signature", p.signature ?: JSONObject.NULL)
+                        .put("paidAtMs", p.paidAtMs ?: JSONObject.NULL),
+                )
+            }
+            arr.put(
+                JSONObject()
+                    .put("id", s.id)
+                    .put("title", s.title)
+                    .put("hostWalletAddress", s.hostWalletAddress)
+                    .put("cluster", s.cluster)
+                    .put("currencyCode", s.currencyCode)
+                    .put("subtotalFiat", s.subtotalFiat)
+                    .put("tipPercent", s.tipPercent)
+                    .put("totalFiat", s.totalFiat)
+                    .put("tokenSymbol", s.tokenSymbol)
+                    .put("splitMode", s.splitMode.name)
+                    .put("includeHostShare", s.includeHostShare)
+                    .put("participants", pArr)
+                    .put("createdAtMs", s.createdAtMs),
+            )
+        }
+        prefs.edit().putString("split_bill_sessions_v1", arr.toString()).apply()
+    }
+
     fun saveUsdToFiatRates(rates: Map<String, Double>) {
         if (rates.isEmpty()) return
         val current = LinkedHashMap(loadUsdToFiatRates())
@@ -796,6 +914,36 @@ class GuardAlertStore(context: Context) {
         }
         defaults["USD"] = 1.0
         return defaults
+    }
+
+    fun loadDevnetMirrorMap(): Map<String, String> {
+        val raw = prefs.getString("devnet_mirror_map_v1", null) ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val dev = keys.next().trim()
+                val main = obj.optString(dev, "").trim()
+                if (dev.length in 32..44 && main.length in 32..44) {
+                    out[dev] = main
+                }
+            }
+        }
+        return out
+    }
+
+    fun rememberDevnetMirror(devnetMint: String, mainnetMint: String) {
+        val dev = devnetMint.trim()
+        val main = mainnetMint.trim()
+        if (dev.length !in 32..44 || main.length !in 32..44) return
+        val current = loadDevnetMirrorMap().toMutableMap()
+        if (current[dev] == main) return
+        current[dev] = main
+        val trimmed = current.entries.toList().takeLast(200)
+        val obj = JSONObject()
+        trimmed.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString("devnet_mirror_map_v1", obj.toString()).apply()
     }
 
     fun clearCachedMarketSnapshots() {

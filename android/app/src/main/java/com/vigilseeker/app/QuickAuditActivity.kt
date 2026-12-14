@@ -3,6 +3,7 @@ package com.vigilseeker.app
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -61,7 +62,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vigilseeker.app.data.ChartTimeframe
+import com.vigilseeker.app.data.DomainTrustStatus
 import com.vigilseeker.app.data.GuardAlertStore
+import com.vigilseeker.app.data.LinkInspectionReport
 import com.vigilseeker.app.data.RiskLevel
 import com.vigilseeker.app.data.SecurityCheckItem
 import com.vigilseeker.app.data.SecurityCheckStatus
@@ -114,6 +117,7 @@ class QuickAuditActivity : ComponentActivity() {
                     rawText = activeRawTextState.value,
                     requestNonce = requestNonceState.value,
                     proxyUrl = store.loadProxyUrl(),
+                    connectedWalletAddress = store.loadConnectedWalletAddress(),
                     apiClient = apiClient,
                     onManualSubmit = { manual ->
                         activeRawTextState.value = manual.trim()
@@ -128,6 +132,9 @@ class QuickAuditActivity : ComponentActivity() {
                     },
                     onOpenWalletXray = { addressOrSkr ->
                         openMainDeepLink(openWallet = addressOrSkr)
+                    },
+                    onOpenLinkFirewall = { url ->
+                        openMainDeepLink(openLinkUrl = url)
                     },
                     onOpenScanner = {
                         openMainDeepLink(openTab = "SCAN")
@@ -162,6 +169,7 @@ class QuickAuditActivity : ComponentActivity() {
         openMint: String? = null,
         openSwapMint: String? = null,
         openWallet: String? = null,
+        openLinkUrl: String? = null,
     ) {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -169,6 +177,7 @@ class QuickAuditActivity : ComponentActivity() {
             openMint?.let { putExtra(NotificationHelper.EXTRA_OPEN_MINT, it) }
             openSwapMint?.let { putExtra(NotificationHelper.EXTRA_OPEN_SWAP_MINT, it) }
             openWallet?.let { putExtra(NotificationHelper.EXTRA_OPEN_WALLET, it) }
+            openLinkUrl?.let { putExtra(NotificationHelper.EXTRA_OPEN_LINK_URL, it) }
         }
         startActivity(intent)
         finish()
@@ -180,12 +189,14 @@ private fun QuickAuditOverlayScreen(
     rawText: String,
     requestNonce: Long,
     proxyUrl: String,
+    connectedWalletAddress: String?,
     apiClient: VigilApiClient,
     onManualSubmit: (String) -> Unit,
     onDismiss: () -> Unit,
     onOpenFullDossier: (String) -> Unit,
     onQuickSwap: (String) -> Unit,
     onOpenWalletXray: (String) -> Unit,
+    onOpenLinkFirewall: (String) -> Unit,
     onOpenScanner: () -> Unit,
     onOpenAlerts: () -> Unit,
 ) {
@@ -202,10 +213,15 @@ private fun QuickAuditOverlayScreen(
     val targetSkrDomain = remember(parsed) {
         (parsed as? ParsedSolanaTarget.SkrDomain)?.domain
     }
+    val targetLinkUrl = remember(parsed) {
+        (parsed as? ParsedSolanaTarget.WebOrBlinkUrl)?.url
+    }
 
     var isLoading by remember(targetMint, requestNonce) { mutableStateOf(targetMint != null) }
     var audit by remember(targetMint, requestNonce) { mutableStateOf<TokenAuditResult?>(null) }
-    var errorMsg by remember(targetMint, requestNonce) { mutableStateOf<String?>(null) }
+    var isInspectingLink by remember(targetLinkUrl, requestNonce) { mutableStateOf(targetLinkUrl != null) }
+    var linkReport by remember(targetLinkUrl, requestNonce) { mutableStateOf<LinkInspectionReport?>(null) }
+    var errorMsg by remember(targetMint, targetLinkUrl, requestNonce) { mutableStateOf<String?>(null) }
     var detectedAsWallet by remember(targetMint, requestNonce) { mutableStateOf(false) }
     var manualInput by remember(requestNonce) { mutableStateOf("") }
 
@@ -234,6 +250,23 @@ private fun QuickAuditOverlayScreen(
         }
     }
 
+    LaunchedEffect(targetLinkUrl, requestNonce) {
+        val url = targetLinkUrl ?: return@LaunchedEffect
+        isInspectingLink = true
+        errorMsg = null
+        val res = withContext(Dispatchers.IO) {
+            runCatching { apiClient.inspectSolanaLink(proxyUrl, url, connectedWalletAddress) }
+        }
+        res.onSuccess { loaded ->
+            HapticEngine.pulseForRisk(ctx, loaded.riskLevel)
+            linkReport = loaded
+            isInspectingLink = false
+        }.onFailure {
+            errorMsg = "Could not inspect this link right now. Check your connection."
+            isInspectingLink = false
+        }
+    }
+
     val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
 
     Box(
@@ -246,7 +279,7 @@ private fun QuickAuditOverlayScreen(
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        if (isLoading && targetMint != null) {
+        if ((isLoading && targetMint != null) || (isInspectingLink && targetLinkUrl != null)) {
             // Stage 1 (Shazam): Translucent Warm Carbon resolving pill floating over Telegram / X / Chrome
             Surface(
                 modifier = Modifier
@@ -269,7 +302,11 @@ private fun QuickAuditOverlayScreen(
                         showShadow = false,
                     )
                     Text(
-                        text = "Scanning ${PriceFormatter.shortAddress(targetMint, 6, 4)}...",
+                        text = if (targetMint != null) {
+                            "Scanning ${PriceFormatter.shortAddress(targetMint, 6, 4)}..."
+                        } else {
+                            "Inspecting link & dry-running..."
+                        },
                         color = VigilPalette.InkPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -305,6 +342,7 @@ private fun QuickAuditOverlayScreen(
                     Spacer(Modifier.height(12.dp))
 
                     val data = audit
+                    val inspectedLink = linkReport
                     when {
                         data != null -> {
                             OverlayAuditContent(
@@ -313,6 +351,14 @@ private fun QuickAuditOverlayScreen(
                                 onQuickSwap = { onQuickSwap(data.tokenAddress) },
                                 onOpenAlerts = onOpenAlerts,
                                 onOpenFull = { onOpenFullDossier(data.tokenAddress) },
+                                onOpenOfficialMint = onOpenFullDossier,
+                            )
+                        }
+                        inspectedLink != null -> {
+                            OverlayLinkFirewallContent(
+                                report = inspectedLink,
+                                onDismiss = onDismiss,
+                                onOpenInVigil = { onOpenLinkFirewall(inspectedLink.targetUrl) },
                             )
                         }
                         targetSkrDomain != null -> {
@@ -411,7 +457,7 @@ private fun QuickAuditOverlayScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = errorMsg ?: "No Solana token address found in that selection. Paste a CA, DEX link, or .skr below.",
+                                text = errorMsg ?: "No Solana token or link found in that selection. Paste a CA, Blink / dApp URL, or .skr below.",
                                 color = VigilPalette.InkSecondary,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
@@ -573,6 +619,7 @@ private fun OverlayAuditContent(
     onQuickSwap: () -> Unit,
     onOpenAlerts: () -> Unit,
     onOpenFull: () -> Unit,
+    onOpenOfficialMint: (String) -> Unit,
 ) {
     val isHoneypot = audit.roundTripSim?.honeypotSuspected == true ||
         audit.roundTripSim?.verdict == "HONEYPOT" ||
@@ -675,6 +722,51 @@ private fun OverlayAuditContent(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            audit.impersonatorOf?.let { imp ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = VigilPalette.DangerDiffTint,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Fake ${imp.symbol} clone detected",
+                                color = VigilPalette.Danger,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Official ${imp.symbol} has ${PriceFormatter.formatCompactUsd(imp.liquidityUsd)} liquidity vs ${PriceFormatter.formatCompactUsd(audit.totalLiquidityUsd)} here.",
+                                color = VigilPalette.InkPrimary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            onClick = { onOpenOfficialMint(imp.officialMint) },
+                            shape = RoundedCornerShape(9.dp),
+                            color = VigilPalette.Volt,
+                        ) {
+                            Text(
+                                text = "Official",
+                                color = VigilPalette.OnVolt,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             audit.roundTripSim?.let { sim ->
                 val simColor = when (sim.verdict) {
                     "CLEAN" -> VigilPalette.Safe
@@ -845,6 +937,177 @@ private fun OverlayAuditContent(
             fontSize = 10.sp,
             modifier = Modifier.align(Alignment.CenterHorizontally),
         )
+    }
+}
+
+@Composable
+private fun OverlayLinkFirewallContent(
+    report: LinkInspectionReport,
+    onDismiss: () -> Unit,
+    onOpenInVigil: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val isDangerous = report.riskLevel == RiskLevel.HIGH ||
+        report.riskLevel == RiskLevel.CRITICAL ||
+        report.domainStatus == DomainTrustStatus.LOOKALIKE_PHISHING ||
+        report.domainStatus == DomainTrustStatus.INSECURE ||
+        report.txInspection?.hasSetAuthority == true ||
+        report.txInspection?.hasTokenApprove == true
+
+    val mood = when {
+        isDangerous -> VexMood.ALERT
+        report.domainStatus == DomainTrustStatus.VERIFIED_OFFICIAL -> VexMood.SAFE
+        else -> VexMood.CALM
+    }
+    val statusColor = when {
+        isDangerous -> VigilPalette.Danger
+        report.domainStatus == DomainTrustStatus.VERIFIED_OFFICIAL -> VigilPalette.Safe
+        else -> VigilPalette.Caution
+    }
+    val statusLabel = when (report.domainStatus) {
+        DomainTrustStatus.VERIFIED_OFFICIAL -> "Official ${report.matchedOfficialBrand ?: "Solana"}"
+        DomainTrustStatus.LOOKALIKE_PHISHING -> "Phishing Clone"
+        DomainTrustStatus.INSECURE -> "Insecure Host"
+        DomainTrustStatus.UNVERIFIED_EXTERNAL -> "Unverified Site"
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            VexMascot(mood = mood, size = 44.dp, interactive = false, showShadow = false)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Text(
+                        text = report.hostname.ifBlank { "Solana Link" },
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Display,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        text = statusLabel,
+                        color = statusColor,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Text(
+                    text = report.verdictTitle,
+                    color = VigilPalette.InkSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Surface(
+                onClick = onDismiss,
+                shape = CircleShape,
+                color = VigilPalette.SurfaceMid,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "Close overlay",
+                        tint = VigilPalette.InkSecondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Text(
+                text = report.verdictSummary,
+                color = VigilPalette.InkPrimary,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+            )
+            report.checks.take(3).forEach { chk ->
+                OverlayDiffCheckRow(chk)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isDangerous) {
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VigilPalette.Danger,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("Block & close", fontWeight = FontWeight.Bold)
+                }
+                Surface(
+                    onClick = onOpenInVigil,
+                    shape = RoundedCornerShape(14.dp),
+                    color = VigilPalette.SurfaceMid,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("Full report", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                Button(
+                    onClick = {
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(report.targetUrl))) }
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VigilPalette.Volt,
+                        contentColor = VigilPalette.OnVolt,
+                    ),
+                ) {
+                    Text("Continue to site", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+                Surface(
+                    onClick = onOpenInVigil,
+                    shape = RoundedCornerShape(14.dp),
+                    color = VigilPalette.SurfaceMid,
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .height(48.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("Full report", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
     }
 }
 

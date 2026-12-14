@@ -150,8 +150,8 @@ fun NewsScreen(
                     color = VigilPalette.InkPrimary,
                     fontFamily = VigilFonts.Display,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 20.sp,
-                    letterSpacing = 0.2.sp,
+                    fontSize = 26.sp,
+                    letterSpacing = (-0.5).sp,
                 )
             }
 

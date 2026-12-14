@@ -7,11 +7,13 @@ import { simulateRoundTrip } from "./jupiter.js";
 import {
   KNOWN_REGULATED_STABLE_MINTS,
   KNOWN_VERIFIED_LST_MINTS,
-  assessPoolRisk,
-  classifyRiskLevel,
+  normalizeSolanaMint,
 } from "./riskEngine.js";
 import {
+  type DexScreenerSnapshot,
   type JupiterTokenV2Meta,
+  evaluateUnifiedTokenRisk,
+  fetchDexScreenerToken,
   fetchJupiterShield,
   fetchJupiterTokensV2Meta,
 } from "./securityClients.js";
@@ -45,14 +47,6 @@ const CANONICAL_SAFE_BASE_MINTS = new Set<string>([
   NATIVE_SOL_MINT,
   USDC_MINT,
   USDT_MINT,
-]);
-
-const REGULATED_AUTHORITY_SHIELD_TYPES = new Set([
-  "HAS_MINT_AUTHORITY",
-  "HAS_FREEZE_AUTHORITY",
-  "HAS_PERMANENT_DELEGATE",
-  "MUTABLE_TRANSFER_FEES",
-  "LOW_ORGANIC_ACTIVITY",
 ]);
 
 const BASE58_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -120,11 +114,11 @@ export function classifyHistoryItemForWatch(
   const venueSuffix = item.protocol && item.protocol !== "SPL Transfer" ? ` on ${item.protocol}` : "";
 
   if (item.kind === "SWAP") {
-    const receivedMint = (item.primaryMint ?? NATIVE_SOL_MINT).trim();
+    const receivedMint = normalizeSolanaMint(item.primaryMint ?? NATIVE_SOL_MINT) || NATIVE_SOL_MINT;
     const receivedSym = (item.primarySymbol || "TOKEN").trim();
     const receivedAmt = Math.abs(item.primaryDelta);
 
-    const spentMint = item.secondaryMint?.trim() || null;
+    const spentMint = item.secondaryMint ? normalizeSolanaMint(item.secondaryMint) || null : null;
     const spentSym = item.secondarySymbol?.trim() || null;
     const spentAmt = item.secondaryDelta !== null ? Math.abs(item.secondaryDelta) : null;
 
@@ -243,8 +237,8 @@ export function classifyHistoryItemForWatch(
   const amt = Math.abs(item.primaryDelta);
   if (amt <= 0) return null;
   const isOut = item.kind === "SEND";
-  const targetMint = (item.primaryMint ?? NATIVE_SOL_MINT).trim();
-  const targetSymbol = (item.primarySymbol || "SOL").trim();
+  const targetMint = normalizeSolanaMint(item.primaryMint ?? NATIVE_SOL_MINT) || NATIVE_SOL_MINT;
+  const targetSymbol = targetMint === NATIVE_SOL_MINT ? "SOL" : (item.primarySymbol || "SOL").trim();
 
   let usdValue = item.primaryUsdValue;
   if ((usdValue === null || usdValue <= 0) && amt > 0) {
@@ -286,8 +280,9 @@ export function classifyHistoryItemForWatch(
 }
 
 /**
- * Pure deterministic safety evaluator combining CoinGecko Pro pool metrics,
- * Jupiter Shield warnings, RWA verification, and 2-leg Jupiter Round-Trip Exit Simulation.
+ * Unified token safety evaluator for Wallet Watch — delegates directly to `evaluateUnifiedTokenRisk`
+ * (the exact same domain engine used by Token Inspect and Wallet X-Ray) so Watch Alerts and Inspect
+ * NEVER contradict each other on the same token.
  */
 export function buildWatchedTokenSafety(params: {
   mint: string;
@@ -304,110 +299,42 @@ export function buildWatchedTokenSafety(params: {
         coingeckoCoinId: string | null;
       }
     | undefined;
-  shieldWarnings: ShieldWarningItem[];
+  shieldWarnings: ShieldWarningItem[] | null;
   roundTrip: RoundTripSimResult | null;
   rwaIssuer: string | null;
   jupMeta?: JupiterTokenV2Meta | null;
+  dexSnap?: DexScreenerSnapshot | null;
 }): WatchedTokenSafety {
-  const { mint, metrics, shieldWarnings, roundTrip, rwaIssuer, jupMeta } = params;
+  const { mint, metrics, shieldWarnings, roundTrip, rwaIssuer, jupMeta, dexSnap } = params;
   const symbol =
     metrics?.symbol || jupMeta?.symbol || params.symbol || mint.slice(0, 4).toUpperCase();
-  const rawLiquidityUsd = metrics?.liquidityUsd ?? 0;
-  const volume24hUsd = metrics?.volume24hUsd ?? 0;
-  const fdvUsd = metrics?.fdvUsd ?? jupMeta?.jupMcapUsd ?? 0;
+  const rawLiquidityUsd = Math.max(metrics?.liquidityUsd ?? 0, dexSnap?.liquidityUsd ?? 0);
+  const volume24hUsd = metrics?.volume24hUsd || dexSnap?.volume24hUsd || 0;
+  const fdvUsd = metrics?.fdvUsd || dexSnap?.fdvUsd || jupMeta?.jupMcapUsd || 0;
+  const priceUsd = metrics?.priceUsd || dexSnap?.priceUsd || 0;
 
-  const assessment = assessPoolRisk({
-    tokenAddress: mint,
+  const unified = evaluateUnifiedTokenRisk({
+    mint,
     symbol,
-    priceUsd: metrics?.priceUsd,
+    priceUsd,
     liquidityUsd: rawLiquidityUsd,
     volume24hUsd,
     fdvUsd,
-    priceChange5m: 0,
-    priceChange1h: 0,
-    priceChange24h: 0,
-    buys1h: 0,
-    sells1h: 0,
-    poolAgeHours: null,
+    priceChange5m: dexSnap?.change5m ?? 0,
+    priceChange1h: dexSnap?.change1h ?? 0,
+    priceChange24h: dexSnap?.change24h ?? 0,
+    buys1h: dexSnap?.buys1h ?? 0,
+    sells1h: dexSnap?.sells1h ?? 0,
+    poolAgeHours: dexSnap?.pairAgeHours ?? null,
     hasCoingeckoId: Boolean(metrics?.coingeckoCoinId),
     verifiedRwaIssuer: rwaIssuer,
-    jupMeta,
+    jupMeta: jupMeta ?? null,
+    shieldWarnings,
+    roundTrip,
   });
 
-  const isVerifiedAsset = assessment.archetype !== "UNVERIFIED";
-  const liquidityUsd = assessment.effectiveLiquidityUsd;
-  const actionableShield = isVerifiedAsset
-    ? shieldWarnings.filter((w) => !REGULATED_AUTHORITY_SHIELD_TYPES.has(w.type.toUpperCase()))
-    : shieldWarnings;
-
-  const hasCriticalShield =
-    !rwaIssuer && actionableShield.some((w) => w.severity === "critical");
-  const hasNonTransferable =
-    !isVerifiedAsset &&
-    actionableShield.some(
-      (w) =>
-        /NON_TRANSFERABLE|PERMANENT_DELEGATE|FREEZE/i.test(w.type) && w.severity === "critical"
-    );
-
-  const roundTripFailed =
-    roundTrip !== null &&
-    (roundTrip.honeypotSuspected ||
-      (!roundTrip.canSell && !(isVerifiedAsset && roundTrip.verdict === "UNAVAILABLE")));
-
-  const roundTripPenalty = roundTripFailed
-    ? 60
-    : roundTrip && (roundTrip.roundTripLossPct ?? 0) >= 20
-      ? 30
-      : roundTrip && (roundTrip.roundTripLossPct ?? 0) >= 6
-        ? 12
-        : 0;
-
-  const shieldPenalty = rwaIssuer
-    ? 0
-    : hasCriticalShield
-      ? 32
-      : actionableShield.length > 0
-        ? 10
-        : 0;
-
-  const riskScore = Math.min(100, assessment.riskScore + roundTripPenalty + shieldPenalty);
-  const riskLevel = classifyRiskLevel(riskScore);
-
-  const isHoneypot =
-    !rwaIssuer &&
-    ((roundTrip !== null &&
-      (roundTripFailed || roundTrip.verdict === "HONEYPOT")) ||
-      hasNonTransferable);
-
+  const liquidityUsd = unified.effectiveLiquidityUsd;
   const lossPct = roundTrip?.roundTripLossPct ?? null;
-  const canSell = roundTrip
-    ? roundTrip.canSell || (isVerifiedAsset && roundTrip.verdict === "UNAVAILABLE")
-    : !isHoneypot;
-
-  let verdict: WatchedSafetyVerdict;
-  if (isHoneypot) {
-    verdict = "HONEYPOT";
-  } else if (
-    !rwaIssuer &&
-    ((!isVerifiedAsset && (metrics !== undefined || jupMeta !== null) && liquidityUsd < 10_000) ||
-      (lossPct !== null && lossPct >= 20) ||
-      riskScore >= 55 ||
-      hasCriticalShield)
-  ) {
-    verdict = "RISKY";
-  } else if (
-    !rwaIssuer &&
-    ((!isVerifiedAsset && (metrics !== undefined || jupMeta !== null) && liquidityUsd < 50_000) ||
-      (lossPct !== null && lossPct >= 5) ||
-      riskScore >= 28 ||
-      actionableShield.length > 0 ||
-      (!metrics && !jupMeta))
-  ) {
-    verdict = "CAUTION";
-  } else {
-    verdict = "CLEAR";
-  }
-
   const lossPart =
     roundTrip && !roundTrip.canSell
       ? "Sell blocked"
@@ -417,11 +344,11 @@ export function buildWatchedTokenSafety(params: {
   const liqPart = liquidityUsd > 0 ? `Liq ${formatCompactUsd(liquidityUsd)}` : "Unverified pool";
 
   let summary: string;
-  if (verdict === "HONEYPOT") {
+  if (unified.verdict === "HONEYPOT") {
     summary = "Sell route blocked or extreme exit tax";
-  } else if (verdict === "RISKY") {
+  } else if (unified.verdict === "RISKY") {
     summary = lossPart ? `High risk, ${lossPart}, ${liqPart}` : `High risk, ${liqPart}`;
-  } else if (verdict === "CAUTION") {
+  } else if (unified.verdict === "CAUTION") {
     summary = lossPart ? `Caution, ${lossPart}, ${liqPart}` : `Caution, ${liqPart}`;
   } else if (rwaIssuer) {
     summary = `Verified ${rwaIssuer} stock, ${liqPart}`;
@@ -432,12 +359,12 @@ export function buildWatchedTokenSafety(params: {
   return {
     mint,
     symbol,
-    verdict,
-    riskLevel,
-    riskScore,
+    verdict: unified.verdict,
+    riskLevel: unified.riskLevel,
+    riskScore: unified.riskScore,
     liquidityUsd,
     marketCapUsd: fdvUsd,
-    canSell,
+    canSell: unified.canSell,
     roundTripLossPct: lossPct,
     summary,
   };
@@ -540,13 +467,16 @@ export async function fetchWalletWatchFeed(params: {
   rawEvents.sort((a, b) => b.blockTimeMs - a.blockTimeMs);
   const cappedEvents = rawEvents.slice(0, 80);
 
-  // Gather unique non-base SPL token mints across events for 1 batched CoinGecko Pro + Shield audit
+  // Gather unique non-base Mainnet SPL token mints across events for batched CoinGecko Pro + Jupiter + Shield audit.
+  // NOTE: External watched wallets always pull Mainnet activity even when user's own wallet toggle is on Devnet,
+  // so check each event's cluster (`!explorerUrl.includes("cluster=devnet")`) instead of gating on `network === "mainnet"`.
   const splMintsToAudit: string[] = [];
   const seenMints = new Set<string>();
   const recentBuyMints: string[] = [];
 
   for (const ev of cappedEvents) {
-    if (!BASE58_ADDR.test(ev.targetMint) || CANONICAL_SAFE_BASE_MINTS.has(ev.targetMint)) {
+    const isDevnetEvent = ev.explorerUrl.includes("cluster=devnet");
+    if (isDevnetEvent || !BASE58_ADDR.test(ev.targetMint) || CANONICAL_SAFE_BASE_MINTS.has(ev.targetMint)) {
       continue;
     }
     if (seenMints.add(ev.targetMint) && splMintsToAudit.length < 20) {
@@ -554,7 +484,6 @@ export async function fetchWalletWatchFeed(params: {
     }
     if (
       ev.actionKind === "BUY" &&
-      network === "mainnet" &&
       !recentBuyMints.includes(ev.targetMint) &&
       recentBuyMints.length < 4
     ) {
@@ -563,10 +492,10 @@ export async function fetchWalletWatchFeed(params: {
   }
 
   const [metricsMap, shieldOutcome, roundTripPairs, rwaPairs, jupV2Map] =
-    network === "mainnet" && splMintsToAudit.length > 0
+    splMintsToAudit.length > 0
       ? await Promise.all([
           fetchMultiTokenMetrics(splMintsToAudit).catch(() => new Map()),
-          fetchJupiterShield(splMintsToAudit).catch(() => ({ data: new Map<string, ShieldWarningItem[]>() })),
+          fetchJupiterShield(splMintsToAudit).catch(() => ({ data: null as Map<string, ShieldWarningItem[]> | null })),
           Promise.all(
             recentBuyMints.map(async (mint) => [mint, await getCachedRoundTrip(mint)] as const)
           ),
@@ -577,15 +506,34 @@ export async function fetchWalletWatchFeed(params: {
         ])
       : [
           new Map(),
-          { data: new Map<string, ShieldWarningItem[]>() },
+          { data: null as Map<string, ShieldWarningItem[]> | null },
           [] as Array<readonly [string, RoundTripSimResult | null]>,
           [] as Array<readonly [string, string | null]>,
           new Map<string, JupiterTokenV2Meta>(),
         ];
 
-  const shieldMap = shieldOutcome.data ?? new Map<string, ShieldWarningItem[]>();
+  // DexScreener fallback for tokens missing CoinGecko/Jupiter liquidity so Watch matches Inspect 1-to-1
+  const missingLiqMints = splMintsToAudit
+    .filter((mint) => {
+      const cgLiq = metricsMap.get(mint)?.liquidityUsd ?? 0;
+      const jupLiq = jupV2Map.get(mint)?.jupLiquidityUsd ?? 0;
+      return cgLiq < 10_000 && jupLiq < 10_000;
+    })
+    .slice(0, 8);
+  const dexSnapPairs =
+    missingLiqMints.length > 0
+      ? await Promise.all(
+          missingLiqMints.map(async (mint) => {
+            const out = await fetchDexScreenerToken(mint).catch(() => ({ data: null as DexScreenerSnapshot | null }));
+            return [mint, out.data] as const;
+          })
+        )
+      : ([] as Array<readonly [string, DexScreenerSnapshot | null]>);
+
+  const shieldMap = shieldOutcome.data ?? null;
   const roundTripMap = new Map<string, RoundTripSimResult | null>(roundTripPairs);
   const rwaMap = new Map<string, string | null>(rwaPairs);
+  const dexSnapMap = new Map<string, DexScreenerSnapshot | null>(dexSnapPairs);
 
   const safetyByMint = new Map<string, WatchedTokenSafety>();
   for (const mint of splMintsToAudit) {
@@ -596,10 +544,11 @@ export async function fetchWalletWatchFeed(params: {
         mint,
         symbol: sampleEv?.targetSymbol ?? mint.slice(0, 4).toUpperCase(),
         metrics: metricsMap.get(mint),
-        shieldWarnings: shieldMap.get(mint) ?? [],
+        shieldWarnings: shieldMap ? (shieldMap.get(mint) ?? []) : null,
         roundTrip: roundTripMap.get(mint) ?? null,
         rwaIssuer: rwaMap.get(mint) ?? null,
         jupMeta: jupV2Map.get(mint) ?? null,
+        dexSnap: dexSnapMap.get(mint) ?? null,
       })
     );
   }

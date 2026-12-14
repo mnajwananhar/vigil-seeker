@@ -77,9 +77,10 @@ fun NewsLeadArticle(
             text = article.title,
             color = VigilPalette.InkPrimary,
             fontFamily = VigilFonts.Display,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 18.sp,
-            lineHeight = 24.sp,
+            fontWeight = FontWeight.Bold,
+            fontSize = 21.sp,
+            lineHeight = 27.sp,
+            letterSpacing = (-0.35).sp,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
@@ -115,8 +116,8 @@ fun NewsLeadArticle(
             Text(
                 text = article.sourceName,
                 color = VigilPalette.InkSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -125,7 +126,7 @@ fun NewsLeadArticle(
             Text(
                 text = formatNewsRelativeTime(article.publishedAtMs),
                 color = VigilPalette.InkMuted,
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 maxLines = 1,
             )
         }
@@ -162,9 +163,10 @@ fun NewsCompactArticle(
                 text = article.title,
                 color = VigilPalette.InkPrimary,
                 fontFamily = VigilFonts.Body,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.5.sp,
+                lineHeight = 21.sp,
+                letterSpacing = (-0.15).sp,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -200,8 +202,8 @@ fun NewsCompactArticle(
                 Text(
                     text = article.sourceName,
                     color = VigilPalette.InkSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -210,7 +212,7 @@ fun NewsCompactArticle(
                 Text(
                     text = formatNewsRelativeTime(article.publishedAtMs),
                     color = VigilPalette.InkMuted,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                 )
             }

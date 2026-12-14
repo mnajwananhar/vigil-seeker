@@ -145,7 +145,7 @@ fun SetAlertSheet(
         ) {
             VigilSubScreenHeader(
                 title = if (editTarget != null) "Edit price alert" else "New price alert",
-                subtitle = "Live CoinGecko price, liquidity, and sell-spike monitoring",
+                subtitle = "Price, liquidity, and whale sell alerts",
                 onBack = onDismiss,
             )
 

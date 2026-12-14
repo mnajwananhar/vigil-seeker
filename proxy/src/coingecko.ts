@@ -2,17 +2,20 @@ import { simulateRoundTrip } from "./jupiter.js";
 import {
   assessPoolRisk,
   classifyRiskLevel,
+  normalizeSolanaMint,
   resolveSolanaAssetArchetype,
 } from "./riskEngine.js";
 import { getEnv } from "./runtimeEnv.js";
 import {
   buildTransparentSecurityChecks,
+  evaluateUnifiedTokenRisk,
   fetchDexScreenerToken,
   fetchJupiterPricesV3,
   fetchJupiterShield,
   fetchJupiterTokensV2Meta,
   fetchRugCheckSummary,
 } from "./securityClients.js";
+import { detectCanonicalImpersonator } from "./sentinelIntel.js";
 import type {
   BatchPricesResponse,
   CryptoNewsArticle,
@@ -1146,9 +1149,10 @@ export async function fetchTokenAudit(
             }
           : null;
 
-      const assessment = assessPoolRisk({
-        tokenAddress: clean,
-        symbol: tokenRes?.attributes?.symbol ?? primaryPool?.symbol ?? jupMeta?.symbol,
+      const shieldWarnings = shieldOutcome.data ? (shieldOutcome.data.get(clean) ?? []) : null;
+      const unified = evaluateUnifiedTokenRisk({
+        mint: clean,
+        symbol: tokenRes?.attributes?.symbol ?? primaryPool?.symbol ?? jupMeta?.symbol ?? "TOKEN",
         priceUsd,
         liquidityUsd: rawTotalLiquidityUsd,
         volume24hUsd,
@@ -1162,39 +1166,19 @@ export async function fetchTokenAudit(
         hasCoingeckoId: Boolean(cgId),
         verifiedRwaIssuer: rwaIssuerName,
         jupMeta,
-      });
-      const totalLiquidityUsd = assessment.effectiveLiquidityUsd;
-
-      const archetype = resolveSolanaAssetArchetype({
-        tokenAddress: clean,
-        hasCoingeckoId: Boolean(cgId),
-        verifiedRwaIssuer: rwaIssuerName,
-        jupMeta,
-      });
-      const isCanonical = CANONICAL_SAFE_MINTS.has(clean) || archetype === "NATIVE_BASE";
-      const shieldWarnings = shieldOutcome.data ? (shieldOutcome.data.get(clean) ?? []) : null;
-      const fused = buildTransparentSecurityChecks({
-        mint: clean,
-        symbol: tokenRes?.attributes?.symbol ?? primaryPool?.symbol ?? jupMeta?.symbol ?? "TOKEN",
-        liquidityUsd: rawTotalLiquidityUsd,
-        poolAgeHours,
-        buys1h,
-        sells1h,
         cgSecurity: security,
         rugcheck: rugcheckOutcome.data,
         shieldWarnings,
         roundTrip: roundTripSim,
-        isCanonical,
-        rwaIssuerName,
-        hasCoingeckoId: Boolean(cgId),
-        jupMeta,
+        isCanonical: CANONICAL_SAFE_MINTS.has(clean),
       });
+      const assessment = unified.assessment;
+      const archetype = assessment.archetype;
+      const totalLiquidityUsd = unified.effectiveLiquidityUsd;
+      const fused = { checks: unified.checks, extraPenalty: unified.extraPenalty };
 
       const signals = [...assessment.signals];
-      let riskScore =
-        archetype === "NATIVE_BASE"
-          ? 0
-          : Math.min(100, assessment.riskScore + fused.extraPenalty);
+      let riskScore = unified.riskScore;
       const spreadThreshold = archetype === "UNVERIFIED" ? 3.5 : 5.0;
       if (
         dexSpreadPct !== null &&
@@ -1219,6 +1203,25 @@ export async function fetchTokenAudit(
           severity: "CRITICAL",
           detail: roundTripSim.summary,
           penalty: 45,
+        });
+      }
+
+      const resolvedSymbol = tokenRes?.attributes?.symbol ?? primaryPool?.symbol ?? clean.slice(0, 5);
+      const resolvedName = tokenRes?.attributes?.name ?? primaryPool?.name ?? clean;
+      const impersonatorOf = await detectCanonicalImpersonator({
+        mint: clean,
+        symbol: resolvedSymbol,
+        name: resolvedName,
+        isVerified: archetype !== "UNVERIFIED",
+      });
+      if (impersonatorOf) {
+        riskScore = Math.max(riskScore, 76);
+        signals.unshift({
+          code: "IMPERSONATOR_CLONE",
+          label: `Impersonates Official ${impersonatorOf.symbol}`,
+          severity: "HIGH",
+          detail: `${impersonatorOf.reason}. Official contract starts with ${impersonatorOf.officialMint.slice(0, 6)}.`,
+          penalty: 35,
         });
       }
 
@@ -1270,6 +1273,7 @@ export async function fetchTokenAudit(
         topHolders,
         holdersChart,
         recentTrades,
+        impersonatorOf,
         fetchedAt: new Date().toISOString(),
         attribution: ATTRIBUTION,
       };
@@ -1769,16 +1773,16 @@ export async function fetchCoinGeckoWalletActivity(
         for (const t of rawTrades) {
           const a = t.attributes ?? {};
           if (typeof a.from_token_address === "string" && a.from_token_address.trim()) {
-            tradeMints.add(a.from_token_address.trim());
+            tradeMints.add(normalizeSolanaMint(a.from_token_address));
           }
           if (typeof a.to_token_address === "string" && a.to_token_address.trim()) {
-            tradeMints.add(a.to_token_address.trim());
+            tradeMints.add(normalizeSolanaMint(a.to_token_address));
           }
         }
         for (const tr of rawTransfers) {
           const a = tr.attributes ?? {};
           if (typeof a.token_address === "string" && a.token_address.trim()) {
-            tradeMints.add(a.token_address.trim());
+            tradeMints.add(normalizeSolanaMint(a.token_address));
           }
         }
         const metaMap =
@@ -1807,8 +1811,8 @@ export async function fetchCoinGeckoWalletActivity(
           const a = row.attributes ?? {};
           const sig = String(a.tx_hash ?? "").trim();
           if (!sig || bySig.has(sig)) continue;
-          const fromMint = String(a.from_token_address ?? "").trim();
-          const toMint = String(a.to_token_address ?? "").trim();
+          const fromMint = normalizeSolanaMint(String(a.from_token_address ?? ""));
+          const toMint = normalizeSolanaMint(String(a.to_token_address ?? ""));
           const fromAmt = toNum(a.from_token_amount, 0);
           const toAmt = toNum(a.to_token_amount, 0);
           const volUsd = toNum(a.volume_in_usd, 0);
@@ -1850,8 +1854,10 @@ export async function fetchCoinGeckoWalletActivity(
           if (!sig || bySig.has(sig)) continue;
           const dir = String(a.direction ?? "").toLowerCase();
           const isReceive = dir === "in";
-          const mint = String(a.token_address ?? "").trim();
-          const sym = String(a.symbol ?? "").trim().toUpperCase() || shortMint(mint);
+          const rawMint = String(a.token_address ?? "").trim();
+          const mint = normalizeSolanaMint(rawMint);
+          const isNativeSol = mint === SOL_MINT;
+          const sym = isNativeSol ? "SOL" : (String(a.symbol ?? "").trim().toUpperCase() || shortMint(mint));
           let amt = toNum(a.amount, 0);
           if (amt <= 0 && a.amount_raw && a.decimals !== undefined) {
             const dec = toNum(a.decimals, 0);
@@ -1885,7 +1891,7 @@ export async function fetchCoinGeckoWalletActivity(
             secondaryMint: null,
             secondaryDelta: null,
             counterparty,
-            protocol: "SPL Transfer",
+            protocol: isNativeSol ? "Transfer" : "SPL Transfer",
             feeSol: isReceive ? 0 : 0.000005,
             memo: null,
             network: "mainnet",

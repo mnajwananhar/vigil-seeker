@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   SPL_TOKEN_PROGRAM_ID,
   base64ToBytes,
+  buildDevnetSwapTx,
   compileLegacyTransaction,
   deriveAssociatedTokenAccount,
   deriveDevnetMirrorMint,
@@ -14,10 +15,13 @@ import {
   ixInitializeMint2,
   ixMintTo,
   ixSystemTransfer,
+  parseDevnetMirrorMemo,
   parseDevnetMirrorMintAccountData,
+  resolveDevnetMirrorMints,
 } from "../src/devnetDex.js";
 
 const SAMPLE_USER = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+const USDC_MAINNET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const JUP_MAINNET = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
 const BONK_MAINNET = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
 const SKR_MAINNET = "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3";
@@ -105,7 +109,7 @@ test("compileLegacyTransaction builds partial Ed25519-signed Devnet BUY & SELL t
         mintPubkey: mirror.devnetMint,
         decimals: 6,
         mintAuthorityPubkey: vault.publicKeyBase58,
-        freezeAuthorityMainnetMint: JUP_MAINNET,
+        freezeAuthorityMainnetMint: null,
       }),
       ixCreateAssociatedTokenAccountIdempotent({
         payerPubkey: SAMPLE_USER,
@@ -174,4 +178,74 @@ test("compileLegacyTransaction builds partial Ed25519-signed Devnet BUY & SELL t
     sellCompiled.messageBytes
   );
   assert.equal(validSellSig, true, "Vault Ed25519 signature on SELL tx must verify over Message");
+});
+
+test("buildDevnetSwapTx supports full SPL-to-SPL swaps (USDC -> JUP) within 1232B MTU", async () => {
+  const vault = await getDevnetVaultSigner();
+  const inMirror = await deriveDevnetMirrorMint(USDC_MAINNET, vault.publicKeyBase58);
+  const outMirror = await deriveDevnetMirrorMint(JUP_MAINNET, vault.publicKeyBase58);
+
+  const built = await buildDevnetSwapTx({
+    userPublicKey: SAMPLE_USER,
+    quoteResponse: {
+      cluster: "devnet",
+      swapKind: "spl_to_spl",
+      inputMint: USDC_MAINNET,
+      outputMint: JUP_MAINNET,
+      inMainnetMint: USDC_MAINNET,
+      inDevnetMint: inMirror.devnetMint,
+      inTokenDecimals: 6,
+      outMainnetMint: JUP_MAINNET,
+      outDevnetMint: outMirror.devnetMint,
+      outDevnetMintSeed: outMirror.seed,
+      outTokenDecimals: 6,
+      inAmount: "25000000", // 25 USDC
+      outAmount: "41250000", // 41.25 JUP
+      vaultPublicKey: vault.publicKeyBase58,
+    },
+    clientDevnetState: {
+      recentBlockhash: SAMPLE_BLOCKHASH,
+      lastValidBlockHeight: 123456,
+      inMintExists: true,
+      outMintExists: false,
+      vaultLamports: "500000000",
+    },
+  });
+
+  const wire = base64ToBytes(built.swapTransaction);
+  assert.ok(wire.length < 1232, `SPL->SPL tx fits Solana 1232B MTU (got ${wire.length}B)`);
+  assert.equal(wire[0], 2, "Requires exactly 2 signatures: [0] user MWA, [1] Devnet Vault");
+  assert.equal(built.mainnetMint, JUP_MAINNET);
+  assert.equal(built.devnetMint, outMirror.devnetMint);
+  assert.ok(wire.slice(1, 65).every((b) => b === 0), "Slot [0] must stay zeroed for user wallet");
+  assert.ok(wire.slice(65, 129).some((b) => b !== 0), "Slot [1] must carry Vault Ed25519 signature");
+});
+
+test("v2 Devnet mirror mints omit freezeAuthority (35B InitializeMint2) and reverse-resolve cleanly", async () => {
+  const vault = await getDevnetVaultSigner();
+  const usdcMirror = await deriveDevnetMirrorMint(USDC_MAINNET, vault.publicKeyBase58);
+  assert.ok(usdcMirror.seed.startsWith("v2:"), "v2 mirror mints must use freeze-free v2 seed prefix");
+
+  const initIx = ixInitializeMint2({
+    mintPubkey: usdcMirror.devnetMint,
+    decimals: 6,
+    mintAuthorityPubkey: vault.publicKeyBase58,
+    freezeAuthorityMainnetMint: null,
+  });
+  assert.equal(initIx.data.length, 35, "InitializeMint2 with freezeAuthority=None must be exactly 35 bytes");
+  assert.equal(initIx.data[0], 20, "Opcode 20 = InitializeMint2");
+  assert.equal(initIx.data[34], 0, "Byte 34 = COption::None (zero freeze authority)");
+
+  const resolved = await resolveDevnetMirrorMints([usdcMirror.devnetMint]);
+  const hit = resolved.get(usdcMirror.devnetMint);
+  assert.ok(hit, "Canonical v2 mirror mint must reverse-resolve without freezeAuthority tag");
+  assert.equal(hit.mainnetMint, USDC_MAINNET);
+  assert.equal(hit.decimals, 6);
+
+  // Arbitrary Pump.fun / long-tail tokens embed VIGIL_M2 memo so they resolve universally with zero freeze authority
+  const punchMint = "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump";
+  const punchMirror = await deriveDevnetMirrorMint(punchMint, vault.publicKeyBase58);
+  const rpcMemoFormat = `[98] VIGIL_M2:${punchMirror.devnetMint}:${punchMint}`;
+  assert.equal(parseDevnetMirrorMemo(rpcMemoFormat, punchMirror.devnetMint), punchMint);
+  assert.equal(parseDevnetMirrorMemo(rpcMemoFormat, usdcMirror.devnetMint), null);
 });

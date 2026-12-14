@@ -27,7 +27,7 @@ class UnifiedClusterAuthorizationCache(
     private val appContext = context.applicationContext
     private val cleanCluster = if (cluster == "devnet") "devnet" else "mainnet"
     private val otherCluster = if (cleanCluster == "mainnet") "devnet" else "mainnet"
-    private val delegate = SharedPreferencesAuthorizationCache(appContext, "vigil_auth_v3_$cleanCluster")
+    private val delegate = SharedPreferencesAuthorizationCache(appContext, "vigil_auth_v4_$cleanCluster")
 
     override suspend fun get(): StoredAuthorization? {
         val stored = delegate.get() ?: return null
@@ -95,7 +95,7 @@ class UnifiedClusterAuthorizationCache(
     }
 
     private suspend fun purgeOtherClusterIfMismatched(expectedAddress: String) {
-        val otherCache = SharedPreferencesAuthorizationCache(appContext, "vigil_auth_v3_$otherCluster")
+        val otherCache = SharedPreferencesAuthorizationCache(appContext, "vigil_auth_v4_$otherCluster")
         val otherStored = runCatching { otherCache.get() }.getOrNull() ?: return
         val otherAddr = otherStored.accounts.firstOrNull()?.address?.trim()
         if (otherAddr == null || !otherAddr.equals(expectedAddress, ignoreCase = false)) {

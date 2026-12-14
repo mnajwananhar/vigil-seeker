@@ -141,9 +141,16 @@ fun AlertsScreen(
     val triggeredExitPlanCount = remember(state.exitPlans) { state.exitPlans.count { it.isTriggered } }
     val notifyWatchCount = remember(state.watchedWallets) { state.watchedWallets.count { it.active && it.notifyEnabled } }
     val walletSplHoldings = remember(state.ownWalletXray) {
+        val stableSymbols = setOf("USDC", "USDT", "USDG", "PYUSD", "USDS", "EURC")
         state.ownWalletXray?.holdings
             .orEmpty()
-            .filter { !it.isNativeSol && !it.isSpamOrDust && it.balance > 0.0 && it.priceUsd > 0.0 }
+            .filter {
+                !it.isNativeSol &&
+                    !it.isSpamOrDust &&
+                    it.balance > 0.0 &&
+                    it.priceUsd > 0.0 &&
+                    it.symbol.uppercase(Locale.US) !in stableSymbols
+            }
     }
     val holdingByMint = remember(walletSplHoldings) {
         walletSplHoldings.associateBy { it.mint }
@@ -221,8 +228,9 @@ fun AlertsScreen(
                             text = "Alerts",
                             color = VigilPalette.InkPrimary,
                             fontFamily = VigilFonts.Display,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 28.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 30.sp,
+                            letterSpacing = (-0.7).sp,
                         )
                         when {
                             isWalletWatchTab -> {

@@ -4,7 +4,6 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -104,13 +103,6 @@ fun WidgetPreviewSheet(
         WidgetDisplayMode.WATCHLIST -> false
         WidgetDisplayMode.AUTO -> walletConnected
     }
-
-    val oemName = Build.MANUFACTURER.orEmpty()
-    val isRestrictedOem = oemName.contains("xiaomi", ignoreCase = true) ||
-        oemName.contains("redmi", ignoreCase = true) ||
-        oemName.contains("poco", ignoreCase = true) ||
-        oemName.contains("oppo", ignoreCase = true) ||
-        oemName.contains("vivo", ignoreCase = true)
 
     val quickAddCandidates = remember(
         state.ownWalletXray,
@@ -747,7 +739,7 @@ fun WidgetPreviewSheet(
                 )
             }
 
-            // Honest OEM guidance (HyperOS / MIUI / Samsung / Pixel)
+            // Universal launcher widget placement instructions (brand-agnostic across all Android devices)
             Surface(
                 shape = RoundedCornerShape(VigilRadius.md),
                 color = VigilPalette.SurfaceLow,
@@ -760,17 +752,13 @@ fun WidgetPreviewSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = if (isRestrictedOem) {
-                            "Using $oemName / HyperOS?"
-                        } else {
-                            "If your launcher does not show a prompt"
-                        },
+                        text = "Add manually from your home screen",
                         color = VigilPalette.InkPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "1. Long-press an empty space on your home screen\n2. Tap Widgets and find VIGIL\n3. Drag the VIGIL card onto your screen\n(On Xiaomi/HyperOS, enable Home screen shortcuts in App Info.)",
+                        text = "1. Long-press an empty space on your home screen\n2. Tap Widgets and select VIGIL\n3. Drag the widget card onto your screen",
                         color = VigilPalette.InkSecondary,
                         fontSize = 12.sp,
                         lineHeight = 18.sp,

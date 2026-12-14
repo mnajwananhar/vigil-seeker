@@ -51,6 +51,7 @@ import com.vigilseeker.app.ui.components.rememberReducedMotion
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilAmbientSurface
+import com.vigilseeker.app.ui.components.VigilSectionOverline
 import com.vigilseeker.app.ui.components.vigilPressable
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
@@ -110,9 +111,9 @@ fun OnboardingScreen(
                         text = "VIGIL",
                         color = VigilPalette.InkPrimary,
                         fontFamily = VigilFonts.Display,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.2).sp,
                     )
                 }
 
@@ -247,9 +248,10 @@ private fun OnboardingSecurityPage() {
                 text = "Check every Solana token before you sign",
                 color = VigilPalette.InkPrimary,
                 fontFamily = VigilFonts.Display,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 30.sp,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 33.sp,
+                letterSpacing = (-0.6).sp,
                 textAlign = TextAlign.Center,
             )
             Text(
@@ -307,9 +309,10 @@ private fun OnboardingProtectionPage() {
                 text = "Protect holdings and track wallets live",
                 color = VigilPalette.InkPrimary,
                 fontFamily = VigilFonts.Display,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 30.sp,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 33.sp,
+                letterSpacing = (-0.6).sp,
                 textAlign = TextAlign.Center,
             )
             Text(
@@ -363,9 +366,10 @@ private fun OnboardingPersonalizePage(
                 text = "Personalize your workspace",
                 color = VigilPalette.InkPrimary,
                 fontFamily = VigilFonts.Display,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 30.sp,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 33.sp,
+                letterSpacing = (-0.6).sp,
             )
             Text(
                 text = "Pick your display currency across markets, portfolio, and home screen widget. Everything can be adjusted anytime in Settings.",
@@ -377,12 +381,7 @@ private fun OnboardingPersonalizePage(
 
         // Display Currency 2x3 Grid
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Display currency",
-                color = VigilPalette.InkSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            VigilSectionOverline(text = "Display currency")
             DisplayCurrency.entries.chunked(2).forEach { rowCurrencies ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -445,12 +444,7 @@ private fun OnboardingPersonalizePage(
 
         // Optional App Lock Setup Card
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "App security (optional)",
-                color = VigilPalette.InkSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            VigilSectionOverline(text = "App security (optional)")
             Surface(
                 shape = RoundedCornerShape(VigilRadius.md),
                 color = VigilPalette.SurfaceLow,

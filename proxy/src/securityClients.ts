@@ -1,14 +1,19 @@
 import {
+  type RiskAssessment,
+  assessPoolRisk,
+  classifyRiskLevel,
   isCustodialOrProtocolManagedAsset,
   resolveEffectiveLiquidity,
   resolveSolanaAssetArchetype,
 } from "./riskEngine.js";
 import type {
+  RiskLevel,
   RoundTripSimResult,
   SecurityCheckItem,
   ShieldWarningItem,
   SourceState,
   TokenSecurityInfo,
+  WatchedSafetyVerdict,
 } from "./types.js";
 
 const UA = "VIGIL-Seeker-Proxy/6.0";
@@ -906,4 +911,147 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
   }
 
   return { checks, extraPenalty };
+}
+
+export interface UnifiedTokenRiskInput {
+  mint: string;
+  symbol?: string | null;
+  priceUsd?: number;
+  liquidityUsd: number;
+  volume24hUsd?: number;
+  fdvUsd?: number;
+  priceChange5m?: number;
+  priceChange1h?: number;
+  priceChange24h?: number;
+  buys1h?: number;
+  sells1h?: number;
+  poolAgeHours?: number | null;
+  hasCoingeckoId: boolean;
+  verifiedRwaIssuer?: string | null;
+  jupMeta?: JupiterTokenV2Meta | null;
+  cgSecurity?: TokenSecurityInfo | null;
+  rugcheck?: RugCheckSummary | null;
+  shieldWarnings?: ShieldWarningItem[] | null;
+  roundTrip?: RoundTripSimResult | null;
+  isCanonical?: boolean;
+}
+
+export interface UnifiedTokenRiskResult {
+  assessment: RiskAssessment;
+  checks: SecurityCheckItem[];
+  extraPenalty: number;
+  riskScore: number;
+  healthScore: number;
+  riskLevel: RiskLevel;
+  verdict: WatchedSafetyVerdict;
+  isHoneypot: boolean;
+  canSell: boolean;
+  isVerifiedAsset: boolean;
+  effectiveLiquidityUsd: number;
+}
+
+/**
+ * Single Source of Truth for Solana token risk across EVERY VIGIL surface:
+ *   - Token Inspect / Dossier (`fetchTokenAudit`)
+ *   - Wallet Watch Feed (`buildWatchedTokenSafety`)
+ *   - Wallet Holdings X-Ray (`scanWalletPortfolioXray`)
+ *
+ * Guarantees identical archetype resolution, security check penalties, riskScore, riskLevel,
+ * and CLEAR / CAUTION / RISKY / HONEYPOT verdict across all screens.
+ */
+export function evaluateUnifiedTokenRisk(
+  input: UnifiedTokenRiskInput
+): UnifiedTokenRiskResult {
+  const cleanMint = input.mint.trim();
+  const rwaIssuer = input.verifiedRwaIssuer?.trim() || null;
+  const resolvedSymbol =
+    input.symbol?.trim() || input.jupMeta?.symbol || cleanMint.slice(0, 4).toUpperCase();
+
+  const assessment = assessPoolRisk({
+    tokenAddress: cleanMint,
+    symbol: resolvedSymbol,
+    priceUsd: input.priceUsd,
+    liquidityUsd: input.liquidityUsd,
+    volume24hUsd: input.volume24hUsd ?? 0,
+    fdvUsd: input.fdvUsd ?? 0,
+    priceChange5m: input.priceChange5m ?? 0,
+    priceChange1h: input.priceChange1h ?? 0,
+    priceChange24h: input.priceChange24h ?? 0,
+    buys1h: input.buys1h ?? 0,
+    sells1h: input.sells1h ?? 0,
+    poolAgeHours: input.poolAgeHours ?? null,
+    hasCoingeckoId: input.hasCoingeckoId,
+    verifiedRwaIssuer: rwaIssuer,
+    jupMeta: input.jupMeta ?? null,
+  });
+
+  const isCanonical = Boolean(input.isCanonical) || assessment.archetype === "NATIVE_BASE";
+  const isVerifiedAsset = assessment.archetype !== "UNVERIFIED" || isCanonical;
+
+  const fused = buildTransparentSecurityChecks({
+    mint: cleanMint,
+    symbol: resolvedSymbol,
+    liquidityUsd: input.liquidityUsd,
+    poolAgeHours: input.poolAgeHours ?? null,
+    buys1h: input.buys1h ?? 0,
+    sells1h: input.sells1h ?? 0,
+    cgSecurity: input.cgSecurity ?? null,
+    rugcheck: input.rugcheck ?? null,
+    shieldWarnings: input.shieldWarnings ?? null,
+    roundTrip: input.roundTrip ?? null,
+    isCanonical,
+    rwaIssuerName: rwaIssuer,
+    hasCoingeckoId: input.hasCoingeckoId,
+    jupMeta: input.jupMeta ?? null,
+  });
+
+  let riskScore =
+    assessment.archetype === "NATIVE_BASE"
+      ? 0
+      : Math.min(100, assessment.riskScore + fused.extraPenalty);
+  if (input.roundTrip?.honeypotSuspected) {
+    riskScore = Math.max(riskScore, 92);
+  }
+  const riskLevel = classifyRiskLevel(riskScore);
+
+  const shield = input.shieldWarnings ?? [];
+  const hasNonTransferableCritical =
+    !isVerifiedAsset &&
+    shield.some(
+      (w) =>
+        w.severity === "critical" &&
+        /NON_TRANSFERABLE|PERMANENT_DELEGATE|FREEZE/i.test(w.type)
+    );
+  const roundTripBlocked =
+    input.roundTrip !== null &&
+    input.roundTrip !== undefined &&
+    (input.roundTrip.honeypotSuspected ||
+      (!input.roundTrip.canSell && !(isVerifiedAsset && input.roundTrip.verdict === "UNAVAILABLE")));
+  const isHoneypot = !rwaIssuer && (roundTripBlocked || hasNonTransferableCritical);
+  const canSell = input.roundTrip
+    ? input.roundTrip.canSell || (isVerifiedAsset && input.roundTrip.verdict === "UNAVAILABLE")
+    : !isHoneypot;
+
+  // Strict 1-to-1 mapping from canonical riskLevel so Watch and Inspect never contradict
+  const verdict: WatchedSafetyVerdict = isHoneypot
+    ? "HONEYPOT"
+    : riskLevel === "CRITICAL" || riskLevel === "HIGH"
+      ? "RISKY"
+      : riskLevel === "MODERATE"
+        ? "CAUTION"
+        : "CLEAR";
+
+  return {
+    assessment,
+    checks: fused.checks,
+    extraPenalty: fused.extraPenalty,
+    riskScore,
+    healthScore: 100 - riskScore,
+    riskLevel,
+    verdict,
+    isHoneypot,
+    canSell,
+    isVerifiedAsset,
+    effectiveLiquidityUsd: assessment.effectiveLiquidityUsd,
+  };
 }

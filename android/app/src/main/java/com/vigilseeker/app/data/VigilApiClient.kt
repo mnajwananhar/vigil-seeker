@@ -11,6 +11,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.time.Instant
+import java.util.Locale
 
 /**
  * Fetches live CoinGecko Analyst Pro & GeckoTerminal Solana market intelligence.
@@ -35,7 +36,8 @@ class VigilApiClient {
     )
 
     companion object {
-        const val DEFAULT_PROXY_URL = "https://vigil-coingecko-proxy.mnajwananhardej.workers.dev"
+        const val DEFAULT_PROXY_URL = "https://vigil.dejanmna.my.id"
+        const val LEGACY_WORKERS_PROXY_URL = "https://vigil-coingecko-proxy.mnajwananhardej.workers.dev"
         private const val LOCALHOST_PROXY = "http://127.0.0.1:3001"
         private const val EMULATOR_HOST_PROXY = "http://10.0.2.2:3001"
         private const val COINGECKO_PUBLIC = "https://api.coingecko.com/api/v3"
@@ -61,6 +63,7 @@ class VigilApiClient {
             if (clean == LOCALHOST_PROXY) add(EMULATOR_HOST_PROXY)
             else if (clean == EMULATOR_HOST_PROXY) add(LOCALHOST_PROXY)
             if (clean != DEFAULT_PROXY_URL) add(DEFAULT_PROXY_URL)
+            if (clean != LEGACY_WORKERS_PROXY_URL) add(LEGACY_WORKERS_PROXY_URL)
         }
     }
 
@@ -308,18 +311,28 @@ class VigilApiClient {
 
         if (cleanCluster == "devnet") {
             val rpc = SolanaRpcClient()
+            val swapKind = quoteObj.optString("swapKind").trim()
             val devnetMint = quoteObj.optString("devnetMint").trim()
+            val inDevnetMint = quoteObj.optString("inDevnetMint").trim()
+            val outDevnetMint = quoteObj.optString("outDevnetMint").trim()
             val vaultPub = quoteObj.optString("vaultPublicKey").trim()
             val blockhash = rpc.getLatestBlockhash(SolanaRpcClient.DEVNET_RPC)
-            val mintExists = rpc.isSplMintInitialized(devnetMint, SolanaRpcClient.DEVNET_RPC)
             val vaultLamports = rpc.getLamportsBalance(vaultPub, SolanaRpcClient.DEVNET_RPC)
-            payloadObj.put(
-                "clientDevnetState",
-                JSONObject()
-                    .put("recentBlockhash", blockhash)
-                    .put("mintExists", mintExists)
-                    .put("vaultLamports", vaultLamports.toString()),
-            )
+            val devState = JSONObject()
+                .put("recentBlockhash", blockhash)
+                .put("vaultLamports", vaultLamports.toString())
+            if (swapKind == "spl_to_spl" || (inDevnetMint.isNotBlank() && outDevnetMint.isNotBlank())) {
+                val inExists = rpc.isSplMintInitialized(inDevnetMint, SolanaRpcClient.DEVNET_RPC)
+                val outExists = rpc.isSplMintInitialized(outDevnetMint, SolanaRpcClient.DEVNET_RPC)
+                devState
+                    .put("inMintExists", inExists)
+                    .put("outMintExists", outExists)
+                    .put("mintExists", outExists)
+            } else {
+                val mintExists = rpc.isSplMintInitialized(devnetMint, SolanaRpcClient.DEVNET_RPC)
+                devState.put("mintExists", mintExists)
+            }
+            payloadObj.put("clientDevnetState", devState)
         }
         val payload = payloadObj.toString()
         var lastErr: Throwable? = null
@@ -330,10 +343,131 @@ class VigilApiClient {
                 return@withContext JupiterSwapTxResult(
                     swapTransactionBase64 = j.getString("swapTransaction"),
                     lastValidBlockHeight = j.optLong("lastValidBlockHeight", 0L),
+                    devnetMint = j.optString("devnetMint", "").trim().takeIf { it.length in 32..44 },
+                    mainnetMint = j.optString("mainnetMint", "").trim().takeIf { it.length in 32..44 },
                 )
             }.onFailure { lastErr = it }
         }
         throw lastErr ?: IllegalStateException("Swap transaction builder unavailable")
+    }
+
+    private fun parseImpersonatorComparison(obj: JSONObject?): CanonicalTokenComparison? {
+        if (obj == null) return null
+        val officialMint = obj.optString("officialMint").trim()
+        if (officialMint.isBlank()) return null
+        return CanonicalTokenComparison(
+            officialMint = officialMint,
+            symbol = obj.optString("symbol", "TOKEN"),
+            name = obj.optString("name", "Official Token"),
+            imageUrl = cleanImageUrl(obj.optString("imageUrl")),
+            priceUsd = obj.optDouble("priceUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            liquidityUsd = obj.optDouble("liquidityUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            fdvUsd = obj.optDouble("fdvUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            reason = obj.optString("reason", ""),
+        )
+    }
+
+    suspend fun fetchLstEarnOptions(proxyBaseUrl: String): LstEarnBundle = withContext(Dispatchers.IO) {
+        var lastErr: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpGet("$proxy/api/v1/earn/lst", timeoutMs = 10_000)
+                val j = JSONObject(raw)
+                val arr = j.optJSONArray("options") ?: JSONArray()
+                val options = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val mint = o.optString("mint").trim()
+                        if (mint.isBlank()) continue
+                        add(
+                            LstEarnOption(
+                                mint = mint,
+                                symbol = o.optString("symbol", "LST"),
+                                name = o.optString("name", "Staked SOL"),
+                                protocol = o.optString("protocol", "Solana Stake Pool"),
+                                imageUrl = cleanImageUrl(o.optString("imageUrl")),
+                                apyPct = o.optDouble("apyPct", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                apySource = o.optString("apySource", "Solana Stake Pool"),
+                                priceUsd = o.optDouble("priceUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                solExchangeRate = o.optDouble("solExchangeRate", 1.0).takeIf { it.isFinite() } ?: 1.0,
+                                liquidityUsd = o.optDouble("liquidityUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                fdvUsd = o.optDouble("fdvUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                highlight = o.optString("highlight", ""),
+                            ),
+                        )
+                    }
+                }
+                return@withContext LstEarnBundle(
+                    solPriceUsd = j.optDouble("solPriceUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    options = options,
+                    updatedAt = j.optString("updatedAt", ""),
+                )
+            }.onFailure { lastErr = it }
+        }
+        throw lastErr ?: IllegalStateException("Liquid staking yields unavailable")
+    }
+
+    suspend fun inspectSolanaLink(
+        proxyBaseUrl: String,
+        targetUrl: String,
+        walletAddress: String? = null,
+    ): LinkInspectionReport = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("url", targetUrl.trim())
+            .apply {
+                if (!walletAddress.isNullOrBlank()) put("walletAddress", walletAddress.trim())
+            }
+            .toString()
+        var lastErr: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            runCatching {
+                val raw = httpPost("$proxy/api/v1/security/inspect-link", payload, timeoutMs = 12_000)
+                val j = JSONObject(raw)
+                val statusStr = j.optString("domainStatus", "UNVERIFIED_EXTERNAL")
+                val domainStatus = runCatching { DomainTrustStatus.valueOf(statusStr) }
+                    .getOrDefault(DomainTrustStatus.UNVERIFIED_EXTERNAL)
+                val metaObj = j.optJSONObject("actionMeta")
+                val actionMeta = metaObj?.let {
+                    LinkActionMetadata(
+                        title = it.optString("title", ""),
+                        description = it.optString("description", ""),
+                        label = it.optString("label", "Action"),
+                        iconUrl = cleanImageUrl(it.optString("iconUrl")),
+                    )
+                }
+                val txObj = j.optJSONObject("txInspection")
+                val txInspection = txObj?.let { tx ->
+                    val progsArr = tx.optJSONArray("programLabels") ?: JSONArray()
+                    val unkArr = tx.optJSONArray("unknownProgramIds") ?: JSONArray()
+                    LinkTxInspection(
+                        programLabels = (0 until progsArr.length()).mapNotNull { idx -> progsArr.optString(idx).takeIf { s -> s.isNotBlank() } },
+                        unknownProgramIds = (0 until unkArr.length()).mapNotNull { idx -> unkArr.optString(idx).takeIf { s -> s.isNotBlank() } },
+                        hasTokenApprove = tx.optBoolean("hasTokenApprove", false),
+                        hasSetAuthority = tx.optBoolean("hasSetAuthority", false),
+                        requiredSignatures = tx.optInt("requiredSignatures", 1),
+                        simulationSucceeded = if (tx.isNull("simulationSucceeded")) null else tx.optBoolean("simulationSucceeded"),
+                        simulationError = if (tx.isNull("simulationError")) null else tx.optString("simulationError").takeIf { s -> s.isNotBlank() },
+                    )
+                }
+                return@withContext LinkInspectionReport(
+                    inputUrl = j.optString("inputUrl", targetUrl),
+                    targetUrl = j.optString("targetUrl", targetUrl),
+                    hostname = j.optString("hostname", ""),
+                    matchedOfficialBrand = if (j.isNull("matchedOfficialBrand")) null else j.optString("matchedOfficialBrand").takeIf { it.isNotBlank() },
+                    matchedOfficialDomain = if (j.isNull("matchedOfficialDomain")) null else j.optString("matchedOfficialDomain").takeIf { it.isNotBlank() },
+                    domainStatus = domainStatus,
+                    isBlinkOrAction = j.optBoolean("isBlinkOrAction", false),
+                    riskScore = j.optInt("riskScore", 50),
+                    riskLevel = parseRiskLevel(j.optString("riskLevel", "MODERATE")),
+                    verdictTitle = j.optString("verdictTitle", "Link inspection complete"),
+                    verdictSummary = j.optString("verdictSummary", ""),
+                    actionMeta = actionMeta,
+                    txInspection = txInspection,
+                    checks = parseSecurityChecks(j.optJSONArray("checks")),
+                )
+            }.onFailure { lastErr = it }
+        }
+        throw lastErr ?: IllegalStateException("Link firewall unavailable")
     }
 
     suspend fun requestDevnetFaucet(
@@ -467,6 +601,10 @@ class VigilApiClient {
         proxyBaseUrl: String,
         address: String,
         network: String = "mainnet",
+        localDevnetMirrors: Map<String, String> = emptyMap(),
+        candidateMainnetMints: Collection<String> = emptyList(),
+        knownTokenMeta: Map<String, Triple<String, Double, String?>> = emptyMap(),
+        onLearnedDevnetMirror: ((String, String) -> Unit)? = null,
     ): WalletXrayResult = withContext(Dispatchers.IO) {
         val cleanAddr = address.trim()
         val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
@@ -487,10 +625,53 @@ class VigilApiClient {
         val rpcUrl = if (network == "devnet") SolanaRpcClient.DEVNET_RPC else SolanaRpcClient.MAINNET_RPC
         val solBal = runCatching { rpc.getSolBalance(cleanAddr, rpcUrl) }.getOrDefault(0.0)
         val rawSplBalances = runCatching { rpc.getSplTokenBalances(cleanAddr, rpcUrl) }.getOrDefault(emptyMap())
-        val mirrorMap = if (network == "devnet" && rawSplBalances.isNotEmpty()) {
-            runCatching { rpc.resolveDevnetMirrorMints(rawSplBalances.keys, rpcUrl) }.getOrDefault(emptyMap())
-        } else {
-            emptyMap()
+        val mirrorMap = linkedMapOf<String, String>()
+        if (network == "devnet" && rawSplBalances.isNotEmpty()) {
+            runCatching {
+                mirrorMap.putAll(
+                    rpc.resolveDevnetMirrorMints(
+                        devnetMints = rawSplBalances.keys,
+                        rpcUrl = rpcUrl,
+                        localKnownMirrors = localDevnetMirrors,
+                        candidateMainnetMints = candidateMainnetMints,
+                    ),
+                )
+            }
+            val stillUnresolved = rawSplBalances.keys.filter { it !in mirrorMap }
+            if (stillUnresolved.isNotEmpty()) {
+                val remoteCandidates = LinkedHashSet<String>()
+                for (proxy in proxies) {
+                    val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 2_500 else 5_000
+                    for (tab in listOf("trending", "top_volume")) {
+                        runCatching {
+                            val raw = httpGet("$proxy/api/v1/feed?tab=$tab&page=1", timeoutMs = timeout)
+                            val arr = JSONObject(raw).optJSONArray("pools") ?: JSONArray()
+                            for (i in 0 until arr.length()) {
+                                val addr = arr.optJSONObject(i)?.optString("tokenAddress")?.trim().orEmpty()
+                                if (addr.length in 32..44) remoteCandidates += addr
+                            }
+                        }
+                    }
+                    if (remoteCandidates.isNotEmpty()) break
+                }
+                if (remoteCandidates.isNotEmpty()) {
+                    runCatching {
+                        mirrorMap.putAll(
+                            rpc.resolveDevnetMirrorMints(
+                                devnetMints = stillUnresolved,
+                                rpcUrl = rpcUrl,
+                                localKnownMirrors = localDevnetMirrors,
+                                candidateMainnetMints = remoteCandidates,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        mirrorMap.forEach { (devMint, mainMint) ->
+            if (localDevnetMirrors[devMint] != mainMint) {
+                onLearnedDevnetMirror?.invoke(devMint, mainMint)
+            }
         }
         val splBalances = linkedMapOf<String, Double>()
         for ((rawMint, bal) in rawSplBalances) {
@@ -538,6 +719,7 @@ class VigilApiClient {
                 symbol = "SOL",
                 name = "Solana",
                 imageUrl = resolvedMarket.solImageUrl,
+                decimals = 9,
                 balance = solBal,
                 priceUsd = resolvedMarket.solPriceUsd,
                 valueUsd = solVal,
@@ -551,29 +733,37 @@ class VigilApiClient {
         }
 
         for ((mint, balance) in splBalances) {
-            val t = multiTokens[mint] ?: continue
-            val priceUsd = t.optDouble("priceUsd", 0.0)
-            if (priceUsd <= 0.0) continue
-            val valueUsd = balance * priceUsd
-            if (network != "devnet" && valueUsd < 0.05) continue
+            val t = multiTokens[mint]
+            val localMeta = knownTokenMeta[mint]
+            val priceUsd = (t?.optDouble("priceUsd", 0.0)?.takeIf { it.isFinite() && it > 0.0 })
+                ?: (localMeta?.second?.takeIf { it.isFinite() && it > 0.0 })
+                ?: 0.0
+            val valueUsd = if (priceUsd > 0.0) balance * priceUsd else 0.0
+            if (network != "devnet" && priceUsd > 0.0 && valueUsd < 0.05) continue
+            val symbol = t?.optString("symbol")?.takeIf { it.isNotBlank() }
+                ?: localMeta?.first?.takeIf { it.isNotBlank() }
+                ?: mint.take(4).uppercase(Locale.US)
+            val name = t?.optString("name")?.takeIf { it.isNotBlank() }
+                ?: if (localMeta != null) localMeta.first else "Solana SPL Token"
+            val img = cleanImageUrl(t?.optString("imageUrl")) ?: localMeta?.third
             holdings += WalletHoldingXray(
                 mint = mint,
-                symbol = t.optString("symbol", mint.take(4)),
-                name = t.optString("name", "Solana Token"),
-                imageUrl = cleanImageUrl(t.optString("imageUrl")),
+                symbol = symbol,
+                name = name,
+                imageUrl = img,
                 balance = balance,
                 priceUsd = priceUsd,
                 valueUsd = valueUsd,
-                priceChange24h = t.optDouble("priceChange24h", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                liquidityUsd = t.optDouble("liquidityUsd", 0.0),
-                riskScore = t.optInt("riskScore", 0),
-                healthScore = t.optInt("healthScore", 100),
-                riskLevel = parseRiskLevel(t.optString("riskLevel", "LOW")),
+                priceChange24h = t?.optDouble("priceChange24h", 0.0)?.takeIf { it.isFinite() } ?: 0.0,
+                liquidityUsd = t?.optDouble("liquidityUsd", 0.0)?.takeIf { it.isFinite() } ?: 0.0,
+                riskScore = t?.optInt("riskScore", if (priceUsd > 0.0) 0 else 35) ?: if (priceUsd > 0.0) 0 else 35,
+                healthScore = t?.optInt("healthScore", if (priceUsd > 0.0) 100 else 65) ?: if (priceUsd > 0.0) 100 else 65,
+                riskLevel = parseRiskLevel(t?.optString("riskLevel", if (priceUsd > 0.0) "LOW" else "MODERATE") ?: "MODERATE"),
                 isNativeSol = false,
             )
         }
 
-        val topHoldings = holdings.sortedByDescending { it.valueUsd }.take(12)
+        val topHoldings = holdings.sortedByDescending { it.valueUsd }.take(25)
         val totalValueUsd = topHoldings.sumOf { it.valueUsd }
         val (change24hUsd, change24hPct) = computePortfolioChange24h(topHoldings, totalValueUsd)
         val weightedHealth = if (totalValueUsd > 0.0) {
@@ -901,6 +1091,7 @@ class VigilApiClient {
                     topHolders = parseTopHolders(j.optJSONArray("topHolders")),
                     holdersChart = parseHoldersChart(j.optJSONArray("holdersChart")),
                     recentTrades = parseRecentTrades(j.optJSONArray("recentTrades")),
+                    impersonatorOf = parseImpersonatorComparison(j.optJSONObject("impersonatorOf")),
                     attribution = j.optString("attribution", ATTRIBUTION),
                 )
             }
@@ -1187,6 +1378,7 @@ class VigilApiClient {
                 symbol = h.optString("symbol", "TOKEN"),
                 name = h.optString("name", "Solana Token"),
                 imageUrl = cleanImageUrl(h.optString("imageUrl")),
+                decimals = if (h.has("decimals") && !h.isNull("decimals")) h.optInt("decimals").takeIf { it in 0..18 } else null,
                 balance = h.optDouble("balance", 0.0),
                 priceUsd = h.optDouble("priceUsd", 0.0),
                 valueUsd = h.optDouble("valueUsd", 0.0),

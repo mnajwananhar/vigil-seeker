@@ -13,7 +13,7 @@ android {
         applicationId = "com.vigilseeker.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 23
+        versionCode = 25
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -84,6 +84,7 @@ dependencies {
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.multimult)
     implementation(libs.okhttp)
+    implementation("com.solanamobile:mobile-wallet-adapter-clientlib:2.1.1")
     implementation(libs.seeker.connect)
     implementation(libs.seeker.connect.compose)
     implementation(libs.zxing.core)

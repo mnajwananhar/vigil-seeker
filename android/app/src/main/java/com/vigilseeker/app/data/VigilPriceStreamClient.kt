@@ -149,7 +149,7 @@ class VigilPriceStreamClient(
         val wsBase = when {
             proxyBaseUrl.startsWith("https://") -> "wss://" + proxyBaseUrl.removePrefix("https://")
             proxyBaseUrl.startsWith("http://") -> "ws://" + proxyBaseUrl.removePrefix("http://")
-            else -> "wss://vigil-coingecko-proxy.mnajwananhardej.workers.dev"
+            else -> "wss://vigil.dejanmna.my.id"
         }
         val mintsParam = subscribedMints.take(30).joinToString(",")
         val fullUrl = if (mintsParam.isNotEmpty()) "$wsBase/ws/live?mints=$mintsParam" else "$wsBase/ws/live"

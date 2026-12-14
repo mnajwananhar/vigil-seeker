@@ -20,9 +20,14 @@ import {
 } from "./devnetDex.js";
 import { buildJupiterSwapTx, fetchJupiterQuote, simulateRoundTrip } from "./jupiter.js";
 import { VIGIL_FAVICON_PNG_BASE64 } from "./favicon.js";
+import { parsePayLinkParams, renderPayCheckoutHtml } from "./payPage.js";
 import { assessPoolRisk } from "./riskEngine.js";
 import { setRuntimeEnv } from "./runtimeEnv.js";
 import { fetchJupiterTokensV2Meta } from "./securityClients.js";
+import {
+  fetchSolanaLstEarnOptions,
+  inspectSolanaLinkAndBlink,
+} from "./sentinelIntel.js";
 import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
 import {
   SGT_GROUP_ADDRESS,
@@ -116,7 +121,7 @@ export default {
         });
       }
 
-      if (path === "/favicon.ico" || path === "/icon.png") {
+      if (path === "/favicon.ico" || path === "/icon.png" || path === "/vex-icon.png") {
         const bin = Uint8Array.from(atob(VIGIL_FAVICON_PNG_BASE64), (c) => c.charCodeAt(0));
         return new Response(isHead ? null : bin, {
           status: 200,
@@ -124,6 +129,26 @@ export default {
             "Content-Type": "image/png",
             "Content-Length": String(bin.byteLength),
             "Cache-Control": "public, max-age=86400",
+            ...CORS_HEADERS,
+          },
+        });
+      }
+
+      if (path === "/pay") {
+        const payParams = parsePayLinkParams(url);
+        if (!payParams) {
+          return new Response("Invalid Solana payment link", {
+            status: 400,
+            headers: { "Content-Type": "text/plain; charset=utf-8", ...CORS_HEADERS },
+          });
+        }
+        const html = renderPayCheckoutHtml(payParams, url.origin);
+        return new Response(isHead ? null : html, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "public, max-age=300",
+            "X-Content-Type-Options": "nosniff",
             ...CORS_HEADERS,
           },
         });
@@ -299,6 +324,8 @@ export default {
             recentBlockhash: string;
             lastValidBlockHeight?: number;
             mintExists?: boolean;
+            inMintExists?: boolean;
+            outMintExists?: boolean;
             vaultLamports?: string;
           };
         } | null;
@@ -479,6 +506,32 @@ export default {
           200,
           30
         );
+      }
+
+      if (path === "/api/v1/earn/lst" && request.method === "GET") {
+        const lst = await fetchSolanaLstEarnOptions();
+        return jsonResponse(lst, 200, 120);
+      }
+
+      if (path === "/api/v1/security/inspect-link" && (request.method === "POST" || request.method === "GET")) {
+        let targetUrl = "";
+        let walletPubkey: string | null = null;
+        if (request.method === "POST") {
+          const body = (await request.json().catch(() => null)) as {
+            url?: string;
+            walletAddress?: string;
+          } | null;
+          targetUrl = (body?.url ?? "").trim();
+          walletPubkey = body?.walletAddress?.trim() || null;
+        } else {
+          targetUrl = (url.searchParams.get("url") ?? "").trim();
+          walletPubkey = url.searchParams.get("walletAddress")?.trim() || null;
+        }
+        if (targetUrl.length < 4 || targetUrl.length > 2048) {
+          return jsonResponse({ error: "Provide a valid URL or Solana Blink to inspect" }, 400);
+        }
+        const report = await inspectSolanaLinkAndBlink(targetUrl, walletPubkey);
+        return jsonResponse(report, 200, 0);
       }
 
       if (path === "/api/v1/news") {
