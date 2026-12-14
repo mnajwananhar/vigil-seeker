@@ -236,6 +236,7 @@ fun SetExitPlanSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            VexMascot(mood = VexMood.CALM, size = 84.dp)
                             Text(
                                 text = "Connect your wallet first",
                                 color = VigilPalette.InkPrimary,
@@ -286,6 +287,7 @@ fun SetExitPlanSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            VexMascot(mood = VexMood.CALM, size = 84.dp)
                             Text(
                                 text = "No eligible tokens in your wallet yet",
                                 color = VigilPalette.InkPrimary,

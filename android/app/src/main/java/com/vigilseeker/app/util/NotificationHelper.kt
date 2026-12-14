@@ -17,8 +17,12 @@ import com.vigilseeker.app.R
 object NotificationHelper {
 
     private const val CHANNEL_ID = "vigil_guard_alerts_v7"
+    private const val TRANSFERS_CHANNEL_ID = "vigil_wallet_transfers_v1"
     private const val SIGNAL_VERMILION = 0xFFFF6A2B.toInt()
+    private const val EMERALD_SETTLED = 0xFF1FC98E.toInt()
+    private const val DANGER_CRIMSON = 0xFFFF4D5E.toInt()
     private val ALERT_VIBRATION_PATTERN = longArrayOf(0, 42, 70, 52, 70, 95)
+    private val TRANSFER_VIBRATION_PATTERN = longArrayOf(0, 36, 55, 64)
 
     const val EXTRA_OPEN_TAB = "vigil_extra_open_tab"
     const val EXTRA_OPEN_MINT = "vigil_extra_open_mint"
@@ -29,7 +33,8 @@ object NotificationHelper {
     const val EXTRA_OPEN_LINK_URL = "vigil_extra_open_link_url"
 
     fun ensureChannel(context: Context) {
-        val channel = NotificationChannel(
+        val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val alertChannel = NotificationChannel(
             CHANNEL_ID,
             "VIGIL Price & Safety Alerts",
             NotificationManager.IMPORTANCE_HIGH,
@@ -38,8 +43,90 @@ object NotificationHelper {
             enableVibration(true)
             vibrationPattern = ALERT_VIBRATION_PATTERN
         }
-        val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        mgr?.createNotificationChannel(channel)
+        val transferChannel = NotificationChannel(
+            TRANSFERS_CHANNEL_ID,
+            "VIGIL Transfers & Payments",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Instant confirmations when your connected Solana wallet sends or receives funds."
+            enableVibration(true)
+            vibrationPattern = TRANSFER_VIBRATION_PATTERN
+        }
+        mgr.createNotificationChannel(alertChannel)
+        mgr.createNotificationChannel(transferChannel)
+    }
+
+    /**
+     * Posts a high-priority heads-up notification whenever the connected wallet sends or receives
+     * funds on Solana (Standard Send, Solana Pay QR/NFC Receive, Split Bill settlement, or external incoming transfer).
+     */
+    fun sendTransferNotification(
+        context: Context,
+        id: Int,
+        title: String,
+        body: String,
+        isIncoming: Boolean,
+        isError: Boolean = false,
+        explorerUrl: String? = null,
+    ): Boolean {
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, "VAULT")
+        }
+        val tapPi = PendingIntent.getActivity(
+            context,
+            id xor 0x4747,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val accentColor = when {
+            isError -> DANGER_CRIMSON
+            isIncoming -> EMERALD_SETTLED
+            else -> SIGNAL_VERMILION
+        }
+
+        val builder = NotificationCompat.Builder(context, TRANSFERS_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notif_vigil)
+            .setColor(accentColor)
+            .setColorized(false)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(tapPi)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+            .setVibrate(TRANSFER_VIBRATION_PATTERN)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .addAction(0, "Open wallet", tapPi)
+
+        if (!explorerUrl.isNullOrBlank()) {
+            val explorerIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(explorerUrl)).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val explorerPi = PendingIntent.getActivity(
+                context,
+                id xor 0x7171,
+                explorerIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Solscan", explorerPi)
+        }
+
+        return runCatching {
+            NotificationManagerCompat.from(context).notify("vigil_transfer", id, builder.build())
+            true
+        }.getOrDefault(false)
     }
 
     fun sendGuardNotification(
@@ -191,6 +278,7 @@ object NotificationHelper {
         targetMint: String?,
         allowQuickBuy: Boolean,
         isOwnOutflowEmergency: Boolean,
+        isOwnWalletEvent: Boolean = isOwnOutflowEmergency,
     ): Boolean {
         ensureChannel(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -205,7 +293,7 @@ object NotificationHelper {
         val primaryIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             when {
-                isOwnOutflowEmergency -> putExtra(EXTRA_OPEN_TAB, "VAULT")
+                isOwnOutflowEmergency || isOwnWalletEvent -> putExtra(EXTRA_OPEN_TAB, "VAULT")
                 validMint != null -> putExtra(EXTRA_OPEN_MINT, validMint)
                 else -> putExtra(EXTRA_OPEN_TAB, "ALERTS")
             }
@@ -217,9 +305,15 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, if (isOwnWalletEvent) TRANSFERS_CHANNEL_ID else CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_vigil)
-            .setColor(if (isOwnOutflowEmergency) 0xFFFF4D5E.toInt() else SIGNAL_VERMILION)
+            .setColor(
+                when {
+                    isOwnOutflowEmergency -> DANGER_CRIMSON
+                    isOwnWalletEvent -> EMERALD_SETTLED
+                    else -> SIGNAL_VERMILION
+                },
+            )
             .setColorized(false)
             .setContentTitle(title)
             .setContentText(body)
@@ -234,6 +328,9 @@ object NotificationHelper {
         when {
             isOwnOutflowEmergency -> {
                 builder.addAction(0, "Inspect wallet", primaryPi)
+            }
+            isOwnWalletEvent -> {
+                builder.addAction(0, "Open wallet", primaryPi)
             }
             validMint != null && allowQuickBuy -> {
                 val buyIntent = Intent(context, MainActivity::class.java).apply {

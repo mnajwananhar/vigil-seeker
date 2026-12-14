@@ -222,7 +222,7 @@ fun TokenDossierSheet(
                                 .padding(vertical = 2.dp),
                         ) {
                             Text(
-                                text = "${symbol.uppercase()}  ${PriceFormatter.shortAddress(mint, 5, 4)}",
+                                text = "${symbol.uppercase()}, ${PriceFormatter.shortAddress(mint, 5, 4)}",
                                 color = VigilPalette.InkMuted,
                                 fontFamily = VigilFonts.Mono,
                                 fontSize = 11.sp,
@@ -737,9 +737,21 @@ fun TokenDossierSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    StatColumn("Market cap", if (fdvUsd > 0) PriceFormatter.formatCompactUsd(fdvUsd) else "--", Alignment.Start)
-                                    StatColumn("Liquidity", PriceFormatter.formatCompactUsd(liqUsd), Alignment.CenterHorizontally)
-                                    StatColumn("24h volume", PriceFormatter.formatCompactUsd(volUsd), Alignment.End)
+                                    StatColumn(
+                                        "Market cap",
+                                        if (fdvUsd > 0) PriceFormatter.formatCompactDisplay(fdvUsd, displayCurrency, usdToFiatRate) else "--",
+                                        Alignment.Start,
+                                    )
+                                    StatColumn(
+                                        "Liquidity",
+                                        PriceFormatter.formatCompactDisplay(liqUsd, displayCurrency, usdToFiatRate),
+                                        Alignment.CenterHorizontally,
+                                    )
+                                    StatColumn(
+                                        "24h volume",
+                                        PriceFormatter.formatCompactDisplay(volUsd, displayCurrency, usdToFiatRate),
+                                        Alignment.End,
+                                    )
                                 }
 
                                 if (dexName != null || poolAgeHours != null) {
@@ -786,8 +798,8 @@ fun TokenDossierSheet(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
-                                            Text("Buys 1h  $buys1h", color = VigilPalette.Safe, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                            Text("Sells 1h  $sells1h", color = VigilPalette.Danger, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("Buys 1h: $buys1h", color = VigilPalette.Safe, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("Sells 1h: $sells1h", color = VigilPalette.Danger, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                         Row(
                                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
@@ -990,12 +1002,46 @@ fun TokenDossierSheet(
                                     lineHeight = 16.sp,
                                 )
                                 val holders = audit?.topHolders.orEmpty()
-                                if (holders.isEmpty()) {
-                                    Text(
-                                        text = "Holder breakdown is unavailable for this token.",
-                                        color = VigilPalette.InkSecondary,
-                                        fontSize = 13.sp,
-                                    )
+                                if (isLoading && audit == null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(VigilRadius.md),
+                                        color = VigilPalette.SurfaceLow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            repeat(4) {
+                                                VigilSkeletonBox(
+                                                    modifier = Modifier.fillMaxWidth().height(34.dp),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (holders.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(VigilRadius.md),
+                                        color = VigilPalette.SurfaceLow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 22.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            VexMascot(mood = VexMood.CALM, size = 68.dp, interactive = false, showShadow = false)
+                                            Text(
+                                                text = "Holder breakdown is unavailable for this token.",
+                                                color = VigilPalette.InkSecondary,
+                                                fontSize = 13.sp,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        }
+                                    }
                                 } else {
                                     Surface(
                                         shape = RoundedCornerShape(VigilRadius.md),
@@ -1062,7 +1108,7 @@ fun TokenDossierSheet(
                                                             )
                                                             if (h.valueUsd > 0) {
                                                                 Text(
-                                                                    text = PriceFormatter.formatCompactUsd(h.valueUsd),
+                                                                    text = PriceFormatter.formatCompactDisplay(h.valueUsd, displayCurrency, usdToFiatRate),
                                                                     color = VigilPalette.InkMuted,
                                                                     fontSize = 11.sp,
                                                                 )
@@ -1106,12 +1152,46 @@ fun TokenDossierSheet(
                                 val visibleTrades = remember(trades, whalesOnly) {
                                     if (whalesOnly) trades.filter { it.usdAmount >= 1000.0 } else trades
                                 }
-                                if (trades.isEmpty()) {
-                                    Text(
-                                        text = "No recent DEX swaps indexed yet.",
-                                        color = VigilPalette.InkSecondary,
-                                        fontSize = 13.sp,
-                                    )
+                                if (isLoading && audit == null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(VigilRadius.md),
+                                        color = VigilPalette.SurfaceLow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            repeat(4) {
+                                                VigilSkeletonBox(
+                                                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (trades.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(VigilRadius.md),
+                                        color = VigilPalette.SurfaceLow,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 22.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            VexMascot(mood = VexMood.CALM, size = 68.dp, interactive = false, showShadow = false)
+                                            Text(
+                                                text = "No recent DEX swaps indexed yet.",
+                                                color = VigilPalette.InkSecondary,
+                                                fontSize = 13.sp,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        }
+                                    }
                                 } else {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1158,12 +1238,21 @@ fun TokenDossierSheet(
                                             color = VigilPalette.SurfaceLow,
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Text(
-                                                text = "No swaps of \$1,000 or more in recent pool trades.",
-                                                color = VigilPalette.InkSecondary,
-                                                fontSize = 13.sp,
-                                                modifier = Modifier.padding(16.dp),
-                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 22.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                VexMascot(mood = VexMood.CALM, size = 68.dp, interactive = false, showShadow = false)
+                                                Text(
+                                                    text = "No swaps of \$1,000 or more in recent pool trades.",
+                                                    color = VigilPalette.InkSecondary,
+                                                    fontSize = 13.sp,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            }
                                         }
                                     } else {
                                         Surface(
@@ -1216,7 +1305,7 @@ fun TokenDossierSheet(
                                                     ) {
                                                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                             Text(
-                                                                text = PriceFormatter.formatCompactUsd(tr.usdAmount),
+                                                                text = PriceFormatter.formatCompactDisplay(tr.usdAmount, displayCurrency, usdToFiatRate),
                                                                 color = VigilPalette.InkPrimary,
                                                                 fontSize = 13.sp,
                                                                 fontWeight = FontWeight.SemiBold,
@@ -1276,12 +1365,21 @@ fun TokenDossierSheet(
                                             color = VigilPalette.SurfaceLow,
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Text(
-                                                text = "No recent CoinGecko news indexed for ${symbol.ifBlank { "this token" }} yet.",
-                                                color = VigilPalette.InkMuted,
-                                                fontSize = 13.sp,
-                                                modifier = Modifier.padding(16.dp),
-                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 22.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                VexMascot(mood = VexMood.CALM, size = 68.dp, interactive = false, showShadow = false)
+                                                Text(
+                                                    text = "No recent CoinGecko news indexed for ${symbol.ifBlank { "this token" }} yet.",
+                                                    color = VigilPalette.InkMuted,
+                                                    fontSize = 13.sp,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            }
                                         }
                                     }
                                     else -> {

@@ -165,6 +165,8 @@ object PriceFormatter {
 
     fun formatSignedPct(pct: Double): String {
         if (!pct.isFinite()) return "0.00%"
+        if (pct > 9999.0) return ">+9,999%"
+        if (pct < -9999.0) return "<-9,999%"
         val sign = if (pct > 0.005) "+" else if (pct < -0.005) "-" else ""
         return String.format(Locale.US, "%s%.2f%%", sign, abs(pct))
     }
@@ -172,6 +174,8 @@ object PriceFormatter {
     fun formatTokenQty(amount: Double): String {
         if (!amount.isFinite() || amount <= 0.0) return "0"
         return when {
+            amount >= 1_000_000_000_000.0 -> String.format(Locale.US, "%.2fT", amount / 1_000_000_000_000.0)
+            amount >= 1_000_000_000.0 -> String.format(Locale.US, "%.2fB", amount / 1_000_000_000.0)
             amount >= 1_000_000.0 -> String.format(Locale.US, "%.2fM", amount / 1_000_000.0)
             amount >= 1_000.0 -> String.format(Locale.US, "%,.2f", amount)
             amount >= 1.0 -> String.format(Locale.US, "%.4f", amount).trimEnd('0').trimEnd('.')

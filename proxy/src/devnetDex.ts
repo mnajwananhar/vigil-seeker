@@ -113,7 +113,16 @@ async function getCanonicalV2ReverseIndex(vaultPubkey: string): Promise<Map<stri
 
 export function getDevnetRpcUrls(): string[] {
   const custom = getEnv("SOLANA_RPC_URL")?.trim();
-  return Array.from(new Set([custom || "https://api.devnet.solana.com", "https://api.devnet.solana.com"]));
+  const list: string[] = [];
+  if (custom && !custom.includes("api.devnet.solana.com")) {
+    list.push(custom);
+  }
+  list.push("https://rpc.magicblock.app/devnet");
+  list.push("https://devnet.rpcpool.com");
+  list.push("https://solana-devnet.api.onfinality.io/public");
+  list.push("https://api.zan.top/solana-devnet");
+  list.push("https://api.devnet.solana.com");
+  return Array.from(new Set(list));
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

@@ -1,6 +1,7 @@
 package com.vigilseeker.app.data
 
 import android.content.Context
+import android.os.SystemClock
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
@@ -36,7 +37,9 @@ class AppSecurityStore(context: Context) {
             .putString(KEY_PIN_SALT_HEX, bytesToHex(salt))
             .putString(KEY_PIN_HASH_HEX, bytesToHex(hash))
             .putInt(KEY_FAILED_ATTEMPTS, 0)
+            .putInt(KEY_LOCKOUT_STRIKES, 0)
             .putLong(KEY_LOCKOUT_UNTIL_MS, 0L)
+            .putLong(KEY_LOCKOUT_UNTIL_ELAPSED_MS, 0L)
             .commit()
     }
 
@@ -46,24 +49,47 @@ class AppSecurityStore(context: Context) {
             .remove(KEY_PIN_HASH_HEX)
             .putBoolean(KEY_BIOMETRIC_ENABLED, false)
             .putInt(KEY_FAILED_ATTEMPTS, 0)
+            .putInt(KEY_LOCKOUT_STRIKES, 0)
             .putLong(KEY_LOCKOUT_UNTIL_MS, 0L)
+            .putLong(KEY_LOCKOUT_UNTIL_ELAPSED_MS, 0L)
             .commit()
     }
 
-    fun getLockoutRemainingMs(nowMs: Long = System.currentTimeMillis()): Long {
-        val until = prefs.getLong(KEY_LOCKOUT_UNTIL_MS, 0L)
-        return (until - nowMs).coerceAtLeast(0L)
+    fun getLockoutRemainingMs(
+        nowMs: Long = System.currentTimeMillis(),
+        elapsedRealtimeMs: Long = safeElapsedRealtime(),
+    ): Long {
+        val untilEpoch = prefs.getLong(KEY_LOCKOUT_UNTIL_MS, 0L)
+        val untilElapsed = prefs.getLong(KEY_LOCKOUT_UNTIL_ELAPSED_MS, 0L)
+        val maxTier = lockoutDurationForStrike(prefs.getInt(KEY_LOCKOUT_STRIKES, 0).coerceAtLeast(1))
+        val epochRem = if (untilEpoch > 0L) (untilEpoch - nowMs).coerceIn(0L, maxTier) else 0L
+        // Monotonic check survives system clock tampering (moving clock forward in Android Settings).
+        // After a real reboot (elapsedRealtime resets smaller than saved target), untilElapsed - elapsed could
+        // exceed maxTier, so only trust monotonic when it is within the valid cooldown window.
+        val monotonicRem = if (untilElapsed > 0L && untilElapsed > elapsedRealtimeMs) {
+            val diff = untilElapsed - elapsedRealtimeMs
+            if (diff <= maxTier + 1_000L) diff else 0L
+        } else {
+            0L
+        }
+        return maxOf(epochRem, monotonicRem)
     }
 
     fun resetLockoutOnBiometricSuccess() {
         prefs.edit()
             .putInt(KEY_FAILED_ATTEMPTS, 0)
+            .putInt(KEY_LOCKOUT_STRIKES, 0)
             .putLong(KEY_LOCKOUT_UNTIL_MS, 0L)
-            .apply()
+            .putLong(KEY_LOCKOUT_UNTIL_ELAPSED_MS, 0L)
+            .commit()
     }
 
-    fun verifyPin(candidatePin: String, nowMs: Long = System.currentTimeMillis()): PinVerifyResult {
-        val remainingLock = getLockoutRemainingMs(nowMs)
+    fun verifyPin(
+        candidatePin: String,
+        nowMs: Long = System.currentTimeMillis(),
+        elapsedRealtimeMs: Long = safeElapsedRealtime(),
+    ): PinVerifyResult {
+        val remainingLock = getLockoutRemainingMs(nowMs, elapsedRealtimeMs)
         if (remainingLock > 0L) {
             return PinVerifyResult.LockedOut(remainingLock)
         }
@@ -80,19 +106,26 @@ class AppSecurityStore(context: Context) {
         if (match) {
             prefs.edit()
                 .putInt(KEY_FAILED_ATTEMPTS, 0)
+                .putInt(KEY_LOCKOUT_STRIKES, 0)
                 .putLong(KEY_LOCKOUT_UNTIL_MS, 0L)
+                .putLong(KEY_LOCKOUT_UNTIL_ELAPSED_MS, 0L)
                 .commit()
             return PinVerifyResult.Success
         }
 
         val nextFailed = prefs.getInt(KEY_FAILED_ATTEMPTS, 0) + 1
         return if (nextFailed >= MAX_FAILED_ATTEMPTS) {
-            val lockoutUntil = nowMs + LOCKOUT_DURATION_MS
+            val nextStrike = (prefs.getInt(KEY_LOCKOUT_STRIKES, 0) + 1).coerceAtMost(10)
+            val durationMs = lockoutDurationForStrike(nextStrike)
+            val lockoutUntilEpoch = nowMs + durationMs
+            val lockoutUntilElapsed = if (elapsedRealtimeMs > 0L) elapsedRealtimeMs + durationMs else 0L
             prefs.edit()
                 .putInt(KEY_FAILED_ATTEMPTS, 0)
-                .putLong(KEY_LOCKOUT_UNTIL_MS, lockoutUntil)
+                .putInt(KEY_LOCKOUT_STRIKES, nextStrike)
+                .putLong(KEY_LOCKOUT_UNTIL_MS, lockoutUntilEpoch)
+                .putLong(KEY_LOCKOUT_UNTIL_ELAPSED_MS, lockoutUntilElapsed)
                 .commit()
-            PinVerifyResult.LockedOut(LOCKOUT_DURATION_MS)
+            PinVerifyResult.LockedOut(durationMs)
         } else {
             prefs.edit()
                 .putInt(KEY_FAILED_ATTEMPTS, nextFailed)
@@ -169,7 +202,9 @@ class AppSecurityStore(context: Context) {
         private const val KEY_PIN_SALT_HEX = "pin_salt_hex"
         private const val KEY_PIN_HASH_HEX = "pin_hash_hex"
         private const val KEY_FAILED_ATTEMPTS = "pin_failed_attempts"
+        private const val KEY_LOCKOUT_STRIKES = "pin_lockout_strikes"
         private const val KEY_LOCKOUT_UNTIL_MS = "pin_lockout_until_ms"
+        private const val KEY_LOCKOUT_UNTIL_ELAPSED_MS = "pin_lockout_until_elapsed_ms"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
         private const val KEY_AUTO_LOCK_TIMEOUT_MS = "auto_lock_timeout_ms"
         private const val KEY_REQUIRE_TX_AUTH = "require_tx_auth"
@@ -184,6 +219,16 @@ class AppSecurityStore(context: Context) {
         const val LOCKOUT_DURATION_MS = 30_000L
         private const val PBKDF2_ITERATIONS = 12_000
         private const val PBKDF2_KEY_BITS = 256
+
+        fun lockoutDurationForStrike(strikeCount: Int): Long = when {
+            strikeCount <= 1 -> 30_000L
+            strikeCount == 2 -> 120_000L
+            strikeCount == 3 -> 300_000L
+            else -> 900_000L
+        }
+
+        private fun safeElapsedRealtime(): Long =
+            runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
 
         fun isValidSixDigitPin(pin: String): Boolean =
             pin.length == 6 && pin.all { it in '0'..'9' }

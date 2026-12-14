@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,8 +91,8 @@ fun SafeHavenSweepScreen(
         ) {
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 VigilSubScreenHeader(
-                    title = "Safe-Haven Sweep",
-                    subtitle = "Exit multiple tokens in 1 batch wallet signature",
+                    title = "Batch Sell",
+                    subtitle = "Sell multiple tokens to USDC or SOL in 1 wallet approval",
                     onBack = onBack,
                 )
             }
@@ -103,7 +104,7 @@ fun SafeHavenSweepScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 VigilEditorialTabs(
-                    tabs = listOf("Sweep to USDC", "Sweep to SOL"),
+                    tabs = listOf("Sell to USDC", "Sell to SOL"),
                     selectedIndex = if (target == SafeHavenTarget.USDC) 0 else 1,
                     onSelect = { idx ->
                         onSelectTarget(if (idx == 0) SafeHavenTarget.USDC else SafeHavenTarget.SOL)
@@ -135,7 +136,7 @@ fun SafeHavenSweepScreen(
                                 } else {
                                     "~${PriceFormatter.formatTokenQty(totalEstimatedOut)} ${target.symbol}"
                                 },
-                                color = if (actionableQuotes.isNotEmpty()) VigilPalette.Safe else VigilPalette.InkPrimary,
+                                color = VigilPalette.InkPrimary,
                                 fontFamily = VigilFonts.Display,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 36.sp,
@@ -174,17 +175,19 @@ fun SafeHavenSweepScreen(
                     VexMascot(mood = VexMood.SAFE, size = 84.dp)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "No volatile tokens to sweep",
+                        text = "No tokens ready to batch sell",
                         color = VigilPalette.InkPrimary,
                         fontFamily = VigilFonts.Display,
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp,
+                        textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Your wallet has no non-${target.symbol} SPL positions above $0.20 right now.",
+                        text = "Your wallet has no non-${target.symbol} SPL tokens worth over $0.20 right now.",
                         color = VigilPalette.InkSecondary,
                         fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
                     )
                 }
             } else {
@@ -344,9 +347,9 @@ fun SafeHavenSweepScreen(
                     } else {
                         Text(
                             text = if (actionableQuotes.isEmpty()) {
-                                "Select tokens to sweep"
+                                "Select tokens to sell"
                             } else {
-                                "Sweep ${actionableQuotes.size} ${if (actionableQuotes.size == 1) "token" else "tokens"} to ${target.symbol}"
+                                "Sell ${actionableQuotes.size} ${if (actionableQuotes.size == 1) "token" else "tokens"} to ${target.symbol}"
                             },
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,

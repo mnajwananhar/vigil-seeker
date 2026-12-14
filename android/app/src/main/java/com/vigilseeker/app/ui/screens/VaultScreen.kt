@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -154,8 +158,8 @@ fun VaultScreen(
         }
         state.activityReceipts
             .filter { rec ->
-                val walletMatches = rec.walletAddress.isBlank() ||
-                    (activeWallet.isNotBlank() && rec.walletAddress.equals(activeWallet, ignoreCase = true))
+                val walletMatches = activeWallet.isNotBlank() &&
+                    rec.walletAddress.equals(activeWallet, ignoreCase = true)
                 val clusterMatches = rec.cluster.equals(state.solanaCluster, ignoreCase = true)
                 walletMatches && clusterMatches
             }
@@ -167,12 +171,16 @@ fun VaultScreen(
         list.sortedByDescending { it.blockTimeMs }
     }
 
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     PullToRefreshBox(
         isRefreshing = state.walletAddress != null && (state.isCheckingSgt || state.isLoadingOwnHistory || state.isScanningCleanup),
         onRefresh = {
             HapticEngine.pulseTick(ctx)
             if (state.walletAddress != null) {
                 onRefreshWallet()
+                if (activeSectionTab == WalletSectionTab.HISTORY) {
+                    onRefreshOwnHistory()
+                }
             }
         },
         modifier = Modifier.fillMaxSize(),
@@ -185,7 +193,7 @@ fun VaultScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 14.dp,
-                bottom = VigilSpacing.bottomDockClearance + 18.dp,
+                bottom = VigilSpacing.bottomDockClearance + 36.dp + navBottom,
             ),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
@@ -280,10 +288,21 @@ fun VaultScreen(
 
                     if (activeSectionTab == WalletSectionTab.TOKENS) {
                         // Compact 2-up Pro Utility Row: SOL Liquid Staking (Earn) + 1-Tap Safe-Haven Sweep
-                        val swappableCount = remember(state.ownWalletXray) {
+                        val swappableCount = remember(state.ownWalletXray, state.solanaCluster) {
+                            val usdcMint = if (state.solanaCluster == "devnet") {
+                                com.vigilseeker.app.data.SolanaRpcClient.DEVNET_USDC_MINT
+                            } else {
+                                com.vigilseeker.app.VigilViewModel.USDC_MINT
+                            }
                             state.ownWalletXray?.holdings
                                 .orEmpty()
-                                .count { !it.isNativeSol && it.balance > 0.0 && it.valueUsd >= 0.20 }
+                                .count {
+                                    !it.isNativeSol &&
+                                        it.mint != com.vigilseeker.app.VigilViewModel.SOL_MINT &&
+                                        it.mint != usdcMint &&
+                                        it.balance > 0.0 &&
+                                        it.valueUsd >= 0.20
+                                }
                         }
                         val topApy = state.lstEarnBundle?.options?.maxOfOrNull { it.apyPct }
                         Row(
@@ -359,7 +378,7 @@ fun VaultScreen(
                                             modifier = Modifier.size(15.dp),
                                         )
                                         Text(
-                                            text = "Safe Sweep",
+                                            text = "Batch Sell",
                                             color = VigilPalette.InkPrimary,
                                             fontFamily = VigilFonts.Display,
                                             fontWeight = FontWeight.Bold,
@@ -370,9 +389,9 @@ fun VaultScreen(
                                     }
                                     Text(
                                         text = if (swappableCount > 1) {
-                                            "Batch exit $swappableCount tokens"
+                                            "Sell $swappableCount tokens at once"
                                         } else {
-                                            "Batch exit to USDC / SOL"
+                                            "Sell coins to USDC / SOL"
                                         },
                                         color = VigilPalette.InkMuted,
                                         fontSize = 11.5.sp,
@@ -394,38 +413,35 @@ fun VaultScreen(
                                     color = VigilPalette.SurfaceLow,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
+                                        VexMascot(mood = VexMood.OFFLINE, size = 80.dp)
                                         Text(
                                             text = state.ownWalletError,
                                             color = VigilPalette.InkSecondary,
                                             fontSize = 13.sp,
-                                            modifier = Modifier.weight(1f),
+                                            textAlign = TextAlign.Center,
                                         )
-                                        Spacer(Modifier.width(12.dp))
-                                        Surface(
-                                            onClick = onRetryOwnScan,
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = VigilPalette.Volt,
-                                        ) {
-                                            Text(
-                                                text = "Retry",
-                                                color = VigilPalette.OnVolt,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                            )
-                                        }
+                                        Text(
+                                            text = "Pull down to refresh once connected.",
+                                            color = VigilPalette.InkMuted,
+                                            fontSize = 12.sp,
+                                            textAlign = TextAlign.Center,
+                                        )
                                     }
                                 }
                             }
 
-                            state.ownWalletXray != null -> {
+                            state.ownWalletXray == null -> {
+                                WalletLoadingSkeletonCard()
+                            }
+
+                            else -> {
                                 val activeProtectedMints = remember(state.exitPlans) {
                                     state.exitPlans.filter { it.active }.map { it.tokenAddress }.toHashSet()
                                 }
@@ -477,6 +493,8 @@ fun VaultScreen(
                                 )
                                 if (!ok) onCopyFeedback("Could not export CSV statement")
                             },
+                            currency = state.displayCurrency,
+                            usdToFiatRate = state.usdToDisplayRate,
                         )
                     }
                 }
@@ -550,6 +568,8 @@ internal fun WalletHistoryFeedSection(
     onLoadMore: () -> Unit,
     onSelectItem: (WalletHistoryItem) -> Unit,
     onExportCsv: ((List<WalletHistoryItem>) -> Unit)? = null,
+    currency: DisplayCurrency = DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
 ) {
     val filtered = remember(items, activeFilter) {
         when (activeFilter) {
@@ -630,28 +650,26 @@ internal fun WalletHistoryFeedSection(
                     color = VigilPalette.SurfaceLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(error, color = VigilPalette.InkSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Spacer(Modifier.width(12.dp))
-                        Surface(
-                            onClick = onRefresh,
-                            shape = RoundedCornerShape(10.dp),
-                            color = VigilPalette.Volt,
-                        ) {
-                            Text(
-                                text = "Retry",
-                                color = VigilPalette.OnVolt,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
-                        }
+                        VexMascot(mood = VexMood.OFFLINE, size = 76.dp)
+                        Text(
+                            text = error,
+                            color = VigilPalette.InkSecondary,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = "Pull down to refresh once connected.",
+                            color = VigilPalette.InkMuted,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }
@@ -667,8 +685,9 @@ internal fun WalletHistoryFeedSection(
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        VexMascot(mood = VexMood.CALM, size = 80.dp)
                         Text(
                             text = if (activeFilter == HistoryFilter.ALL) "No transactions yet" else "No ${activeFilter.label.lowercase()} yet",
                             color = VigilPalette.InkPrimary,
@@ -704,6 +723,8 @@ internal fun WalletHistoryFeedSection(
                                 dayItems.forEachIndexed { idx, item ->
                                     WalletHistoryRow(
                                         item = item,
+                                        currency = currency,
+                                        usdToFiatRate = usdToFiatRate,
                                         onClick = { onSelectItem(item) },
                                     )
                                     if (idx < dayItems.lastIndex) {
@@ -754,13 +775,15 @@ internal fun WalletHistoryFeedSection(
 @Composable
 private fun WalletHistoryRow(
     item: WalletHistoryItem,
+    currency: DisplayCurrency = DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
     onClick: () -> Unit,
 ) {
     val (badgeIconRes, badgeBg, badgeTint) = when (item.kind) {
         WalletTxKind.SWAP -> Triple(R.drawable.ic_swap, VigilPalette.Volt, VigilPalette.OnVolt)
         WalletTxKind.RECEIVE -> Triple(R.drawable.ic_arrow_down, VigilPalette.Safe, VigilPalette.Canvas)
         WalletTxKind.SEND -> Triple(R.drawable.ic_arrow_up, VigilPalette.SurfaceElevated, VigilPalette.InkPrimary)
-        WalletTxKind.FAILED -> Triple(R.drawable.ic_risk_warning, VigilPalette.Danger, Color.White)
+        WalletTxKind.FAILED -> Triple(R.drawable.ic_risk_warning, VigilPalette.Danger, VigilPalette.InkPrimary)
         WalletTxKind.CONTRACT -> Triple(R.drawable.ic_check_circle, VigilPalette.SurfaceHigh, VigilPalette.Safe)
     }
 
@@ -860,7 +883,7 @@ private fun WalletHistoryRow(
                 item.kind == WalletTxKind.SWAP && item.secondaryDelta != null && item.secondarySymbol != null ->
                     "-${PriceFormatter.formatTokenQty(abs(item.secondaryDelta))} ${item.secondarySymbol}"
                 item.primaryUsdValue != null && item.primaryUsdValue >= 0.01 ->
-                    PriceFormatter.formatUsdPrice(item.primaryUsdValue)
+                    PriceFormatter.formatDisplayPrice(item.primaryUsdValue, currency, usdToFiatRate)
                 else -> PriceFormatter.formatLocalClock(item.blockTimeMs)
             }
             Text(
@@ -904,6 +927,7 @@ internal fun TransactionDetailSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1449,12 +1473,19 @@ private fun ConnectedSeekerPassHero(
             0.0 to 0.0
         }
     }
-    val heroBalanceString = PriceFormatter.formatDisplayPrice(
-        usdPrice = totalUsd,
-        currency = state.displayCurrency,
-        usdToFiatRate = state.usdToDisplayRate,
-        masked = state.hideBalances,
-    )
+    val isBalanceUnavailable = state.ownWalletXray == null &&
+        state.solBalanceCluster == null &&
+        (state.ownWalletError != null || !state.isOnline)
+    val heroBalanceString = if (!state.hideBalances && isBalanceUnavailable) {
+        "--"
+    } else {
+        PriceFormatter.formatDisplayPrice(
+            usdPrice = totalUsd,
+            currency = state.displayCurrency,
+            usdToFiatRate = state.usdToDisplayRate,
+            masked = state.hideBalances,
+        )
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
@@ -1632,7 +1663,11 @@ private fun ConnectedSeekerPassHero(
                             } else {
                                 state.solBalanceCluster?.let {
                                     "${String.format(Locale.US, "%.4f", it)} SOL"
-                                } ?: "Loading SOL balance..."
+                                } ?: if (isBalanceUnavailable) {
+                                    "Offline"
+                                } else {
+                                    "Loading SOL balance..."
+                                }
                             },
                             color = VigilPalette.InkSecondary,
                             fontFamily = VigilFonts.Mono,
@@ -1846,15 +1881,18 @@ internal fun WalletProtectionResultCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                VexMascot(mood = VexMood.CALM, size = 84.dp)
                 Text(
                     text = "No tokens in this wallet yet",
                     color = VigilPalette.InkPrimary,
                     fontFamily = VigilFonts.Display,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
+                    textAlign = TextAlign.Center,
                 )
                 Text(
                     text = if (isOwnWallet) {
@@ -1865,8 +1903,9 @@ internal fun WalletProtectionResultCard(
                     color = VigilPalette.InkSecondary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
                 )
-                if (isOwnWallet) {
+                if (isOwnWallet && xray.network.equals("devnet", ignoreCase = true)) {
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = "Get Devnet test SOL in Settings",

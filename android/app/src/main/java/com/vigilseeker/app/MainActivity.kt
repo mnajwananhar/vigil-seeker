@@ -1,14 +1,18 @@
 package com.vigilseeker.app
 
 import android.Manifest
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.nfc.NdefMessage
 import android.nfc.NfcAdapter
+import com.vigilseeker.app.nfc.SolanaPayNfcService
+import com.vigilseeker.app.nfc.Type4TagApduEngine
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -99,6 +103,7 @@ import com.vigilseeker.app.ui.screens.SettingsHubScreen
 import com.vigilseeker.app.ui.screens.SolEarnScreen
 import com.vigilseeker.app.ui.screens.TransactionAuthOverlay
 import com.vigilseeker.app.ui.screens.VaultScreen
+import com.vigilseeker.app.ui.screens.WatchedWalletDetailScreen
 import com.vigilseeker.app.ui.screens.WatchedWalletsScreen
 import com.vigilseeker.app.ui.screens.WidgetAlertsSettingsScreen
 import com.vigilseeker.app.ui.theme.VigilPalette
@@ -112,6 +117,7 @@ import java.util.Locale
 class MainActivity : FragmentActivity() {
 
     private val viewModel: VigilViewModel by viewModels()
+    private var pendingUnlockedIntent: Intent? = null
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -136,13 +142,32 @@ class MainActivity : FragmentActivity() {
         setContent {
             VigilTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
-                val livePrices by viewModel.livePrices.collectAsStateWithLifecycle()
                 val reducedMotion = rememberReducedMotion()
                 var showSplash by rememberSaveable { mutableStateOf(true) }
 
-                // Dynamic FLAG_SECURE privacy curtain in Android recent apps switcher
-                LaunchedEffect(state.hideScreenInRecents) {
-                    if (state.hideScreenInRecents) {
+                // Replay any deep-link / Solana Pay / NFC intent received while App Lock was active,
+                // and keep NFC foreground reader dispatch strictly off while locked.
+                LaunchedEffect(state.isAppLocked) {
+                    if (state.isAppLocked) {
+                        disableNfcForegroundDispatch()
+                    } else {
+                        enableNfcForegroundDispatch()
+                        val queued = pendingUnlockedIntent
+                        if (queued != null) {
+                            pendingUnlockedIntent = null
+                            handleIncomingIntent(queued)
+                        }
+                    }
+                }
+
+                // Dynamic FLAG_SECURE privacy curtain: always enforced on PIN entry/lock/tx-auth
+                // screens even when "Hide screen in recent apps" is off.
+                val requireSecureWindow = state.hideScreenInRecents ||
+                    state.isAppLocked ||
+                    state.pendingTxAuthSummary != null ||
+                    state.currentSubScreen == VigilSubScreen.PIN_SETUP
+                LaunchedEffect(requireSecureWindow) {
+                    if (requireSecureWindow) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     } else {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -160,6 +185,7 @@ class MainActivity : FragmentActivity() {
 
                 val anyDialogOpen = state.confirmDeleteAlert != null ||
                     state.confirmDeleteExitPlan != null ||
+                    state.confirmCancelLimitOrder != null ||
                     state.confirmDeleteWatchedWallet != null ||
                     state.confirmDisconnectWallet ||
                     state.confirmSwitchCluster != null ||
@@ -224,6 +250,7 @@ class MainActivity : FragmentActivity() {
                         state.confirmRevokeAllApprovals -> viewModel.dismissRevokeAllApprovalsDialog()
                         state.confirmDeleteAlert != null -> viewModel.dismissDeleteAlertDialog()
                         state.confirmDeleteExitPlan != null -> viewModel.dismissDeleteExitPlanDialog()
+                        state.confirmCancelLimitOrder != null -> viewModel.dismissCancelLimitOrder()
                         state.confirmDeleteWatchedWallet != null -> viewModel.dismissDeleteWatchedWalletDialog()
                         state.confirmDisconnectWallet -> viewModel.dismissDisconnectWalletDialog()
                         state.confirmSwitchCluster != null -> viewModel.dismissClusterSwitchDialog()
@@ -331,6 +358,8 @@ class MainActivity : FragmentActivity() {
                                         onBrowseMarkets = { viewModel.selectTab(VigilTab.PULSE) },
                                         onSelectWatchFilter = viewModel::selectWatchFilter,
                                         onOpenWatchedWalletsDirectory = viewModel::openWatchedWalletsDirectory,
+                                        onOpenWatchedWalletDetail = viewModel::openWatchedWalletDetail,
+                                        onEnsureWatchedPortfolioLoaded = viewModel::refreshSingleWatchedPortfolio,
                                         onOpenAddWatchWallet = { viewModel.openAddWatchedWalletSheet() },
                                         onEditWatchedWallet = viewModel::openEditWatchedWalletSheet,
                                         onToggleWatchedWalletNotify = viewModel::toggleWatchedWalletNotify,
@@ -344,6 +373,11 @@ class MainActivity : FragmentActivity() {
                                         onExecuteExitSell = { mint, pct, reason ->
                                             viewModel.openSellSheet(mint, pct, reason)
                                         },
+                                        onOpenPlaceLimitOrder = {
+                                            viewModel.openSwapHub()
+                                            viewModel.setSwapOrderMode(com.vigilseeker.app.data.SwapOrderMode.LIMIT)
+                                        },
+                                        onRequestCancelLimitOrder = viewModel::requestCancelLimitOrder,
                                         onOpenNewAlert = { viewModel.openNewAlertSheet(null) },
                                         onEditAlert = viewModel::openEditAlertSheet,
                                         onToggleAlert = viewModel::toggleGuardAlert,
@@ -396,11 +430,16 @@ class MainActivity : FragmentActivity() {
                         exit = fadeOut(tween(120)),
                         modifier = Modifier.align(Alignment.BottomCenter),
                     ) {
+                        val activeWallet = state.walletAddress
                         VigilBottomDock(
                             activeTab = state.activeTab,
                             onSelect = viewModel::selectTab,
                             activeAlertsCount = state.alerts.count { it.active } +
-                                state.exitPlans.count { it.active || it.isTriggered } +
+                                state.exitPlans.count { plan ->
+                                    (plan.active || plan.isTriggered) &&
+                                        plan.cluster.equals(state.solanaCluster, ignoreCase = true) &&
+                                        (plan.walletAddress.isBlank() || (activeWallet != null && plan.walletAddress.equals(activeWallet, ignoreCase = true)))
+                                } +
                                 state.watchedWallets.count { it.active && it.notifyEnabled },
                         )
                     }
@@ -439,8 +478,12 @@ class MainActivity : FragmentActivity() {
                         exit = fadeOut(tween(150)) + slideOutVertically(tween(170)) { it / 8 },
                     ) {
                         val activeMint = state.activeAuditMint ?: state.selectedPool?.tokenAddress.orEmpty()
-                        val matchingExitPlan = state.exitPlans.firstOrNull {
-                            it.tokenAddress.equals(activeMint, ignoreCase = true)
+                        val dossierLivePrices by viewModel.livePrices.collectAsStateWithLifecycle()
+                        val activeWallet = state.walletAddress
+                        val matchingExitPlan = state.exitPlans.firstOrNull { plan ->
+                            plan.tokenAddress.equals(activeMint, ignoreCase = true) &&
+                                plan.cluster.equals(state.solanaCluster, ignoreCase = true) &&
+                                (plan.walletAddress.isBlank() || (activeWallet != null && plan.walletAddress.equals(activeWallet, ignoreCase = true)))
                         }
                         val watchedLower = state.watchedWallets.map { it.address.lowercase() }.toSet()
                         TokenDossierSheet(
@@ -448,7 +491,7 @@ class MainActivity : FragmentActivity() {
                             audit = state.tokenAudit,
                             tokenNews = state.tokenNews,
                             isLoadingTokenNews = state.isLoadingTokenNews,
-                            liveTick = livePrices[activeMint],
+                            liveTick = dossierLivePrices[activeMint],
                             activeAddress = activeMint,
                             activeTimeframe = state.auditTimeframe,
                             isStarred = activeMint in state.watchlistMints,
@@ -500,6 +543,8 @@ class MainActivity : FragmentActivity() {
                             payBalance = viewModel.swapAssetBalance(state.swapPayAsset.mint),
                             receiveBalance = viewModel.swapAssetBalance(state.swapReceiveAsset.mint),
                             isHighExitDanger = viewModel.isCurrentTokenHighExitDanger(),
+                            livePricesFlow = viewModel.livePrices,
+                            quoteSecondsLeftFlow = viewModel.quoteSecondsLeft,
                             onDismiss = viewModel::dismissBuySheet,
                             onOpenTokenPicker = viewModel::openSwapTokenPicker,
                             onCloseTokenPicker = viewModel::closeSwapTokenPicker,
@@ -509,7 +554,20 @@ class MainActivity : FragmentActivity() {
                             onAmountChange = viewModel::updateBuySolAmount,
                             onApplyPreset = viewModel::applySwapPercentagePreset,
                             onSelectSlippageBps = viewModel::setSwapSlippageBps,
+                            onSelectOrderMode = viewModel::setSwapOrderMode,
+                            onLimitTargetPriceChange = viewModel::onLimitTargetPriceChange,
+                            onApplyLimitPresetPct = viewModel::applyLimitPresetPct,
+                            onSelectLimitExpiry = viewModel::selectLimitExpiry,
                             onConfirmBuy = { viewModel.requestExecuteSwap(this@MainActivity) },
+                            onConfirmCreateLimitOrder = { viewModel.executeCreateLimitOrder(this@MainActivity) },
+                            onSwitchToMainnet = {
+                                viewModel.requestClusterSwitch("mainnet")
+                            },
+                            onOpenActiveLimitOrders = {
+                                viewModel.dismissBuySheet()
+                                viewModel.selectTab(VigilTab.ALERTS)
+                                viewModel.selectAlertsSection(1)
+                            },
                             onSetExitPlan = { preset -> viewModel.openNewExitPlanSheet(preset) },
                             onCopyTx = { viewModel.showSnackbar("Transaction signature copied") },
                         )
@@ -612,6 +670,8 @@ class MainActivity : FragmentActivity() {
                                         activity = this@MainActivity,
                                         mode = state.pinSetupMode,
                                         canUseBiometricUnlockForDisable = state.isBiometricEnabled,
+                                        initialLockoutRemainingMs = viewModel.currentLockoutRemainingMs(),
+                                        getLockoutRemainingMs = viewModel::currentLockoutRemainingMs,
                                         onVerifyCurrentPin = viewModel::verifyPin,
                                         onCommitNewPin = viewModel::commitNewPin,
                                         onConfirmDisablePin = viewModel::confirmDisablePin,
@@ -643,6 +703,19 @@ class MainActivity : FragmentActivity() {
                                         onEditWallet = viewModel::openEditWatchedWalletSheet,
                                         onToggleNotify = viewModel::toggleWatchedWalletNotify,
                                         onDismiss = viewModel::popSubScreen,
+                                    )
+
+                                    VigilSubScreen.WATCHED_WALLET_DETAIL -> WatchedWalletDetailScreen(
+                                        state = state,
+                                        onBack = viewModel::popSubScreen,
+                                        onEditWallet = viewModel::openEditWatchedWalletSheet,
+                                        onToggleNotify = viewModel::toggleWatchedWalletNotify,
+                                        onRefreshPortfolio = viewModel::refreshSingleWatchedPortfolio,
+                                        onRefreshHistory = { addr -> viewModel.loadWatchedDetailHistory(addr, loadMore = false) },
+                                        onLoadMoreHistory = { addr -> viewModel.loadWatchedDetailHistory(addr, loadMore = true) },
+                                        onInspectMint = viewModel::openTokenAudit,
+                                        onCopyBuyMint = { mint -> viewModel.openBuySheet(mint) },
+                                        onCopyAddress = { viewModel.showSnackbar("Wallet address copied") },
                                     )
 
                                     VigilSubScreen.ADD_WATCHED_WALLET -> AddWatchedWalletSheet(
@@ -682,11 +755,12 @@ class MainActivity : FragmentActivity() {
                                     )
 
                                     VigilSubScreen.SEND_FLOW -> {
+                                        val sendLivePrices by viewModel.livePrices.collectAsStateWithLifecycle()
                                         val sendAssets = remember(
                                             state.solBalanceCluster,
                                             state.ownWalletXray,
                                             state.market.solPriceUsd,
-                                            livePrices,
+                                            sendLivePrices,
                                         ) {
                                             viewModel.availableSendAssets()
                                         }
@@ -694,6 +768,8 @@ class MainActivity : FragmentActivity() {
                                             state = state,
                                             availableAssets = sendAssets,
                                             onResolveSkr = viewModel::resolveRecipientSkrInSend,
+                                            onInspectRecipient = viewModel::inspectSendRecipient,
+                                            onAcknowledgeFirewall = viewModel::acknowledgeSendFirewallWarning,
                                             onCheckRecipientAta = viewModel::checkRecipientAtaStatus,
                                             onExecuteTransfer = { asset, recipient, amount, memo ->
                                                 viewModel.executeAssetTransfer(
@@ -733,7 +809,10 @@ class MainActivity : FragmentActivity() {
                                         onCheckSplitPayments = viewModel::checkSplitBillPaymentsNow,
                                         onToggleSplitCashPaid = viewModel::toggleSplitParticipantCashPaid,
                                         onDeleteSplitSession = viewModel::deleteSplitBillSession,
+                                        onPollStandardReceive = viewModel::pollStandardReceivePayment,
+                                        onClearReceivedNotice = viewModel::clearReceivedPaymentNotice,
                                         onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
+                                        onRestoreNfcReader = { enableNfcForegroundDispatch() },
                                     )
 
                                     VigilSubScreen.SAFE_HAVEN_SWEEP -> {
@@ -779,7 +858,8 @@ class MainActivity : FragmentActivity() {
                         enter = fadeIn(tween(160)) + slideInVertically(spring(0.88f, 440f)) { it / 5 },
                         exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
                     ) {
-                        val liveSolPrice = livePrices[VigilViewModel.SOL_MINT]?.priceUsd
+                        val cleanupLivePrices by viewModel.livePrices.collectAsStateWithLifecycle()
+                        val liveSolPrice = cleanupLivePrices[VigilViewModel.SOL_MINT]?.priceUsd
                             ?.takeIf { it > 0.0 }
                             ?: state.market.solPriceUsd
                         WalletCleanupSheet(
@@ -819,6 +899,17 @@ class MainActivity : FragmentActivity() {
                             destructive = true,
                             onConfirm = viewModel::confirmDeleteExitPlanNow,
                             onDismiss = viewModel::dismissDeleteExitPlanDialog,
+                        )
+                    }
+
+                    state.confirmCancelLimitOrder?.let { order ->
+                        VigilConfirmDialog(
+                            title = "Cancel ${order.inputSymbol} to ${order.outputSymbol} limit order?",
+                            body = "Cancelling returns your remaining ${PriceFormatter.formatTokenQty(order.remainingMakingAmountUi)} ${order.inputSymbol} from Jupiter Trigger escrow directly to your wallet.",
+                            confirmLabel = "Cancel order",
+                            destructive = true,
+                            onConfirm = { viewModel.confirmCancelLimitOrder(this@MainActivity) },
+                            onDismiss = viewModel::dismissCancelLimitOrder,
                         )
                     }
 
@@ -885,7 +976,8 @@ class MainActivity : FragmentActivity() {
                         val grossSol = totalLamports.toDouble() / 1_000_000_000.0
                         val netSol = (grossSol - 0.000005).coerceAtLeast(0.0)
                         val netFormatted = String.format(Locale.US, "%.4f", netSol)
-                        val liveSolPrice = livePrices[VigilViewModel.SOL_MINT]?.priceUsd
+                        val cleanupLivePrices by viewModel.livePrices.collectAsStateWithLifecycle()
+                        val liveSolPrice = cleanupLivePrices[VigilViewModel.SOL_MINT]?.priceUsd
                             ?.takeIf { it > 0.0 }
                             ?: state.market.solPriceUsd
                         val usdVal = netSol * liveSolPrice
@@ -991,8 +1083,9 @@ class MainActivity : FragmentActivity() {
                                 biometricEnabled = state.isBiometricEnabled,
                                 initialLockoutRemainingMs = viewModel.currentLockoutRemainingMs(),
                                 onVerifyPin = viewModel::verifyPin,
-                                onAuthenticated = viewModel::onTransactionAuthenticated,
+                                onAuthenticated = { viewModel.onTransactionAuthenticated(this@MainActivity) },
                                 onCancel = viewModel::cancelTransactionAuth,
+                                getLockoutRemainingMs = viewModel::currentLockoutRemainingMs,
                             )
                         }
                     }
@@ -1010,6 +1103,7 @@ class MainActivity : FragmentActivity() {
                                 activity = this@MainActivity,
                                 biometricEnabled = state.isBiometricEnabled,
                                 initialLockoutRemainingMs = viewModel.currentLockoutRemainingMs(),
+                                getLockoutRemainingMs = viewModel::currentLockoutRemainingMs,
                                 onVerifyPin = { pin ->
                                     val res = viewModel.verifyPin(pin)
                                     if (res is AppSecurityStore.PinVerifyResult.Success) {
@@ -1038,14 +1132,75 @@ class MainActivity : FragmentActivity() {
         viewModel.onAppForegroundStart()
     }
 
+    override fun onResume() {
+        super.onResume()
+        enableNfcForegroundDispatch()
+    }
+
+    override fun onPause() {
+        disableNfcForegroundDispatch()
+        super.onPause()
+    }
+
     override fun onStop() {
-        viewModel.onAppForegroundStop()
+        viewModel.onAppForegroundStop(isConfigChange = isChangingConfigurations)
         super.onStop()
+    }
+
+    private fun enableNfcForegroundDispatch() {
+        runCatching {
+            // Never intercept NFC tags while App Lock curtain is active
+            if (viewModel.uiState.value.isAppLocked) return
+            // Do not compete with our own HCE CardEmulation when user is actively presenting a Receive QR/NFC tag
+            if (SolanaPayNfcService.getActiveSolanaPayUri() != null) return
+            val adapter = NfcAdapter.getDefaultAdapter(this) ?: return
+            if (!adapter.isEnabled) return
+            val nfcIntent = Intent(this, javaClass).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val pendingIntent = PendingIntent.getActivity(this, 7071, nfcIntent, piFlags)
+            val solanaFilter = IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED).apply {
+                addDataScheme("solana")
+            }
+            val vigilPayFilter = IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED).apply {
+                addDataScheme("https")
+                addDataAuthority("vigil.dejanmna.my.id", null)
+            }
+            adapter.enableForegroundDispatch(
+                this,
+                pendingIntent,
+                arrayOf(solanaFilter, vigilPayFilter),
+                null,
+            )
+        }
+    }
+
+    private fun disableNfcForegroundDispatch() {
+        runCatching {
+            val adapter = NfcAdapter.getDefaultAdapter(this) ?: return
+            adapter.disableForegroundDispatch(this)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    private fun consumeHandledIntent(intent: Intent) {
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_TAB)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_MINT)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_SWAP_MINT)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_SELL_MINT)
+        intent.removeExtra(NotificationHelper.EXTRA_SELL_PERCENT)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_WALLET)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_LINK_URL)
+        intent.removeExtra(NfcAdapter.EXTRA_NDEF_MESSAGES)
+        intent.data = null
+        if (intent.action != Intent.ACTION_MAIN) {
+            intent.action = Intent.ACTION_MAIN
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -1057,28 +1212,43 @@ class MainActivity : FragmentActivity() {
         val sellPercent = intent.getIntExtra(NotificationHelper.EXTRA_SELL_PERCENT, 100)
         val openWallet = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_WALLET)
         val openLinkUrl = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_LINK_URL)
-        if (openTab != null || openMint != null || openSwapMint != null || openSellMint != null || openWallet != null || openLinkUrl != null) {
-            viewModel.handleDeepLink(openTab, openMint, openSwapMint, openWallet, openSellMint, sellPercent, openLinkUrl)
+        val hasDeepLinkExtras = openTab != null || openMint != null || openSwapMint != null ||
+            openSellMint != null || openWallet != null || openLinkUrl != null
+        val dataUri = intent.dataString
+        val hasPayUri = !dataUri.isNullOrBlank() && run {
+            val lower = dataUri.lowercase()
+            lower.startsWith("solana:") ||
+                lower.startsWith("solana-action:") ||
+                (lower.startsWith("https://") && lower.contains("/pay?"))
+        }
+        val isNfcNdef = intent.action == NfcAdapter.ACTION_NDEF_DISCOVERED
+        if (!hasDeepLinkExtras && !hasPayUri && !isNfcNdef) return
+
+        // Security: never mutate navigation / open Send or Swap behind the App Lock curtain
+        if (viewModel.uiState.value.isAppLocked) {
+            pendingUnlockedIntent = Intent(intent)
+            consumeHandledIntent(intent)
             return
         }
 
-        val dataUri = intent.dataString
-        if (!dataUri.isNullOrBlank()) {
-            val lower = dataUri.lowercase()
-            if (lower.startsWith("solana:") ||
-                lower.startsWith("solana-action:") ||
-                (lower.startsWith("https://") && lower.contains("/pay?"))
-            ) {
-                viewModel.handleScannedInput(dataUri)
-                return
-            }
+        if (hasDeepLinkExtras) {
+            consumeHandledIntent(intent)
+            viewModel.handleDeepLink(openTab, openMint, openSwapMint, openWallet, openSellMint, sellPercent, openLinkUrl)
+            return
         }
-        if (intent.action == NfcAdapter.ACTION_NDEF_DISCOVERED) {
+        if (hasPayUri && dataUri != null) {
+            consumeHandledIntent(intent)
+            viewModel.handleScannedInput(dataUri)
+            return
+        }
+        if (isNfcNdef) {
             @Suppress("DEPRECATION")
             val rawMsgs = intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES)
             val firstMsg = rawMsgs?.firstOrNull() as? NdefMessage
             val firstRecord = firstMsg?.records?.firstOrNull()
             val payload = firstRecord?.toUri()?.toString()
+                ?: firstMsg?.toByteArray()?.let { Type4TagApduEngine.decodeNdefUriMessage(it) }
+            consumeHandledIntent(intent)
             if (!payload.isNullOrBlank()) {
                 viewModel.handleScannedInput(payload)
             }

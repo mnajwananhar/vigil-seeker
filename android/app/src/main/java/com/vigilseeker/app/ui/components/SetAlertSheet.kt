@@ -114,17 +114,17 @@ fun SetAlertSheet(
     var condition by remember(editTarget?.id) {
         mutableStateOf(editTarget?.condition ?: GuardCondition.PRICE_BELOW)
     }
-    var thresholdText by remember(editTarget?.id, selectedToken.tokenAddress, condition) {
-        val initial = when {
-            editTarget != null && editTarget.condition == condition -> formatEditableNumber(editTarget.threshold)
-            condition == GuardCondition.PRICE_BELOW -> formatEditableNumber(selectedToken.currentPriceUsd * 0.95)
-            condition == GuardCondition.PRICE_ABOVE -> formatEditableNumber(selectedToken.currentPriceUsd * 1.10)
-            condition == GuardCondition.PCT_MOVE_24H -> "15"
-            condition == GuardCondition.LIQUIDITY_DROP -> "25"
-            condition == GuardCondition.WHALE_SELL_SPIKE -> "75"
-            else -> "65"
-        }
-        mutableStateOf(initial)
+    fun defaultThresholdFor(cond: GuardCondition, token: AlertTokenPreset): String = when {
+        editTarget != null && editTarget.condition == cond -> formatEditableNumber(editTarget.threshold)
+        cond == GuardCondition.PRICE_BELOW -> formatEditableNumber(token.currentPriceUsd * 0.95)
+        cond == GuardCondition.PRICE_ABOVE -> formatEditableNumber(token.currentPriceUsd * 1.10)
+        cond == GuardCondition.PCT_MOVE_24H -> "15"
+        cond == GuardCondition.LIQUIDITY_DROP -> "25"
+        cond == GuardCondition.WHALE_SELL_SPIKE -> "75"
+        else -> "65"
+    }
+    var thresholdText by remember(editTarget?.id, selectedToken.tokenAddress) {
+        mutableStateOf(defaultThresholdFor(condition, selectedToken))
     }
     var repeat by remember(editTarget?.id) { mutableStateOf(editTarget?.repeat ?: false) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -351,7 +351,11 @@ fun SetAlertSheet(
                 tabs = conditionTabs.map { it.second },
                 selectedIndex = selectedCondIndex,
                 onSelect = { idx ->
-                    condition = conditionTabs[idx].first
+                    val nextCondition = conditionTabs[idx].first
+                    if (nextCondition != condition) {
+                        condition = nextCondition
+                        thresholdText = defaultThresholdFor(nextCondition, selectedToken)
+                    }
                     validationError = null
                 },
                 spacing = 18.dp,

@@ -52,10 +52,18 @@ class VigilPriceStreamClient(
     private var subscribedMints: List<String> = emptyList()
 
     @Volatile
+    private var subscribedMintSet: Set<String> = emptySet()
+
+    @Volatile
+    private var initialUrlMintSet: Set<String> = emptySet()
+
+    @Volatile
     private var isForeground: Boolean = false
 
     @Volatile
     private var isOnline: Boolean = true
+
+    private val socketLock = Any()
 
     @Volatile
     private var activeSocket: WebSocket? = null
@@ -63,16 +71,20 @@ class VigilPriceStreamClient(
     @Volatile
     private var wsReady: Boolean = false
 
+    @Volatile
+    private var destroyed: Boolean = false
+
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
     private var pollingJob: Job? = null
+    private var mintBootstrapJob: Job? = null
     private var reconnectAttempt: Int = 0
 
     fun setProxyUrl(url: String) {
         val clean = url.trim().trimEnd('/')
         if (clean.isNotEmpty() && clean != proxyBaseUrl) {
             proxyBaseUrl = clean
-            if (isForeground && isOnline) {
+            if (isForeground && isOnline && !destroyed) {
                 reconnectNow()
             }
         }
@@ -82,9 +94,13 @@ class VigilPriceStreamClient(
         val changed = isOnline != online
         isOnline = online
         if (!online) {
+            reconnectJob?.cancel()
+            heartbeatJob?.cancel()
+            pollingJob?.cancel()
+            mintBootstrapJob?.cancel()
             closeSocketOnly()
             _streamState.value = PriceStreamState.OFFLINE
-        } else if (changed && isForeground) {
+        } else if (changed && isForeground && !destroyed) {
             reconnectAttempt = 0
             connectIfEligible()
             ensurePollingLoop()
@@ -92,6 +108,7 @@ class VigilPriceStreamClient(
     }
 
     fun onStart() {
+        if (destroyed) return
         isForeground = true
         if (!isOnline) {
             _streamState.value = PriceStreamState.OFFLINE
@@ -107,27 +124,40 @@ class VigilPriceStreamClient(
         reconnectJob?.cancel()
         heartbeatJob?.cancel()
         pollingJob?.cancel()
+        mintBootstrapJob?.cancel()
         closeSocketOnly()
         _streamState.value = PriceStreamState.PAUSED
     }
 
+    fun destroy() {
+        destroyed = true
+        onStop()
+        runCatching { client.dispatcher.executorService.shutdown() }
+        runCatching { client.connectionPool.evictAll() }
+    }
+
     fun updateSubscribedMints(mints: List<String>) {
+        if (destroyed) return
         val clean = mints.map { it.trim() }
             .filter { it.length in 32..44 }
             .distinct()
             .take(60)
-        if (clean == subscribedMints) return
+        val cleanSet = clean.toSet()
+        if (cleanSet == subscribedMintSet) return
         subscribedMints = clean
+        subscribedMintSet = cleanSet
         if (clean.isEmpty()) return
 
-        if (wsReady && activeSocket != null) {
-            sendSubscribePayload(activeSocket, clean)
-        } else if (isForeground && isOnline && activeSocket == null) {
+        val sock = synchronized(socketLock) { activeSocket }
+        if (wsReady && sock != null) {
+            sendSubscribePayload(sock, clean)
+        } else if (isForeground && isOnline && sock == null) {
             connectIfEligible()
         }
-        // Trigger one immediate fast batch price fetch so fresh rows get instant Jupiter Price v3 ticks
-        if (isForeground && isOnline) {
-            scope.launch(Dispatchers.IO) {
+        // Only perform an immediate REST fetch when WebSocket isn't already live
+        if (isForeground && isOnline && !wsReady) {
+            mintBootstrapJob?.cancel()
+            mintBootstrapJob = scope.launch(Dispatchers.IO) {
                 runCatching {
                     val batch = apiClient.fetchBatchPrices(proxyBaseUrl, clean)
                     mergeTicks(batch, source = "rest")
@@ -137,77 +167,104 @@ class VigilPriceStreamClient(
     }
 
     fun reconnectNow() {
+        if (destroyed) return
         reconnectAttempt = 0
         closeSocketOnly()
         connectIfEligible()
     }
 
     private fun connectIfEligible() {
-        if (!isForeground || !isOnline) return
-        if (activeSocket != null) return
-
+        if (destroyed || !isForeground || !isOnline) return
+        val urlMints = subscribedMints.take(30)
         val wsBase = when {
             proxyBaseUrl.startsWith("https://") -> "wss://" + proxyBaseUrl.removePrefix("https://")
             proxyBaseUrl.startsWith("http://") -> "ws://" + proxyBaseUrl.removePrefix("http://")
             else -> "wss://vigil.dejanmna.my.id"
         }
-        val mintsParam = subscribedMints.take(30).joinToString(",")
+        val mintsParam = urlMints.joinToString(",")
         val fullUrl = if (mintsParam.isNotEmpty()) "$wsBase/ws/live?mints=$mintsParam" else "$wsBase/ws/live"
 
-        _streamState.value = PriceStreamState.CONNECTING
-        wsReady = false
-        val req = Request.Builder().url(fullUrl).build()
-        val socket = client.newWebSocket(
-            req,
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    reconnectAttempt = 0
-                    startHeartbeatLoop(webSocket)
-                }
+        synchronized(socketLock) {
+            if (activeSocket != null || destroyed || !isForeground || !isOnline) return
+            _streamState.value = PriceStreamState.CONNECTING
+            wsReady = false
+            initialUrlMintSet = urlMints.toSet()
+            val req = Request.Builder().url(fullUrl).build()
+            val socket = client.newWebSocket(
+                req,
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        val isCurrent = synchronized(socketLock) { activeSocket === webSocket }
+                        if (!isCurrent) {
+                            runCatching { webSocket.close(1000, "superseded") }
+                            return
+                        }
+                        startHeartbeatLoop(webSocket)
+                    }
 
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    runCatching {
-                        val json = JSONObject(text)
-                        when (json.optString("type")) {
-                            "ready" -> {
-                                wsReady = true
-                                _streamState.value = PriceStreamState.LIVE_WS
-                                if (subscribedMints.isNotEmpty()) {
-                                    sendSubscribePayload(webSocket, subscribedMints)
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        val isCurrent = synchronized(socketLock) { activeSocket === webSocket }
+                        if (!isCurrent) return
+                        runCatching {
+                            val json = JSONObject(text)
+                            when (json.optString("type")) {
+                                "ready" -> {
+                                    wsReady = true
+                                    reconnectAttempt = 0
+                                    _streamState.value = PriceStreamState.LIVE_WS
+                                    val desired = subscribedMints
+                                    // Only send follow-up subscribe frame if desired set differs from ?mints=
+                                    if (desired.isNotEmpty() && desired.toSet() != initialUrlMintSet) {
+                                        sendSubscribePayload(webSocket, desired)
+                                    }
                                 }
-                            }
-                            "tick" -> {
-                                val mint = json.optString("mint")
-                                val price = json.optDouble("priceUsd", 0.0)
-                                val ch = if (json.isNull("change24h")) null else json.optDouble("change24h")
-                                if (mint.isNotBlank() && price.isFinite() && price > 0.0) {
-                                    mergeSingleTick(mint, price, ch, "ws")
+                                "tick" -> {
+                                    val mint = json.optString("mint")
+                                    val price = json.optDouble("priceUsd", 0.0)
+                                    val ch = if (json.isNull("change24h")) null else json.optDouble("change24h")
+                                    if (mint.isNotBlank() && price.isFinite() && price > 0.0) {
+                                        mergeSingleTick(mint, price, ch, "ws")
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (activeSocket === webSocket) {
-                        activeSocket = null
-                        wsReady = false
-                        heartbeatJob?.cancel()
-                        scheduleReconnect()
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        val shouldReconnect = synchronized(socketLock) {
+                            if (activeSocket === webSocket) {
+                                activeSocket = null
+                                wsReady = false
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldReconnect) {
+                            heartbeatJob?.cancel()
+                            scheduleReconnect()
+                        }
                     }
-                }
 
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (activeSocket === webSocket) {
-                        activeSocket = null
-                        wsReady = false
-                        heartbeatJob?.cancel()
-                        scheduleReconnect()
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        val shouldReconnect = synchronized(socketLock) {
+                            if (activeSocket === webSocket) {
+                                activeSocket = null
+                                wsReady = false
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldReconnect) {
+                            heartbeatJob?.cancel()
+                            scheduleReconnect()
+                        }
                     }
-                }
-            },
-        )
-        activeSocket = socket
+                },
+            )
+            activeSocket = socket
+        }
     }
 
     private fun sendSubscribePayload(socket: WebSocket?, mints: List<String>) {
@@ -234,7 +291,7 @@ class VigilPriceStreamClient(
     }
 
     private fun scheduleReconnect() {
-        if (!isForeground) {
+        if (destroyed || !isForeground) {
             _streamState.value = PriceStreamState.PAUSED
             return
         }
@@ -245,24 +302,24 @@ class VigilPriceStreamClient(
         _streamState.value = PriceStreamState.POLLING_FALLBACK
         reconnectJob?.cancel()
         reconnectJob = scope.launch(Dispatchers.IO) {
-            val baseDelay = min(30_000L, 1_500L shl min(reconnectAttempt, 4))
+            val baseDelay = min(60_000L, 1_500L shl min(reconnectAttempt, 6))
             val jitter = Random.nextLong(200L, 900L)
-            reconnectAttempt++
+            reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(8)
             delay(baseDelay + jitter)
-            if (isForeground && isOnline && activeSocket == null) {
+            if (!destroyed && isForeground && isOnline && activeSocket == null) {
                 connectIfEligible()
             }
         }
     }
 
     private fun ensurePollingLoop() {
-        if (pollingJob?.isActive == true) return
+        if (destroyed || pollingJob?.isActive == true) return
         pollingJob = scope.launch(Dispatchers.IO) {
-            while (isActive && isForeground) {
-                // Poll fast (6s) when on fallback, slower (15s) as belt-and-suspenders alongside WS
-                val intervalMs = if (wsReady) 15_000L else 6_000L
+            while (isActive && isForeground && !destroyed) {
+                // Only hit REST /api/v1/prices while WebSocket is down (zero redundant API burn when WS is live)
+                val intervalMs = if (wsReady) 25_000L else 8_000L
                 delay(intervalMs)
-                if (!isForeground || !isOnline) continue
+                if (destroyed || !isForeground || !isOnline || wsReady) continue
                 val targets = subscribedMints
                 if (targets.isEmpty()) continue
                 runCatching {
@@ -313,8 +370,12 @@ class VigilPriceStreamClient(
     }
 
     private fun closeSocketOnly() {
-        wsReady = false
-        runCatching { activeSocket?.close(1000, "lifecycle") }
-        activeSocket = null
+        val toClose = synchronized(socketLock) {
+            wsReady = false
+            val s = activeSocket
+            activeSocket = null
+            s
+        }
+        runCatching { toClose?.close(1000, "lifecycle") }
     }
 }

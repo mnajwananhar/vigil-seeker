@@ -397,7 +397,7 @@ fun SettingsHubScreen(
                     iconRes = R.drawable.ic_action_widget,
                     iconTint = VigilPalette.Volt,
                     title = "Widget & Notifications",
-                    subtitle = "Home widget, Quick Audit, and push alerts",
+                    subtitle = "Home screen widget and push alerts",
                     onClick = { onNavigateSubScreen(VigilSubScreen.SETTINGS_WIDGET_ALERTS) },
                 )
                 SettingsHairline()
@@ -803,6 +803,7 @@ fun AddressBookScreen(
     var noteInput by remember { mutableStateOf("") }
     var formError by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
+    var pendingDeleteContact by remember { mutableStateOf<AddressBookContact?>(null) }
 
     fun resetEditor(open: Boolean) {
         editId = null
@@ -995,7 +996,7 @@ fun AddressBookScreen(
                             Text(
                                 text = buildAnnotatedString {
                                     withStyle(SpanStyle(color = VigilPalette.Safe, fontWeight = FontWeight.SemiBold)) {
-                                        append("Verified Base58: ")
+                                        append("Resolved address: ")
                                     }
                                     withStyle(SpanStyle(color = VigilPalette.Volt, fontWeight = FontWeight.Bold)) {
                                         append(cleanAddr.take(6))
@@ -1107,6 +1108,22 @@ fun AddressBookScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        if (query.isNotEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable { query = "" },
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = "Clear search",
+                                    tint = VigilPalette.InkMuted,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1124,11 +1141,9 @@ fun AddressBookScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_v_contacts),
-                            contentDescription = null,
-                            tint = VigilPalette.InkMuted,
-                            modifier = Modifier.size(28.dp),
+                        VexMascot(
+                            mood = VexMood.CALM,
+                            size = 84.dp,
                         )
                         Text(
                             text = if (state.addressBookContacts.isEmpty()) "No saved contacts yet" else "No matching contacts",
@@ -1182,6 +1197,8 @@ fun AddressBookScreen(
                                         color = VigilPalette.InkSecondary,
                                         fontFamily = VigilFonts.Mono,
                                         fontSize = 12.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     if (contact.note.isNotBlank()) {
                                         Text(
@@ -1194,96 +1211,115 @@ fun AddressBookScreen(
                                     }
                                 }
 
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                Spacer(Modifier.width(10.dp))
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = VigilPalette.Volt,
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .vigilPressable(scaleDown = 0.94f) {
+                                            onSendToContact(contact)
+                                        },
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = VigilPalette.Volt,
-                                        modifier = Modifier
-                                            .height(38.dp)
-                                            .vigilPressable(scaleDown = 0.94f) {
-                                                onSendToContact(contact)
-                                            },
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_send),
-                                                contentDescription = null,
-                                                tint = VigilPalette.OnVolt,
-                                                modifier = Modifier.size(13.dp),
-                                            )
-                                            Text(
-                                                text = "Send",
-                                                color = VigilPalette.OnVolt,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        }
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_send),
+                                            contentDescription = null,
+                                            tint = VigilPalette.OnVolt,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "Send",
+                                            color = VigilPalette.OnVolt,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
                                     }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = VigilPalette.SurfaceMid,
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .vigilPressable(scaleDown = 0.92f) {
-                                                onInspectContactWallet(contact.addressOrDomain)
-                                            },
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = VigilPalette.SurfaceMid,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .vigilPressable(scaleDown = 0.95f) {
+                                            onInspectContactWallet(contact.addressOrDomain)
+                                        },
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_xray),
-                                                contentDescription = "Inspect wallet",
-                                                tint = VigilPalette.InkSecondary,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                        }
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_xray),
+                                            contentDescription = null,
+                                            tint = VigilPalette.InkSecondary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Inspect", color = VigilPalette.InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = VigilPalette.SurfaceMid,
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .vigilPressable(scaleDown = 0.92f) {
-                                                editId = contact.id
-                                                nameInput = contact.name
-                                                addressInput = contact.addressOrDomain
-                                                noteInput = contact.note
-                                                formError = null
-                                                showEditor = true
-                                            },
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = VigilPalette.SurfaceMid,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .vigilPressable(scaleDown = 0.95f) {
+                                            editId = contact.id
+                                            nameInput = contact.name
+                                            addressInput = contact.addressOrDomain
+                                            noteInput = contact.note
+                                            formError = null
+                                            showEditor = true
+                                        },
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_v_edit),
-                                                contentDescription = "Edit contact",
-                                                tint = VigilPalette.InkSecondary,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                        }
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_v_edit),
+                                            contentDescription = null,
+                                            tint = VigilPalette.InkSecondary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Edit", color = VigilPalette.InkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = VigilPalette.DangerSurface,
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .vigilPressable(scaleDown = 0.92f) {
-                                                onDeleteContact(contact.id)
-                                            },
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = VigilPalette.DangerSurface,
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .vigilPressable(scaleDown = 0.95f) {
+                                            pendingDeleteContact = contact
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_trash),
-                                                contentDescription = "Delete contact",
-                                                tint = VigilPalette.Danger,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                        }
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_trash),
+                                            contentDescription = "Delete contact",
+                                            tint = VigilPalette.Danger,
+                                            modifier = Modifier.size(13.dp),
+                                        )
                                     }
                                 }
                             }
@@ -1295,11 +1331,25 @@ fun AddressBookScreen(
                 }
             }
         }
+
+        pendingDeleteContact?.let { target ->
+            com.vigilseeker.app.ui.components.VigilConfirmDialog(
+                title = "Remove ${target.name}?",
+                body = "This removes ${target.addressOrDomain} from your saved Address Book.",
+                confirmLabel = "Delete",
+                destructive = true,
+                onConfirm = {
+                    pendingDeleteContact = null
+                    onDeleteContact(target.id)
+                },
+                onDismiss = { pendingDeleteContact = null },
+            )
+        }
     }
 }
 
 /**
- * Dedicated Sub-Page 4: Home Screen Widget, Quick Audit & Push Notifications
+ * Dedicated Sub-Page 4: Home Screen Widget & Push Notifications
  */
 @Composable
 fun WidgetAlertsSettingsScreen(
@@ -1321,11 +1371,11 @@ fun WidgetAlertsSettingsScreen(
         ) {
             VigilSubScreenHeader(
                 title = "Widget & Notifications",
-                subtitle = "Home screen portfolio widget, Quick Audit, and alerts",
+                subtitle = "Home screen portfolio widget and push alerts",
                 onBack = onBack,
             )
 
-            SettingsSectionLabel("Home Screen & Cross-App Tools")
+            SettingsSectionLabel("Home Screen Widget")
             SettingsGroupCard {
                 SettingsNavRow(
                     iconRes = R.drawable.ic_action_widget,
@@ -1333,20 +1383,6 @@ fun WidgetAlertsSettingsScreen(
                     title = "Home screen widget",
                     subtitle = "Configure live wallet portfolio or 4 watched tokens",
                     onClick = onOpenWidgetConfig,
-                )
-                SettingsHairline()
-                SettingsNavRow(
-                    iconRes = R.drawable.ic_v_overlay,
-                    iconTint = VigilPalette.Volt,
-                    title = "Quick Audit floating card",
-                    subtitle = "Select or share any Solana address in Telegram, X, or Chrome",
-                    badgeText = "Try demo",
-                    onClick = {
-                        val demoIntent = Intent(ctx, QuickAuditActivity::class.java).apply {
-                            putExtra(QuickAuditActivity.EXTRA_DEMO_TEXT, "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN")
-                        }
-                        runCatching { ctx.startActivity(demoIntent) }
-                    },
                 )
             }
 

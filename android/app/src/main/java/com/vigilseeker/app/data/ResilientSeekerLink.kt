@@ -32,6 +32,7 @@ import com.solanamobile.seekerconnect.SeekerWalletCapabilities
 import com.solanamobile.seekerconnect.WalletAvailability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -137,6 +138,9 @@ class ResilientSeekerLink(context: Context) : SeekerLink<ComponentActivity> {
 
         return try {
             val establishedFuture = scenario.start()
+            // Ensure LocalAssociationScenario's background thread has bound 127.0.0.1:<port>
+            // before Phantom/Solflare receives the association intent (prevents cold-start WS bounce).
+            delay(180L)
             withContext(Dispatchers.Main.immediate) {
                 host.lifecycle.addObserver(lifecycleObserver)
                 try {
@@ -150,11 +154,12 @@ class ResilientSeekerLink(context: Context) : SeekerLink<ComponentActivity> {
                 }
             }
 
-            val client = withTimeoutOrNull(config.associationTimeoutMs) {
+            val assocTimeoutMs = maxOf(config.associationTimeoutMs, 30_000L)
+            val client = withTimeoutOrNull(assocTimeoutMs) {
                 establishedFuture.awaitMwa()
             } ?: throw SeekerConnectException(
                 SeekerConnectException.Code.ASSOCIATION_FAILED,
-                "Wallet association timed out after ${config.associationTimeoutMs}ms",
+                "Wallet association timed out after ${assocTimeoutMs}ms",
                 null,
             )
 
@@ -489,7 +494,7 @@ class ResilientSeekerLink(context: Context) : SeekerLink<ComponentActivity> {
         const val TAG = "VIGIL_MWA"
         const val SESSION_TIMEOUT_MS = 90_000
         const val CLOSE_TIMEOUT_MS = 4_000L
-        const val RETURN_GRACE_MS = 3_200L
+        const val RETURN_GRACE_MS = 4_500L
         val LEGACY_CLUSTERS = mapOf(
             "solana:mainnet" to "mainnet-beta",
             "solana:testnet" to "testnet",

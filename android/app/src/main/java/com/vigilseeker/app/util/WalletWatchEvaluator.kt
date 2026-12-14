@@ -33,6 +33,7 @@ object WalletWatchEvaluator {
         val targetMint: String?,
         val allowQuickBuy: Boolean,
         val isOwnOutflowEmergency: Boolean,
+        val isOwnWalletEvent: Boolean = isOwnOutflowEmergency,
     )
 
     data class WatchEvaluationOutcome(
@@ -160,6 +161,10 @@ object WalletWatchEvaluator {
                 title = "Wallet outflow: ${PriceFormatter.formatTokenQty(ev.targetAmount)} ${ev.targetSymbol}$usdSuffix"
                 body = "${ev.detailLine}. Tap to inspect your wallet activity.$moreSuffix"
             }
+            isOwn && ev.actionKind == WatchedActionKind.INFLOW -> {
+                title = "Received +${PriceFormatter.formatTokenQty(ev.targetAmount)} ${ev.targetSymbol}$usdSuffix"
+                body = "${ev.detailLine}. Tap to open your wallet.$moreSuffix"
+            }
             ev.actionKind == WatchedActionKind.BUY -> {
                 title = "$displayLabel bought ${ev.targetSymbol}$usdSuffix"
                 val safetyPart = ev.safety?.summary?.takeIf { it.isNotBlank() }?.let { " $it." }.orEmpty()
@@ -192,6 +197,7 @@ object WalletWatchEvaluator {
             targetMint = inspectableMint,
             allowQuickBuy = safeQuickBuy,
             isOwnOutflowEmergency = isOwnOutflow,
+            isOwnWalletEvent = isOwn,
         )
     }
 }

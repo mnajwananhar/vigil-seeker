@@ -1,5 +1,6 @@
 package com.vigilseeker.app.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -56,6 +57,19 @@ class VigilApiClient {
         )
     }
 
+    class ProxyHttpStatusException(
+        val statusCode: Int,
+        val rawBody: String,
+    ) : IllegalStateException("HTTP $statusCode: ${rawBody.take(160)}")
+
+    private fun isNonRetryableClientError(err: Throwable?): Boolean {
+        if (err is CancellationException) throw err
+        return err is ProxyHttpStatusException &&
+            err.statusCode in 400..499 &&
+            err.statusCode != 408 &&
+            err.statusCode != 429
+    }
+
     private fun candidateProxies(proxyBaseUrl: String): List<String> {
         val clean = proxyBaseUrl.trim().trimEnd('/')
         return buildList {
@@ -76,14 +90,16 @@ class VigilApiClient {
 
     suspend fun loadRadar(proxyBaseUrl: String): RadarBundle = withContext(Dispatchers.IO) {
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 2_500 else 9_000
                 val raw = httpGet("$proxy/api/v1/radar", timeoutMs = timeout)
                 val json = JSONObject(raw)
                 val market = parseProxyMarket(json.getJSONObject("market"))
                 val pools = parseProxyPools(json.getJSONArray("pools"))
-                return@withContext RadarBundle(market, pools, DataSourceMode.PROXY_CONNECTED, raw)
+                RadarBundle(market, pools, DataSourceMode.PROXY_CONNECTED, raw)
             }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            if (isNonRetryableClientError(res.exceptionOrNull())) break
         }
         val market = fetchPublicMarket()
         val pools = fetchPublicTrendingPools()
@@ -122,7 +138,7 @@ class VigilApiClient {
         val endpoint = if (cleanCluster == "devnet") "/api/v1/devnet/swap/quote" else "/api/v1/swap/quote"
         var lastErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val raw = httpGet(
                     "$proxy$endpoint?inputMint=$inEnc&outputMint=$outEnc&amount=$amtEnc&slippageBps=$cleanSlippage&cluster=$cleanCluster",
                     timeoutMs = 10_000,
@@ -137,7 +153,7 @@ class VigilApiClient {
                 }
                 val rawQuote = j.optJSONObject("rawQuote")?.toString() ?: raw
                 val parsedInRaw = j.optString("inAmount", rawAmount).ifBlank { rawAmount }
-                return@withContext JupiterQuoteResult(
+                JupiterQuoteResult(
                     inputMint = j.optString("inputMint", inputMint),
                     outputMint = j.optString("outputMint", outputMint),
                     inAmountRaw = parsedInRaw,
@@ -149,7 +165,10 @@ class VigilApiClient {
                     rawQuoteJson = rawQuote,
                     fetchedAtMs = System.currentTimeMillis(),
                 )
-            }.onFailure { lastErr = it }
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastErr = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastErr)) break
         }
         throw lastErr ?: IllegalStateException("Jupiter quote unavailable")
     }
@@ -162,14 +181,17 @@ class VigilApiClient {
         val enc = URLEncoder.encode(mint.trim(), "UTF-8")
         var lastErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val raw = httpGet(
                     "$proxy/api/v1/simulate-roundtrip?mint=$enc&sol=$solAmount",
                     timeoutMs = 10_000,
                 )
-                return@withContext parseRoundTripSim(JSONObject(raw))
+                parseRoundTripSim(JSONObject(raw))
                     ?: throw IllegalStateException("Invalid simulation response")
-            }.onFailure { lastErr = it }
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastErr = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastErr)) break
         }
         throw lastErr ?: IllegalStateException("Round-trip simulation unavailable")
     }
@@ -182,7 +204,7 @@ class VigilApiClient {
     ): PaginatedMarketsPage = withContext(Dispatchers.IO) {
         val safePage = page.coerceIn(1, 10)
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 3_500 else 10_000
                 val raw = httpGet(
                     "$proxy/api/v1/markets?tab=${tab.apiValue}&page=$safePage&duration=${duration.apiValue}",
@@ -191,7 +213,7 @@ class VigilApiClient {
                 val j = JSONObject(raw)
                 val items = parseProxyPools(j.optJSONArray("items") ?: JSONArray())
                 val stocks = parseStocks(j.optJSONArray("stocks"))
-                return@withContext PaginatedMarketsPage(
+                PaginatedMarketsPage(
                     tab = tab,
                     duration = duration,
                     page = j.optInt("page", safePage),
@@ -201,6 +223,8 @@ class VigilApiClient {
                     fetchedAt = j.optString("fetchedAt", Instant.now().toString()),
                 )
             }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            if (isNonRetryableClientError(res.exceptionOrNull())) break
         }
         // Public GeckoTerminal fallback if proxy unreachable
         if (tab == FeedTab.NEW_POOLS) {
@@ -225,9 +249,9 @@ class VigilApiClient {
         if (clean.isEmpty()) return@withContext emptyMap()
         val encoded = URLEncoder.encode(clean.joinToString(","), "UTF-8")
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val raw = httpGet("$proxy/api/v1/prices?mints=$encoded", timeoutMs = 6_000)
-                val pricesObj = JSONObject(raw).optJSONObject("prices") ?: return@withContext emptyMap()
+                val pricesObj = JSONObject(raw).optJSONObject("prices") ?: return@runCatching emptyMap<String, Pair<Double, Double?>>()
                 val out = linkedMapOf<String, Pair<Double, Double?>>()
                 val keys = pricesObj.keys()
                 while (keys.hasNext()) {
@@ -239,8 +263,10 @@ class VigilApiClient {
                         out[m] = p to c
                     }
                 }
-                return@withContext out
+                out
             }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            if (isNonRetryableClientError(res.exceptionOrNull())) break
         }
         emptyMap()
     }
@@ -255,9 +281,9 @@ class VigilApiClient {
         val encoded = URLEncoder.encode(clean.joinToString(","), "UTF-8")
         val cleanNet = if (network == "devnet") "devnet" else "mainnet"
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val raw = httpGet("$proxy/api/v1/tokens/multi?mints=$encoded&network=$cleanNet", timeoutMs = 8_000)
-                val arr = JSONObject(raw).optJSONArray("tokens") ?: return@withContext emptyMap()
+                val arr = JSONObject(raw).optJSONArray("tokens") ?: return@runCatching emptyMap<String, TokenLiquiditySnapshot>()
                 val out = linkedMapOf<String, TokenLiquiditySnapshot>()
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
@@ -289,8 +315,10 @@ class VigilApiClient {
                         riskLevel = parsedLevel,
                     )
                 }
-                return@withContext out
+                out
             }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            if (isNonRetryableClientError(res.exceptionOrNull())) break
         }
         emptyMap()
     }
@@ -337,16 +365,19 @@ class VigilApiClient {
         val payload = payloadObj.toString()
         var lastErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val raw = httpPost("$proxy$endpoint", payload, timeoutMs = 14_000)
                 val j = JSONObject(raw)
-                return@withContext JupiterSwapTxResult(
+                JupiterSwapTxResult(
                     swapTransactionBase64 = j.getString("swapTransaction"),
                     lastValidBlockHeight = j.optLong("lastValidBlockHeight", 0L),
                     devnetMint = j.optString("devnetMint", "").trim().takeIf { it.length in 32..44 },
                     mainnetMint = j.optString("mainnetMint", "").trim().takeIf { it.length in 32..44 },
                 )
-            }.onFailure { lastErr = it }
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastErr = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastErr)) break
         }
         throw lastErr ?: IllegalStateException("Swap transaction builder unavailable")
     }
@@ -370,7 +401,7 @@ class VigilApiClient {
     suspend fun fetchLstEarnOptions(proxyBaseUrl: String): LstEarnBundle = withContext(Dispatchers.IO) {
         var lastErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val raw = httpGet("$proxy/api/v1/earn/lst", timeoutMs = 10_000)
                 val j = JSONObject(raw)
                 val arr = j.optJSONArray("options") ?: JSONArray()
@@ -397,12 +428,15 @@ class VigilApiClient {
                         )
                     }
                 }
-                return@withContext LstEarnBundle(
+                LstEarnBundle(
                     solPriceUsd = j.optDouble("solPriceUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
                     options = options,
                     updatedAt = j.optString("updatedAt", ""),
                 )
-            }.onFailure { lastErr = it }
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastErr = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastErr)) break
         }
         throw lastErr ?: IllegalStateException("Liquid staking yields unavailable")
     }
@@ -420,7 +454,7 @@ class VigilApiClient {
             .toString()
         var lastErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val raw = httpPost("$proxy/api/v1/security/inspect-link", payload, timeoutMs = 12_000)
                 val j = JSONObject(raw)
                 val statusStr = j.optString("domainStatus", "UNVERIFIED_EXTERNAL")
@@ -449,7 +483,7 @@ class VigilApiClient {
                         simulationError = if (tx.isNull("simulationError")) null else tx.optString("simulationError").takeIf { s -> s.isNotBlank() },
                     )
                 }
-                return@withContext LinkInspectionReport(
+                LinkInspectionReport(
                     inputUrl = j.optString("inputUrl", targetUrl),
                     targetUrl = j.optString("targetUrl", targetUrl),
                     hostname = j.optString("hostname", ""),
@@ -465,7 +499,10 @@ class VigilApiClient {
                     txInspection = txInspection,
                     checks = parseSecurityChecks(j.optJSONArray("checks")),
                 )
-            }.onFailure { lastErr = it }
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastErr = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastErr)) break
         }
         throw lastErr ?: IllegalStateException("Link firewall unavailable")
     }
@@ -477,27 +514,32 @@ class VigilApiClient {
         val payload = JSONObject().put("address", address.trim()).toString()
         var lastErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val raw = httpPost("$proxy/api/v1/devnet/faucet", payload, timeoutMs = 14_000)
                 val j = JSONObject(raw)
                 val amt = j.optDouble("amountSol", 1.0).takeIf { it > 0.0 } ?: 0.25
                 val sig = j.optString("signature", "")
-                return@withContext amt to sig
-            }.onFailure { lastErr = it }
+                amt to sig
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastErr = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastErr)) break
         }
         throw lastErr ?: IllegalStateException("Devnet faucet unavailable")
     }
 
     suspend fun loadFeed(proxyBaseUrl: String, tab: FeedTab): FeedBundle = withContext(Dispatchers.IO) {
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 3_000 else 10_000
                 val raw = httpGet("$proxy/api/v1/feed?tab=${tab.apiValue}", timeoutMs = timeout)
                 val j = JSONObject(raw)
                 val pools = parseProxyPools(j.optJSONArray("pools") ?: JSONArray())
                 val stocks = parseStocks(j.optJSONArray("stocks"))
-                return@withContext FeedBundle(tab, pools, stocks)
+                FeedBundle(tab, pools, stocks)
             }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            if (isNonRetryableClientError(res.exceptionOrNull())) break
         }
         if (tab == FeedTab.NEW_POOLS) {
             val raw = httpGet("$GECKOTERMINAL_PUBLIC/networks/solana/new_pools?include=base_token,dex&page=1", 10_000)
@@ -508,7 +550,7 @@ class VigilApiClient {
 
     suspend fun loadFxRates(proxyBaseUrl: String): FxRatesBundle = withContext(Dispatchers.IO) {
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val raw = httpGet("$proxy/api/v1/fx", timeoutMs = 8_000)
                 val j = JSONObject(raw)
                 val curArr = j.optJSONArray("currencies") ?: JSONArray()
@@ -539,13 +581,15 @@ class VigilApiClient {
                         )
                     }
                 }
-                return@withContext FxRatesBundle(
+                FxRatesBundle(
                     currencies = currencies,
                     tokens = tokens,
                     updatedAt = j.optString("updatedAt", ""),
                     attribution = j.optString("attribution", "Data by CoinGecko"),
                 )
             }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            if (isNonRetryableClientError(res.exceptionOrNull())) break
         }
         FxRatesBundle()
     }
@@ -554,15 +598,17 @@ class VigilApiClient {
         withContext(Dispatchers.IO) {
             val encoded = URLEncoder.encode(name.trim(), "UTF-8")
             for (proxy in candidateProxies(proxyBaseUrl)) {
-                runCatching {
+                val res = runCatching {
                     val raw = httpGet("$proxy/api/v1/skr/resolve?name=$encoded", timeoutMs = 8_000)
                     val j = JSONObject(raw)
-                    return@withContext SkrResolution(
+                    SkrResolution(
                         domain = j.optString("domain", name),
                         address = if (j.isNull("address")) null else j.optString("address").takeIf { it.isNotBlank() },
                         expiresAt = if (j.isNull("expiresAt")) null else j.optString("expiresAt"),
                     )
                 }
+                if (res.isSuccess) return@withContext res.getOrThrow()
+                if (isNonRetryableClientError(res.exceptionOrNull())) break
             }
             SkrResolution(domain = name, address = null)
         }
@@ -571,11 +617,13 @@ class VigilApiClient {
         withContext(Dispatchers.IO) {
             val encoded = URLEncoder.encode(address.trim(), "UTF-8")
             for (proxy in candidateProxies(proxyBaseUrl)) {
-                runCatching {
+                val res = runCatching {
                     val raw = httpGet("$proxy/api/v1/skr/reverse?address=$encoded", timeoutMs = 8_000)
                     val j = JSONObject(raw)
-                    return@withContext if (j.isNull("domain")) null else j.optString("domain").takeIf { it.isNotBlank() }
+                    if (j.isNull("domain")) null else j.optString("domain").takeIf { it.isNotBlank() }
                 }
+                if (res.isSuccess) return@withContext res.getOrThrow()
+                if (isNonRetryableClientError(res.exceptionOrNull())) break
             }
             null
         }
@@ -584,11 +632,13 @@ class VigilApiClient {
         withContext(Dispatchers.IO) {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
             for (proxy in candidateProxies(proxyBaseUrl)) {
-                runCatching {
+                val res = runCatching {
                     val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 3_000 else 8_000
                     val raw = httpGet("$proxy/api/v1/search?q=$encoded", timeoutMs = timeout)
-                    return@withContext parseProxyPools(JSONObject(raw).getJSONArray("pools"))
+                    parseProxyPools(JSONObject(raw).getJSONArray("pools"))
                 }
+                if (res.isSuccess) return@withContext res.getOrThrow()
+                if (isNonRetryableClientError(res.exceptionOrNull())) break
             }
             val raw = httpGet(
                 "$GECKOTERMINAL_PUBLIC/search/pools?query=$encoded&network=solana&include=base_token,dex",
@@ -612,19 +662,32 @@ class VigilApiClient {
 
         if (network != "devnet") {
             for (proxy in proxies) {
-                runCatching {
-                    val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 6_000 else 12_000
+                val attempt = runCatching {
+                    val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 6_000 else 15_000
                     val raw = httpGet("$proxy/api/v1/wallet/$encoded/xray?network=$network", timeoutMs = timeout)
-                    val parsed = parseWalletXrayResponse(JSONObject(raw), cleanAddr, network)
-                    if (parsed.holdings.isNotEmpty() || parsed.solBalance > 0.0) return@withContext parsed
+                    parseWalletXrayResponse(JSONObject(raw), cleanAddr, network)
                 }
+                if (attempt.isSuccess) {
+                    return@withContext attempt.getOrThrow()
+                }
+                if (isNonRetryableClientError(attempt.exceptionOrNull())) break
             }
         }
 
         val rpc = SolanaRpcClient()
         val rpcUrl = if (network == "devnet") SolanaRpcClient.DEVNET_RPC else SolanaRpcClient.MAINNET_RPC
-        val solBal = runCatching { rpc.getSolBalance(cleanAddr, rpcUrl) }.getOrDefault(0.0)
-        val rawSplBalances = runCatching { rpc.getSplTokenBalances(cleanAddr, rpcUrl) }.getOrDefault(emptyMap())
+        val solRes = runCatching { rpc.getSolBalance(cleanAddr, rpcUrl) }
+        val splRes = runCatching { rpc.getSplTokenBalances(cleanAddr, rpcUrl) }
+        // CRITICAL: Never fabricate a fake $0.00 / 0-token wallet when RPC fails!
+        if (solRes.isFailure || splRes.isFailure) {
+            val cause = solRes.exceptionOrNull() ?: splRes.exceptionOrNull()
+            throw IllegalStateException(
+                cause?.message?.takeIf { it.isNotBlank() } ?: "Could not load wallet holdings right now",
+                cause,
+            )
+        }
+        val solBal = solRes.getOrThrow()
+        val rawSplBalances = splRes.getOrThrow()
         val mirrorMap = linkedMapOf<String, String>()
         if (network == "devnet" && rawSplBalances.isNotEmpty()) {
             runCatching {
@@ -860,6 +923,7 @@ class VigilApiClient {
             }
             if (res.isSuccess) return@withContext res.getOrThrow()
             lastError = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastError)) break
         }
         throw lastError ?: IllegalStateException("Could not load wallet history")
     }
@@ -1035,6 +1099,7 @@ class VigilApiClient {
             }
             if (res.isSuccess) return res.getOrThrow()
             lastError = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastError)) break
         }
         throw lastError ?: IllegalStateException("Could not load watched wallet activity")
     }
@@ -1046,8 +1111,9 @@ class VigilApiClient {
     ): TokenAuditResult = withContext(Dispatchers.IO) {
         val cleanAddr = tokenAddress.trim()
         val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
+        var lastProxyErr: Throwable? = null
         for (proxy in candidateProxies(proxyBaseUrl)) {
-            runCatching {
+            val res = runCatching {
                 val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 6_000 else 12_000
                 val raw = httpGet(
                     "$proxy/api/v1/token/$encoded?tf=${timeframe.apiValue}",
@@ -1056,7 +1122,7 @@ class VigilApiClient {
                 val j = JSONObject(raw)
                 val pts = parseOhlcvPoints(j.optJSONArray("ohlcvPoints"))
                 val closeList = parseDoubleList(j.optJSONArray("ohlcvClose"))
-                return@withContext TokenAuditResult(
+                TokenAuditResult(
                     tokenAddress = j.optString("tokenAddress", cleanAddr),
                     symbol = j.optString("symbol", "TOKEN"),
                     name = j.optString("name", cleanAddr),
@@ -1094,6 +1160,15 @@ class VigilApiClient {
                     impersonatorOf = parseImpersonatorComparison(j.optJSONObject("impersonatorOf")),
                     attribution = j.optString("attribution", ATTRIBUTION),
                 )
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastProxyErr = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastProxyErr)) {
+                // On definitive 404 (not an active token pool — e.g. wallet address), fail fast without retrying legacy worker or public GeckoTerminal
+                if (lastProxyErr is ProxyHttpStatusException && lastProxyErr.statusCode == 404) {
+                    throw lastProxyErr
+                }
+                break
             }
         }
 
@@ -1544,6 +1619,7 @@ class VigilApiClient {
                 )
             } catch (err: Throwable) {
                 lastError = err
+                if (isNonRetryableClientError(err)) break
             }
         }
         throw lastError ?: IllegalStateException("Could not load CoinGecko news")
@@ -1827,6 +1903,196 @@ class VigilApiClient {
         else -> RiskLevel.LOW
     }
 
+    // ---- Jupiter Trigger On-Chain Limit Orders (Mainnet) ----
+
+    suspend fun fetchLimitOrders(
+        proxyBaseUrl: String,
+        userAddress: String,
+        status: String = "active",
+    ): List<OnChainLimitOrder> = withContext(Dispatchers.IO) {
+        val cleanAddr = userAddress.trim()
+        val encoded = URLEncoder.encode(cleanAddr, "UTF-8")
+        val safeStatus = if (status.equals("history", ignoreCase = true)) "history" else "active"
+        var lastError: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            val res = runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 4_000 else 12_000
+                val raw = httpGet("$proxy/api/v1/limit/orders?user=$encoded&status=$safeStatus", timeoutMs = timeout)
+                val root = JSONObject(raw)
+                val arr = root.optJSONArray("orders") ?: JSONArray()
+                val out = ArrayList<OnChainLimitOrder>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val orderKey = o.optString("orderKey").trim()
+                    val inputMint = o.optString("inputMint").trim()
+                    val outputMint = o.optString("outputMint").trim()
+                    if (orderKey.isBlank() || inputMint.isBlank() || outputMint.isBlank()) continue
+                    out += OnChainLimitOrder(
+                        orderKey = orderKey,
+                        status = o.optString("status", "Open"),
+                        inputMint = inputMint,
+                        inputSymbol = o.optString("inputSymbol", inputMint.take(4)),
+                        inputImageUrl = cleanImageUrl(o.optString("inputImageUrl")),
+                        inputDecimals = o.optInt("inputDecimals", 6),
+                        makingAmountRaw = o.optString("makingAmountRaw", "0"),
+                        makingAmountUi = o.optDouble("makingAmountUi", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        remainingMakingAmountUi = o.optDouble("remainingMakingAmountUi", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        inputPriceUsd = o.optDouble("inputPriceUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        outputMint = outputMint,
+                        outputSymbol = o.optString("outputSymbol", outputMint.take(4)),
+                        outputImageUrl = cleanImageUrl(o.optString("outputImageUrl")),
+                        outputDecimals = o.optInt("outputDecimals", 6),
+                        takingAmountRaw = o.optString("takingAmountRaw", "0"),
+                        takingAmountUi = o.optDouble("takingAmountUi", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        remainingTakingAmountUi = o.optDouble("remainingTakingAmountUi", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        outputPriceUsd = o.optDouble("outputPriceUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        filledPct = o.optDouble("filledPct", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        triggerRateOutputPerInput = o.optDouble("triggerRateOutputPerInput", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        liveRateOutputPerInput = if (o.isNull("liveRateOutputPerInput")) null else o.optDouble("liveRateOutputPerInput").takeIf { it.isFinite() },
+                        distancePct = if (o.isNull("distancePct")) null else o.optDouble("distancePct").takeIf { it.isFinite() },
+                        createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+                        expiredAtMs = if (o.isNull("expiredAtMs")) null else o.optLong("expiredAtMs").takeIf { it > 0L },
+                        openTx = if (o.isNull("openTx")) null else o.optString("openTx").takeIf { it.isNotBlank() },
+                        closeTx = if (o.isNull("closeTx")) null else o.optString("closeTx").takeIf { it.isNotBlank() },
+                    )
+                }
+                out
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastError = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastError)) break
+        }
+        throw IllegalStateException(
+            extractFriendlyJsonError(lastError?.message) ?: "Could not load on-chain limit orders",
+            lastError,
+        )
+    }
+
+    suspend fun createLimitOrderTx(
+        proxyBaseUrl: String,
+        inputMint: String,
+        outputMint: String,
+        maker: String,
+        makingAmountRaw: String,
+        takingAmountRaw: String,
+        expiredAtSec: Long?,
+    ): LimitOrderBuildTxResult = withContext(Dispatchers.IO) {
+        val bodyObj = JSONObject()
+            .put("inputMint", inputMint.trim())
+            .put("outputMint", outputMint.trim())
+            .put("maker", maker.trim())
+            .put("makingAmount", makingAmountRaw.trim())
+            .put("takingAmount", takingAmountRaw.trim())
+        if (expiredAtSec != null && expiredAtSec > 0L) {
+            bodyObj.put("expiredAt", expiredAtSec.toString())
+        }
+        val payload = bodyObj.toString()
+        var lastError: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            val res = runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 5_000 else 15_000
+                val raw = httpPost("$proxy/api/v1/limit/create", payload, timeoutMs = timeout)
+                val j = JSONObject(raw)
+                val tx = j.optString("transaction").trim()
+                if (tx.isBlank()) throw IllegalStateException(j.optString("error").ifBlank { "Missing limit order transaction" })
+                LimitOrderBuildTxResult(
+                    requestId = j.optString("requestId").trim(),
+                    orderKey = if (j.isNull("order")) null else j.optString("order").trim().takeIf { it.isNotBlank() },
+                    transactionBase64 = tx,
+                )
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            val err = res.exceptionOrNull()
+            if (isNonRetryableClientError(err)) {
+                throw IllegalStateException(extractFriendlyJsonError(err?.message) ?: "Invalid limit order parameters", err)
+            }
+            lastError = err
+        }
+        throw IllegalStateException(
+            extractFriendlyJsonError(lastError?.message) ?: "Could not build limit order transaction",
+            lastError,
+        )
+    }
+
+    suspend fun cancelLimitOrderTx(
+        proxyBaseUrl: String,
+        maker: String,
+        orderKey: String,
+    ): LimitOrderBuildTxResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("maker", maker.trim())
+            .put("order", orderKey.trim())
+            .toString()
+        var lastError: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            val res = runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 5_000 else 15_000
+                val raw = httpPost("$proxy/api/v1/limit/cancel", payload, timeoutMs = timeout)
+                val j = JSONObject(raw)
+                val tx = j.optString("transaction").trim()
+                if (tx.isBlank()) throw IllegalStateException(j.optString("error").ifBlank { "Missing cancel transaction" })
+                LimitOrderBuildTxResult(
+                    requestId = j.optString("requestId").trim(),
+                    orderKey = orderKey.trim(),
+                    transactionBase64 = tx,
+                )
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            val err = res.exceptionOrNull()
+            if (isNonRetryableClientError(err)) {
+                throw IllegalStateException(extractFriendlyJsonError(err?.message) ?: "Order can no longer be cancelled", err)
+            }
+            lastError = err
+        }
+        throw IllegalStateException(
+            extractFriendlyJsonError(lastError?.message) ?: "Could not build cancel transaction",
+            lastError,
+        )
+    }
+
+    suspend fun executeLimitOrderTx(
+        proxyBaseUrl: String,
+        signedTxBase64: String,
+        requestId: String,
+    ): LimitOrderExecuteResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("signedTransaction", signedTxBase64.trim())
+            .put("requestId", requestId.trim())
+            .toString()
+        var lastError: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            val res = runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 6_000 else 16_000
+                val raw = httpPost("$proxy/api/v1/limit/execute", payload, timeoutMs = timeout)
+                val j = JSONObject(raw)
+                LimitOrderExecuteResult(
+                    signature = if (j.isNull("signature")) null else j.optString("signature").trim().takeIf { it.isNotBlank() },
+                    status = j.optString("status", "Success"),
+                    error = if (j.isNull("error")) null else j.optString("error").trim().takeIf { it.isNotBlank() },
+                )
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastError = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastError)) break
+        }
+        throw IllegalStateException(
+            extractFriendlyJsonError(lastError?.message) ?: "Could not execute limit order transaction",
+            lastError,
+        )
+    }
+
+    private fun extractFriendlyJsonError(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val jsonStart = raw.indexOf('{')
+        if (jsonStart >= 0) {
+            runCatching {
+                val err = JSONObject(raw.substring(jsonStart)).optString("error").trim()
+                if (err.isNotBlank()) return err
+            }
+        }
+        return raw.trim().takeIf { it.isNotBlank() }
+    }
+
     private fun httpPost(urlString: String, jsonBody: String, timeoutMs: Int): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -1845,7 +2111,7 @@ class VigilApiClient {
                 BufferedReader(InputStreamReader(it)).use { br -> br.readText() }
             }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code: ${body.take(160)}")
+                throw ProxyHttpStatusException(code, body)
             }
             body
         } finally {
@@ -1868,7 +2134,7 @@ class VigilApiClient {
                 BufferedReader(InputStreamReader(it)).use { br -> br.readText() }
             }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code: ${body.take(160)}")
+                throw ProxyHttpStatusException(code, body)
             }
             body
         } finally {

@@ -52,18 +52,27 @@ const CANONICAL_SAFE_BASE_MINTS = new Set<string>([
 const BASE58_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const ATTRIBUTION = "Market data by CoinGecko and GeckoTerminal";
 
-// Short 60s in-memory cache for Jupiter 0.1 SOL round-trip simulations on watched buys
+// Short 60s bounded in-memory cache for Jupiter 0.1 SOL round-trip simulations on watched buys
+const MAX_ROUNDTRIP_CACHE = 200;
 const roundTripCache = new Map<string, { expiresAt: number; sim: RoundTripSimResult }>();
 
 async function getCachedRoundTrip(mint: string): Promise<RoundTripSimResult | null> {
   const now = Date.now();
   const hit = roundTripCache.get(mint);
   if (hit && hit.expiresAt > now) {
+    roundTripCache.delete(mint);
+    roundTripCache.set(mint, hit);
     return hit.sim;
   }
   try {
     const sim = await simulateRoundTrip(mint, 0.1);
+    if (roundTripCache.has(mint)) roundTripCache.delete(mint);
     roundTripCache.set(mint, { expiresAt: now + 60_000, sim });
+    while (roundTripCache.size > MAX_ROUNDTRIP_CACHE) {
+      const oldest = roundTripCache.keys().next().value;
+      if (oldest === undefined) break;
+      roundTripCache.delete(oldest);
+    }
     return sim;
   } catch {
     return null;
@@ -519,7 +528,7 @@ export async function fetchWalletWatchFeed(params: {
       const jupLiq = jupV2Map.get(mint)?.jupLiquidityUsd ?? 0;
       return cgLiq < 10_000 && jupLiq < 10_000;
     })
-    .slice(0, 8);
+    .slice(0, 6);
   const dexSnapPairs =
     missingLiqMints.length > 0
       ? await Promise.all(

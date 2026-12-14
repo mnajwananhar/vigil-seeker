@@ -689,9 +689,10 @@ fun VigilConfirmDialog(
                 Button(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f)),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.Danger,
-                        contentColor = Color.White,
+                        containerColor = VigilPalette.DangerSurface,
+                        contentColor = VigilPalette.Danger,
                     ),
                 ) {
                     Text(cancelLabel, fontWeight = FontWeight.Bold)
@@ -700,9 +701,10 @@ fun VigilConfirmDialog(
                 Button(
                     onClick = onConfirm,
                     shape = RoundedCornerShape(12.dp),
+                    border = if (destructive) BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f)) else null,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (destructive) VigilPalette.Danger else VigilPalette.ActionPrimary,
-                        contentColor = if (destructive) Color.White else VigilPalette.OnActionPrimary,
+                        containerColor = if (destructive) VigilPalette.DangerSurface else VigilPalette.ActionPrimary,
+                        contentColor = if (destructive) VigilPalette.Danger else VigilPalette.OnActionPrimary,
                     ),
                 ) {
                     Text(confirmLabel, fontWeight = FontWeight.Bold)

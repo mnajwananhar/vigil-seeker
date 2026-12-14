@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.VigilViewModel
@@ -294,13 +298,19 @@ fun SplitBillExperience(
         onDispose { onActiveSolanaPayUriChanged(null) }
     }
 
-    // Immediate + Continuous Dual-Layer On-Chain Auto-Detection (Solana Pay reference + direct SOL/USDC transfer)
-    LaunchedEffect(trackerSession?.id, trackerSession?.paidCount, state.solanaCluster) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestFocusedRef by rememberUpdatedState(focusedParticipant?.referencePubkey)
+    val latestCheckPayments by rememberUpdatedState(onCheckPaymentsNow)
+
+    // Immediate + Continuous Dual-Layer On-Chain Auto-Detection (lifecycle-gated so backgrounded app never polls RPC)
+    LaunchedEffect(trackerSession?.id, trackerSession?.isFullySettled, state.solanaCluster, state.isAppLocked, lifecycleOwner) {
         val session = trackerSession ?: return@LaunchedEffect
-        if (session.isFullySettled) return@LaunchedEffect
-        while (isActive) {
-            onCheckPaymentsNow(session.id, focusedParticipant?.referencePubkey)
-            delay(5_000L)
+        if (session.isFullySettled || state.isAppLocked) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                latestCheckPayments(session.id, latestFocusedRef)
+                delay(5_000L)
+            }
         }
     }
 
@@ -463,7 +473,7 @@ fun SplitBillExperience(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    VigilSectionOverline(text = "Step 1 of 2  Bill total")
+                    VigilSectionOverline(text = "Step 1 of 2, Bill total")
                     if (relevantSessions.isNotEmpty()) {
                         Surface(
                             onClick = {
@@ -736,7 +746,7 @@ fun SplitBillExperience(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    VigilSectionOverline(text = "Step 2 of 2  People and shares")
+                    VigilSectionOverline(text = "Step 2 of 2, People and shares")
                     Surface(
                         onClick = {
                             HapticEngine.pulseTick(ctx)
@@ -1019,8 +1029,12 @@ fun SplitBillExperience(
                                 color = textColor,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             if (remCmp != 0) {
+                                Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "Reset equal",
                                     color = VigilPalette.InkPrimary,
@@ -1101,13 +1115,27 @@ fun SplitBillExperience(
                                                 fontSize = 14.sp,
                                             ),
                                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                                            decorationBox = { inner ->
+                                                Box(modifier = Modifier.fillMaxWidth()) {
+                                                    if (nameVal.isEmpty()) {
+                                                        Text(
+                                                            text = "Friend ${if (includeHostShare) idx else idx + 1}",
+                                                            color = VigilPalette.InkMuted,
+                                                            fontSize = 14.sp,
+                                                        )
+                                                    }
+                                                    inner()
+                                                }
+                                            },
                                             modifier = Modifier.fillMaxWidth(),
                                         )
-                                        Text(
-                                            text = "${PriceFormatter.formatTokenQty(shareToken)} $unitSym",
-                                            color = VigilPalette.InkMuted,
-                                            fontSize = 11.5.sp,
-                                        )
+                                        if (splitMode == SplitBillMode.CUSTOM) {
+                                            Text(
+                                                text = "${PriceFormatter.formatTokenQty(shareToken)} $unitSym",
+                                                color = VigilPalette.InkMuted,
+                                                fontSize = 11.5.sp,
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1290,14 +1318,17 @@ fun SplitBillExperience(
         SplitStage.TRACKER -> {
             val session = trackerSession
             if (session == null) {
-                stage = if (relevantSessions.isNotEmpty()) SplitStage.SAVED_LIST else SplitStage.STEP_AMOUNT
+                LaunchedEffect(relevantSessions.isNotEmpty()) {
+                    stage = if (relevantSessions.isNotEmpty()) SplitStage.SAVED_LIST else SplitStage.STEP_AMOUNT
+                }
                 return
             }
 
             var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
-            LaunchedEffect(focusedSolanaPayUri) {
+            val qrImageBitmap = remember(qrBitmap) { qrBitmap?.asImageBitmap() }
+            LaunchedEffect(focusedSolanaPayUri, session.isFullySettled) {
                 val uri = focusedSolanaPayUri
-                qrBitmap = if (uri.isNullOrBlank()) null else withContext(Dispatchers.Default) {
+                qrBitmap = if (session.isFullySettled || uri.isNullOrBlank()) null else withContext(Dispatchers.Default) {
                     QrCodeGenerator.generateBitmap(uri, sizePx = 640)
                 }
             }
@@ -1480,11 +1511,11 @@ fun SplitBillExperience(
                 }
 
                 if (session.isFullySettled) {
-                    // Settled Celebration Card
+                    // Settled Celebration Card (matches VIGIL Warm Matte Carbon receipt language)
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = VigilPalette.SurfaceLow,
-                        border = BorderStroke(1.dp, VigilPalette.Safe.copy(alpha = 0.5f)),
+                        border = BorderStroke(0.75.dp, VigilPalette.Hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -1495,13 +1526,38 @@ fun SplitBillExperience(
                             VexMascot(mood = VexMood.SAFE, size = 84.dp)
                             Text(
                                 text = "Everyone has paid",
-                                color = VigilPalette.Safe,
+                                color = VigilPalette.InkPrimary,
                                 fontFamily = VigilFonts.Display,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 22.sp,
+                                letterSpacing = (-0.5).sp,
                             )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = VigilPalette.SafeSurface,
+                                border = BorderStroke(0.75.dp, VigilPalette.Safe.copy(alpha = 0.28f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_v_check),
+                                        contentDescription = null,
+                                        tint = VigilPalette.Safe,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = "All ${session.totalCollectableCount} shares settled",
+                                        color = VigilPalette.Safe,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
                             Text(
-                                text = "All ${session.totalCollectableCount} friend shares for ${session.title} are settled.",
+                                text = "${session.title} is complete.",
                                 color = VigilPalette.InkSecondary,
                                 fontSize = 13.sp,
                                 textAlign = TextAlign.Center,
@@ -1513,14 +1569,14 @@ fun SplitBillExperience(
                                     onSelectSession(null)
                                     stage = SplitStage.STEP_AMOUNT
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = VigilPalette.Volt,
                                     contentColor = VigilPalette.OnVolt,
                                 ),
-                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                                modifier = Modifier.fillMaxWidth().height(50.dp),
                             ) {
-                                Text("Start new split bill", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("Start new split bill", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
                             }
                         }
                     }
@@ -1556,9 +1612,9 @@ fun SplitBillExperience(
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                             )
-                            if (qrBitmap != null) {
+                            if (qrImageBitmap != null) {
                                 Image(
-                                    bitmap = qrBitmap!!.asImageBitmap(),
+                                    bitmap = qrImageBitmap,
                                     contentDescription = "Solana Pay QR for ${focusedParticipant.label}",
                                     modifier = Modifier.size(204.dp).padding(vertical = 4.dp),
                                 )

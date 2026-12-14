@@ -233,6 +233,7 @@ data class SolanaPayDraft(
     val memo: String = "",
     val splTokenMint: String? = null,
     val referencePubkey: String? = null,
+    val cluster: String? = null,
 )
 
 @Immutable
@@ -645,6 +646,19 @@ data class WalletHistoryPage(
 )
 
 @Immutable
+data class ReceivedPaymentNotice(
+    val signatureBase58: String,
+    val referencePubkey: String?,
+    val assetSymbol: String,
+    val amount: Double,
+    val senderLabel: String,
+    val memo: String?,
+    val explorerUrl: String,
+    val cluster: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+)
+
+@Immutable
 data class SgtVerification(
     val address: String,
     val hasOnChainSgt: Boolean,
@@ -717,6 +731,8 @@ data class ExitPlan(
     val lastObservedPriceUsd: Double = 0.0,
     val lastObservedLiquidityUsd: Double = 0.0,
     val createdAtMs: Long = System.currentTimeMillis(),
+    val cluster: String = "mainnet",
+    val walletAddress: String = "",
 ) {
     val isTriggered: Boolean
         get() = triggeredKind != null
@@ -1042,6 +1058,7 @@ enum class VigilSubScreen {
     PIN_SETUP,
     WIDGET_CONFIG,
     WATCHED_WALLETS,
+    WATCHED_WALLET_DETAIL,
     ADD_WATCHED_WALLET,
     SET_ALERT,
     SET_EXIT_PLAN,

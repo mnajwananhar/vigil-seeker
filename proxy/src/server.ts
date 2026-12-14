@@ -17,10 +17,18 @@ import {
   requestDevnetSolFaucet,
 } from "./devnetDex.js";
 import { buildJupiterSwapTx, fetchJupiterQuote } from "./jupiter.js";
+import {
+  LimitOrderValidationError,
+  cancelJupiterLimitOrder,
+  createJupiterLimitOrder,
+  executeJupiterLimitOrderTx,
+  fetchJupiterLimitOrders,
+} from "./jupiterTrigger.js";
 import { assessPoolRisk } from "./riskEngine.js";
 import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
 import {
   SGT_GROUP_ADDRESS,
+  relaySolanaJsonRpc,
   scanWalletPortfolioXray,
   verifySeekerGenesisToken,
 } from "./solanaRpc.js";
@@ -347,6 +355,69 @@ app.get("/api/v1/wallet/:address/xray", async (req, res) => {
   } catch (err) {
     res.status(502).json({
       error: "Failed to scan Solana wallet portfolio",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+app.get("/api/v1/limit/orders", async (req, res) => {
+  const user = String(req.query.user ?? "").trim();
+  const status = String(req.query.status ?? "active").toLowerCase() === "history" ? "history" : "active";
+  try {
+    res.json(await fetchJupiterLimitOrders(user, status));
+  } catch (err) {
+    if (err instanceof LimitOrderValidationError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    res.status(502).json({ error: "Failed to load limit orders", detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post("/api/v1/limit/create", async (req, res) => {
+  try {
+    res.json(await createJupiterLimitOrder(req.body ?? {}));
+  } catch (err) {
+    if (err instanceof LimitOrderValidationError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    res.status(502).json({ error: "Failed to create limit order", detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post("/api/v1/limit/cancel", async (req, res) => {
+  try {
+    res.json(await cancelJupiterLimitOrder(req.body ?? {}));
+  } catch (err) {
+    if (err instanceof LimitOrderValidationError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    res.status(502).json({ error: "Failed to cancel limit order", detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post("/api/v1/limit/execute", async (req, res) => {
+  try {
+    res.json(await executeJupiterLimitOrderTx(req.body ?? {}));
+  } catch (err) {
+    if (err instanceof LimitOrderValidationError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    res.status(502).json({ error: "Failed to execute limit order tx", detail: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post("/api/v1/rpc", async (req, res) => {
+  const network = req.query.network === "devnet" ? "devnet" : "mainnet";
+  try {
+    const relayed = await relaySolanaJsonRpc(network, req.body);
+    res.status(relayed.status).type("application/json").send(relayed.body);
+  } catch (err) {
+    res.status(502).json({
+      error: "Failed to relay Solana JSON-RPC",
       detail: err instanceof Error ? err.message : String(err),
     });
   }

@@ -3,6 +3,7 @@ package com.vigilseeker.app.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,8 +47,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.DisplayCurrency
@@ -124,7 +127,7 @@ fun WalletCleanupSheet(
                 ),
                 selectedIndex = activeTab,
                 onSelect = onSelectSection,
-                scrollable = false,
+                scrollable = true,
                 spacing = 16.dp,
             )
 
@@ -135,16 +138,39 @@ fun WalletCleanupSheet(
                 }
 
                 state.cleanupError != null && report == null -> {
-                    CleanupErrorCard(
-                        message = state.cleanupError,
-                        onRetry = {
-                            HapticEngine.pulseTick(ctx)
-                            onRescan()
+                    var pullRefreshing by remember { mutableStateOf(false) }
+                    LaunchedEffect(state.isScanningCleanup) {
+                        if (!state.isScanningCleanup) pullRefreshing = false
+                    }
+                    PullToRefreshBox(
+                        isRefreshing = pullRefreshing && state.isScanningCleanup,
+                        onRefresh = {
+                            if (!state.txInFlight) {
+                                pullRefreshing = true
+                                onRescan()
+                            }
                         },
-                    )
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            CleanupErrorCard(message = state.cleanupError)
+                        }
+                    }
                 }
 
-                report != null -> {
+                report == null -> {
+                    CleanupLoadingSkeleton()
+                }
+
+                else -> {
                     var pullRefreshing by remember { mutableStateOf(false) }
                     LaunchedEffect(state.isScanningCleanup) {
                         if (!state.isScanningCleanup) pullRefreshing = false
@@ -305,9 +331,14 @@ fun WalletCleanupSheet(
                                     .fillMaxWidth()
                                     .height(52.dp),
                                 shape = RoundedCornerShape(VigilRadius.md),
+                                border = if (selectedCount > 0 && !state.txInFlight) {
+                                    BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f))
+                                } else {
+                                    null
+                                },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = VigilPalette.Danger,
-                                    contentColor = VigilPalette.InkPrimary,
+                                    containerColor = VigilPalette.DangerSurface,
+                                    contentColor = VigilPalette.Danger,
                                     disabledContainerColor = VigilPalette.SurfaceMid,
                                     disabledContentColor = VigilPalette.InkMuted,
                                 ),
@@ -316,7 +347,7 @@ fun WalletCleanupSheet(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(VigilSpacing.md),
                                         strokeWidth = 2.dp,
-                                        color = VigilPalette.InkPrimary,
+                                        color = VigilPalette.Danger,
                                     )
                                     Spacer(Modifier.width(VigilSpacing.xs))
                                     Text(
@@ -347,9 +378,14 @@ fun WalletCleanupSheet(
                                     .fillMaxWidth()
                                     .height(52.dp),
                                 shape = RoundedCornerShape(VigilRadius.md),
+                                border = if (!state.txInFlight) {
+                                    BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f))
+                                } else {
+                                    null
+                                },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = VigilPalette.Danger,
-                                    contentColor = VigilPalette.InkPrimary,
+                                    containerColor = VigilPalette.DangerSurface,
+                                    contentColor = VigilPalette.Danger,
                                     disabledContainerColor = VigilPalette.SurfaceMid,
                                     disabledContentColor = VigilPalette.InkMuted,
                                 ),
@@ -358,7 +394,7 @@ fun WalletCleanupSheet(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(VigilSpacing.md),
                                         strokeWidth = 2.dp,
-                                        color = VigilPalette.InkPrimary,
+                                        color = VigilPalette.Danger,
                                     )
                                     Spacer(Modifier.width(VigilSpacing.xs))
                                     Text(
@@ -522,8 +558,14 @@ private fun EmptyAccountsTabContent(
                     )
                 }
             }
+            val summaryText = if (hasEmpty) {
+                val avgSol = totalSol / report.emptyAccounts.size.coerceAtLeast(1)
+                "Zero-balance token accounts lock ~${String.format(Locale.US, "%.5f", avgSol)} SOL each as a Solana rent deposit. Closing them is 100% lossless and returns the full deposit to your wallet."
+            } else {
+                "Zero-balance token accounts lock a refundable Solana rent deposit. Closing them is 100% lossless and returns the full deposit to your wallet."
+            }
             Text(
-                text = "Zero-balance token accounts lock ~0.00204 SOL each as a Solana rent deposit. Closing them is 100% lossless and returns the full deposit to your wallet.",
+                text = summaryText,
                 color = VigilPalette.InkSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -539,31 +581,24 @@ private fun EmptyAccountsTabContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(VigilSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_risk_verified),
-                        contentDescription = null,
-                        tint = VigilPalette.Safe,
-                        modifier = Modifier.size(VigilSpacing.md),
-                    )
-                    Text(
-                        text = "No empty token accounts",
-                        color = VigilPalette.InkPrimary,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                VexMascot(mood = VexMood.SAFE, size = 84.dp)
                 Text(
-                    text = "All open token accounts in this wallet currently hold a balance. After you sell 100% of a token, come back here to close its empty account and recover ~0.00204 SOL.",
+                    text = "No empty token accounts",
+                    color = VigilPalette.InkPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "All open token accounts in this wallet currently hold a balance. After you sell 100% of a token, come back here to close its empty account and recover its locked SOL rent deposit.",
                     color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
@@ -694,7 +729,7 @@ private fun BurnDustTabContent(
                 )
             }
             Text(
-                text = "Opt-in only. Burning permanently destroys selected balances under $1 and closes each account to recover ~0.00204 SOL. SOL, USDC, USDT, and staked SOL are always protected.",
+                text = "Opt-in only. Burning permanently destroys selected balances under $1 and closes each account to recover its locked SOL rent deposit. SOL, USDC, USDT, and staked SOL are always protected.",
                 color = VigilPalette.InkSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -723,31 +758,24 @@ private fun BurnDustTabContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(VigilSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_risk_verified),
-                        contentDescription = null,
-                        tint = VigilPalette.Safe,
-                        modifier = Modifier.size(VigilSpacing.md),
-                    )
-                    Text(
-                        text = "No dust accounts under $1",
-                        color = VigilPalette.InkPrimary,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                VexMascot(mood = VexMood.SAFE, size = 84.dp)
+                Text(
+                    text = "No dust accounts under $1",
+                    color = VigilPalette.InkPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
                 Text(
                     text = "Your wallet has no leftover low-value dust or spam token accounts eligible for burn and rent recovery.",
                     color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
@@ -1118,31 +1146,24 @@ private fun ApprovalsTabContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(VigilSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(VigilSpacing.xs),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_risk_verified),
-                        contentDescription = null,
-                        tint = VigilPalette.Safe,
-                        modifier = Modifier.size(VigilSpacing.md),
-                    )
-                    Text(
-                        text = "No active token approvals",
-                        color = VigilPalette.InkPrimary,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                VexMascot(mood = VexMood.SAFE, size = 84.dp)
+                Text(
+                    text = "No active token approvals",
+                    color = VigilPalette.InkPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
                 Text(
                     text = "No third-party contracts or external wallets currently hold delegate transfer permission over your SPL or Token-2022 accounts.",
                     color = VigilPalette.InkSecondary,
                     style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
@@ -1343,46 +1364,31 @@ private fun CleanupLoadingSkeleton() {
 @Composable
 private fun CleanupErrorCard(
     message: String,
-    onRetry: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(VigilRadius.md),
-        color = VigilPalette.SurfaceLow,
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(VigilSpacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = message,
-                color = VigilPalette.InkSecondary,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(VigilSpacing.sm))
-            Surface(
-                onClick = onRetry,
-                shape = RoundedCornerShape(VigilRadius.sm),
-                color = VigilPalette.Volt,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = VigilSpacing.md),
-                ) {
-                    Text(
-                        text = "Retry",
-                        color = VigilPalette.OnVolt,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-        }
+        VexMascot(mood = VexMood.OFFLINE, size = 92.dp)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Token accounts unavailable",
+            color = VigilPalette.InkPrimary,
+            fontFamily = VigilFonts.Display,
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = message.takeIf { it.isNotBlank() && !it.contains("Unable to resolve host", ignoreCase = true) }
+                ?: "Check your connection or pull down to refresh.",
+            color = VigilPalette.InkSecondary,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

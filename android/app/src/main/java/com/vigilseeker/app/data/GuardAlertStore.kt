@@ -13,6 +13,10 @@ import org.json.JSONObject
  */
 class GuardAlertStore(context: Context) {
 
+    companion object {
+        private val TRANSFER_NOTIF_LOCK = Any()
+    }
+
     private val prefs = context.getSharedPreferences("vigil_seeker_prefs", Context.MODE_PRIVATE)
 
     fun loadProxyUrl(): String {
@@ -87,6 +91,7 @@ class GuardAlertStore(context: Context) {
             .putBoolean("wallet_explicitly_disconnected_v1", true)
             .remove("own_wallet_guard_cursors_v1")
             .remove("cached_wallet_widget_snapshot_v1")
+            .remove("notified_transfers_v1")
             .commit()
         clearClusterAuthCache(context, "mainnet")
         clearClusterAuthCache(context, "devnet")
@@ -141,6 +146,61 @@ class GuardAlertStore(context: Context) {
         prefs.edit().putString("own_wallet_guard_cursors_v1", root.toString()).apply()
     }
 
+    /**
+     * Atomically records `(walletAddress, direction, signature)` as notified and returns `true`
+     * ONLY the first time it is claimed across live Standard QR polling, Split Bill polling,
+     * foreground wallet history sync, and background WorkManager monitoring.
+     */
+    fun tryClaimTransferNotification(
+        walletAddress: String,
+        direction: String,
+        signature: String,
+    ): Boolean {
+        val cleanAddr = walletAddress.trim()
+        val cleanDir = direction.trim().uppercase()
+        val cleanSig = signature.trim()
+        if (cleanAddr.length !in 32..44 || cleanDir.isEmpty() || cleanSig.length < 32) return false
+        val key = "$cleanAddr|$cleanDir|$cleanSig"
+        synchronized(TRANSFER_NOTIF_LOCK) {
+            val existing = loadNotifiedTransferKeysInternal()
+            if (key in existing) return false
+            existing.add(key)
+            val capped = if (existing.size > 160) {
+                existing.toList().takeLast(160)
+            } else {
+                existing.toList()
+            }
+            val arr = JSONArray()
+            capped.forEach { arr.put(it) }
+            prefs.edit().putString("notified_transfers_v1", arr.toString()).commit()
+            return true
+        }
+    }
+
+    fun hasNotifiedTransfer(
+        walletAddress: String,
+        direction: String,
+        signature: String,
+    ): Boolean {
+        val key = "${walletAddress.trim()}|${direction.trim().uppercase()}|${signature.trim()}"
+        synchronized(TRANSFER_NOTIF_LOCK) {
+            return key in loadNotifiedTransferKeysInternal()
+        }
+    }
+
+    private fun loadNotifiedTransferKeysInternal(): LinkedHashSet<String> {
+        val raw = prefs.getString("notified_transfers_v1", null) ?: return LinkedHashSet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val set = LinkedHashSet<String>(arr.length() + 4)
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "").trim()
+                if (item.isNotEmpty()) set.add(item)
+            }
+            set
+        }.getOrElse { LinkedHashSet() }
+    }
+
     fun loadExitPlans(): List<ExitPlan> {
         val raw = prefs.getString("exit_plans_json_v1", null) ?: return emptyList()
         return runCatching {
@@ -177,6 +237,8 @@ class GuardAlertStore(context: Context) {
                     lastObservedPriceUsd = o.optDouble("lastObservedPriceUsd", 0.0),
                     lastObservedLiquidityUsd = o.optDouble("lastObservedLiquidityUsd", 0.0),
                     createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+                    cluster = o.optString("cluster", "mainnet").takeIf { it == "devnet" } ?: "mainnet",
+                    walletAddress = o.optString("walletAddress", "").trim(),
                 )
             }
             list
@@ -208,7 +270,9 @@ class GuardAlertStore(context: Context) {
                     .put("triggeredAtMs", p.triggeredAtMs ?: JSONObject.NULL)
                     .put("lastObservedPriceUsd", p.lastObservedPriceUsd)
                     .put("lastObservedLiquidityUsd", p.lastObservedLiquidityUsd)
-                    .put("createdAtMs", p.createdAtMs),
+                    .put("createdAtMs", p.createdAtMs)
+                    .put("cluster", p.cluster)
+                    .put("walletAddress", p.walletAddress),
             )
         }
         prefs.edit().putString("exit_plans_json_v1", arr.toString()).apply()
@@ -948,7 +1012,10 @@ class GuardAlertStore(context: Context) {
 
     fun clearCachedMarketSnapshots() {
         prefs.edit()
+            .remove("cached_radar_json_v6")
+            .remove("cached_radar_json_v5")
             .remove("cached_radar_json")
+            .remove("cached_watch_events_v1")
             .remove("cached_wallet_watch_events_v1")
             .apply()
     }

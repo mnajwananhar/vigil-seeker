@@ -49,7 +49,127 @@ function getMainnetRpcs(): string[] {
 
 function getDevnetRpcs(): string[] {
   const custom = getEnv("SOLANA_RPC_URL")?.trim();
-  return [custom || "https://api.devnet.solana.com"];
+  const list: string[] = [];
+  // Prioritize Cloudflare-friendly full-method Devnet RPCs ahead of api.devnet.solana.com (which 403-blocks Worker IPs)
+  if (custom && !custom.includes("api.devnet.solana.com")) {
+    list.push(custom);
+  }
+  list.push("https://rpc.magicblock.app/devnet");
+  list.push("https://devnet.rpcpool.com");
+  list.push("https://solana-devnet.api.onfinality.io/public");
+  list.push("https://api.zan.top/solana-devnet");
+  list.push("https://api.devnet.solana.com");
+  return Array.from(new Set(list));
+}
+
+export const ALLOWED_RELAY_RPC_METHODS = new Set([
+  "sendTransaction",
+  "getLatestBlockhash",
+  "getBalance",
+  "getTokenAccountsByOwner",
+  "getSignaturesForAddress",
+  "getSignatureStatuses",
+  "getTransaction",
+  "getSlot",
+  "getAccountInfo",
+  "getMultipleAccounts",
+  "simulateTransaction",
+  "requestAirdrop",
+]);
+
+/**
+ * Strict allowlisted Solana JSON-RPC relay (supports single requests and batches up to 25).
+ * Solves mobile ISP/carrier DNS blocks on api.devnet.solana.com / api.mainnet-beta.solana.com
+ * by tunneling allowed wallet & transaction RPC calls over Cloudflare Edge.
+ */
+export async function relaySolanaJsonRpc(
+  network: "mainnet" | "devnet",
+  payload: unknown
+): Promise<{ status: number; body: string }> {
+  const items = Array.isArray(payload) ? payload : [payload];
+  if (items.length === 0 || items.length > 25) {
+    return {
+      status: 400,
+      body: JSON.stringify({ error: "Invalid JSON-RPC payload size (1..25 items allowed)" }),
+    };
+  }
+  for (const item of items) {
+    if (!item || typeof item !== "object" || typeof (item as { method?: unknown }).method !== "string") {
+      return {
+        status: 400,
+        body: JSON.stringify({ error: "Malformed JSON-RPC item" }),
+      };
+    }
+    const method = (item as { method: string }).method.trim();
+    if (!ALLOWED_RELAY_RPC_METHODS.has(method)) {
+      return {
+        status: 403,
+        body: JSON.stringify({ error: `RPC method not allowed: ${method}` }),
+      };
+    }
+  }
+
+  const rpcs = network === "mainnet" ? getMainnetRpcs() : getDevnetRpcs();
+  const serialized = JSON.stringify(payload);
+  let lastStatus = 502;
+  let lastBody = JSON.stringify({ error: "All upstream Solana RPC endpoints failed" });
+  // Bound total relay wall time (~8.5s) and per-RPC timeout (~4s) so dead RPCs never stall the Worker
+  const deadlineMs = Date.now() + 8_500;
+
+  for (const rpcUrl of rpcs) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs < 700) {
+        return { status: lastStatus, body: lastBody };
+      }
+      try {
+        const res = await fetch(rpcUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            "User-Agent": "VIGIL-Seeker-Proxy/7.1",
+          },
+          body: serialized,
+          signal: AbortSignal.timeout(Math.min(4_000, remainingMs)),
+        });
+        const text = await res.text();
+        if (res.status === 429 && attempt === 0 && deadlineMs - Date.now() > 1_200) {
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
+        if (res.ok && (text.trimStart().startsWith("{") || text.trimStart().startsWith("["))) {
+          const lower = text.toLowerCase();
+          const isProviderReject =
+            lower.includes("too many requests") ||
+            lower.includes("-32029") ||
+            lower.includes("-16401") ||
+            lower.includes("paid plans only") ||
+            lower.includes("upgrade to paid") ||
+            lower.includes("provider is blocked") ||
+            lower.includes("ip or provider is blocked") ||
+            lower.includes("must authenticate your request");
+          if (!isProviderReject) {
+            return { status: 200, body: text };
+          }
+          lastStatus = 429;
+          lastBody = text;
+          break;
+        }
+        lastStatus = res.status || 502;
+        lastBody = text || lastBody;
+        break;
+      } catch (err) {
+        lastStatus = 502;
+        lastBody = JSON.stringify({
+          error: "Upstream Solana RPC unreachable",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+        break;
+      }
+    }
+  }
+  return { status: lastStatus, body: lastBody };
 }
 
 async function rpcCall<T>(rpcUrls: string[], method: string, params: unknown[]): Promise<T> {
@@ -62,6 +182,7 @@ async function rpcCall<T>(rpcUrls: string[], method: string, params: unknown[]):
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
+            "User-Agent": "VIGIL-Seeker-Proxy/7.1",
           },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
           signal: AbortSignal.timeout(10_000),
@@ -167,6 +288,61 @@ export async function verifySeekerGenesisToken(
   };
 }
 
+async function fetchJupiterUltraBalances(
+  address: string
+): Promise<{ solBalance: number; splBalances: Map<string, number>; splDecimals: Map<string, number> } | null> {
+  const endpoints = [
+    `https://lite-api.jup.ag/ultra/v1/balances/${encodeURIComponent(address)}`,
+    `https://api.jup.ag/ultra/v1/balances/${encodeURIComponent(address)}`,
+  ];
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "VIGIL-Seeker-Proxy/7.1",
+        },
+        signal: AbortSignal.timeout(7_000),
+      });
+      if (!res.ok) continue;
+      const body = (await res.json()) as Record<
+        string,
+        { amount?: string; uiAmount?: number; isFrozen?: boolean }
+      >;
+      if (!body || typeof body !== "object" || Array.isArray(body)) continue;
+      let solBalance = 0;
+      const splBalances = new Map<string, number>();
+      const splDecimals = new Map<string, number>();
+      for (const [key, entry] of Object.entries(body)) {
+        if (!entry || typeof entry !== "object") continue;
+        const ui = Number(entry.uiAmount ?? 0);
+        const rawStr = typeof entry.amount === "string" ? entry.amount : "0";
+        if (!Number.isFinite(ui) || ui <= 0) continue;
+        if (key === "SOL" || key === NATIVE_SOL_MINT) {
+          solBalance += ui;
+          continue;
+        }
+        // Skip NFTs (raw amount 1 with uiAmount 1) and invalid mint keys
+        if (key.length < 32 || key.length > 44 || (rawStr === "1" && ui === 1)) {
+          continue;
+        }
+        splBalances.set(key, (splBalances.get(key) ?? 0) + ui);
+        const rawNum = Number(rawStr);
+        if (Number.isFinite(rawNum) && rawNum > 0 && ui > 0) {
+          const estDec = Math.round(Math.log10(rawNum / ui));
+          if (estDec >= 0 && estDec <= 12) {
+            splDecimals.set(key, estDec);
+          }
+        }
+      }
+      return { solBalance, splBalances, splDecimals };
+    } catch {
+      // Try next Jupiter Ultra host or fall back to Solana JSON-RPC
+    }
+  }
+  return null;
+}
+
 /**
  * Full Portfolio X-Ray: fetches live SOL + SPL + Token-2022 balances for ANY Solana wallet,
  * values every holding via CoinGecko / GeckoTerminal, and computes a value-weighted Portfolio Health Score.
@@ -177,52 +353,67 @@ export async function scanWalletPortfolioXray(
 ): Promise<WalletXrayResponse> {
   const rpcs = network === "mainnet" ? getMainnetRpcs() : getDevnetRpcs();
 
-  const [marketRes, balRes] = await Promise.all([
+  const [marketRes, jupUltra] = await Promise.all([
     fetchMarketOverview(),
-    rpcCall<{ value: number }>(rpcs, "getBalance", [address]),
+    network === "mainnet" ? fetchJupiterUltraBalances(address) : Promise.resolve(null),
   ]);
 
-  // Run SPL & Token-2022 queries sequentially to avoid triggering public RPC burst 429s.
-  // CRITICAL: Never silently pretend a wallet has 0 SPL tokens when ALL RPC endpoints reject getTokenAccountsByOwner!
-  let splFetchFailed = false;
-  const splRes = await rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
-    address,
-    { programId: SPL_TOKEN_PROGRAM_ID },
-    { encoding: "jsonParsed" },
-  ]).catch(() => {
-    splFetchFailed = true;
-    return { value: [] };
-  });
+  let solBalance = 0;
+  const rawBalanceByMint = new Map<string, number>();
+  const rawDecimalsByMint = new Map<string, number>();
 
-  const t22Res = await rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
-    address,
-    { programId: TOKEN_2022_PROGRAM_ID },
-    { encoding: "jsonParsed" },
-  ]).catch(() => ({ value: [] }));
+  if (jupUltra !== null) {
+    solBalance = jupUltra.solBalance;
+    for (const [mint, bal] of jupUltra.splBalances.entries()) {
+      rawBalanceByMint.set(mint, bal);
+    }
+    for (const [mint, dec] of jupUltra.splDecimals.entries()) {
+      rawDecimalsByMint.set(mint, dec);
+    }
+  } else {
+    const balRes = await rpcCall<{ value: number }>(rpcs, "getBalance", [address]);
 
-  if (splFetchFailed && (t22Res?.value?.length ?? 0) === 0) {
-    throw new Error("Solana RPC unavailable for SPL token holdings scan");
+    // Run SPL & Token-2022 queries sequentially to avoid triggering public RPC burst 429s.
+    // CRITICAL: Never silently pretend a wallet has 0 SPL tokens when ALL RPC endpoints reject getTokenAccountsByOwner!
+    let splFetchFailed = false;
+    const splRes = await rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
+      address,
+      { programId: SPL_TOKEN_PROGRAM_ID },
+      { encoding: "jsonParsed" },
+    ]).catch(() => {
+      splFetchFailed = true;
+      return { value: [] };
+    });
+
+    const t22Res = await rpcCall<{ value: any[] }>(rpcs, "getTokenAccountsByOwner", [
+      address,
+      { programId: TOKEN_2022_PROGRAM_ID },
+      { encoding: "jsonParsed" },
+    ]).catch(() => ({ value: [] }));
+
+    if (splFetchFailed && (t22Res?.value?.length ?? 0) === 0) {
+      throw new Error("Solana RPC unavailable for SPL token holdings scan");
+    }
+
+    solBalance = (balRes?.value ?? 0) / 1_000_000_000;
+
+    // Aggregate non-zero fungible SPL balances and decimals by mint
+    for (const acc of [...(splRes?.value ?? []), ...(t22Res?.value ?? [])]) {
+      const info = acc?.account?.data?.parsed?.info;
+      const mint: string | undefined = info?.mint;
+      const decimals: number = Number(info?.tokenAmount?.decimals ?? 0);
+      const uiAmount: number = Number(info?.tokenAmount?.uiAmount ?? 0);
+      // Exclude NFTs (decimals == 0 && amount == 1) and dust
+      if (!mint || !Number.isFinite(uiAmount) || uiAmount <= 0 || (decimals === 0 && uiAmount === 1)) {
+        continue;
+      }
+      rawBalanceByMint.set(mint, (rawBalanceByMint.get(mint) ?? 0) + uiAmount);
+      rawDecimalsByMint.set(mint, decimals);
+    }
   }
 
   const solPrice = marketRes.data.solPriceUsd;
-  const solBalance = (balRes?.value ?? 0) / 1_000_000_000;
   const solValueUsd = solBalance * solPrice;
-
-  // Aggregate non-zero fungible SPL balances and decimals by mint
-  const rawBalanceByMint = new Map<string, number>();
-  const rawDecimalsByMint = new Map<string, number>();
-  for (const acc of [...(splRes?.value ?? []), ...(t22Res?.value ?? [])]) {
-    const info = acc?.account?.data?.parsed?.info;
-    const mint: string | undefined = info?.mint;
-    const decimals: number = Number(info?.tokenAmount?.decimals ?? 0);
-    const uiAmount: number = Number(info?.tokenAmount?.uiAmount ?? 0);
-    // Exclude NFTs (decimals == 0 && amount == 1) and dust
-    if (!mint || !Number.isFinite(uiAmount) || uiAmount <= 0 || (decimals === 0 && uiAmount === 1)) {
-      continue;
-    }
-    rawBalanceByMint.set(mint, (rawBalanceByMint.get(mint) ?? 0) + uiAmount);
-    rawDecimalsByMint.set(mint, decimals);
-  }
 
   // On Devnet, transparently map any VIGIL Devnet Mirror SPL Mint back to its canonical Mainnet mint
   // so CoinGecko valuation, logos, Dossier audit, Sell quotes, and Exit Plans work end-to-end!
@@ -325,7 +516,9 @@ export async function scanWalletPortfolioXray(
     }
   }
 
-  for (const [mint, balance] of balanceByMint.entries()) {
+  for (const mint of mintList) {
+    const balance = balanceByMint.get(mint) ?? 0;
+    if (balance <= 0) continue;
     const m = tokenMetrics.get(mint);
     const jupMeta = jupV2Map.get(mint) ?? null;
     const dexSnap = dexFallbackMap.get(mint) ?? null;
@@ -569,12 +762,13 @@ async function rpcBatchGetTransactions(
       }
     }
 
-    // Fallback to single calls only for any signatures still missing from batch
-    const missing = chunk.filter((sig) => !result.has(sig));
-    if (!batchHandled || missing.length > 0) {
+    // Bounded single-tx fallback (max 6 missing sigs on primary archival RPCs) so Workers never hit 50-subrequest limit
+    const missing = chunk.filter((sig) => !result.has(sig)).slice(0, 6);
+    if ((!batchHandled || missing.length > 0) && missing.length > 0) {
+      const fallbackRpcs = rpcUrls.slice(0, 2);
       await Promise.all(
         missing.map(async (sig) => {
-          for (const rpcUrl of rpcUrls) {
+          for (const rpcUrl of fallbackRpcs) {
             try {
               const res = await fetch(rpcUrl, {
                 method: "POST",
@@ -589,7 +783,7 @@ async function rpcBatchGetTransactions(
                   method: "getTransaction",
                   params: [sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }],
                 }),
-                signal: AbortSignal.timeout(5_500),
+                signal: AbortSignal.timeout(4_000),
               });
               if (!res.ok) continue;
               const body = (await res.json()) as { result?: any };

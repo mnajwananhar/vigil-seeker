@@ -1,6 +1,7 @@
 package com.vigilseeker.app.ui.screens
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -32,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vigilseeker.app.R
 import com.vigilseeker.app.data.AppSecurityStore
 import com.vigilseeker.app.data.PinSetupMode
@@ -64,7 +69,9 @@ import com.vigilseeker.app.ui.components.rememberShakeOffset
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.util.HapticEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 object BiometricAuthHelper {
     private const val AUTHENTICATORS =
@@ -128,10 +135,12 @@ fun AppLockScreen(
     activity: FragmentActivity,
     biometricEnabled: Boolean,
     initialLockoutRemainingMs: Long,
+    getLockoutRemainingMs: (() -> Long)? = null,
     onVerifyPin: (String) -> AppSecurityStore.PinVerifyResult,
     onBiometricUnlocked: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val canBiometric = remember(ctx, biometricEnabled) {
         biometricEnabled && BiometricAuthHelper.isBiometricAvailable(ctx)
     }
@@ -140,8 +149,34 @@ fun AppLockScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var errorFlash by remember { mutableStateOf(false) }
     var shakeCount by remember { mutableIntStateOf(0) }
-    var lockoutRemainingMs by remember(initialLockoutRemainingMs) {
-        mutableLongStateOf(initialLockoutRemainingMs)
+    var lockoutDeadlineMs by remember(initialLockoutRemainingMs) {
+        mutableLongStateOf(
+            if (initialLockoutRemainingMs > 0L) SystemClock.elapsedRealtime() + initialLockoutRemainingMs else 0L,
+        )
+    }
+    var lockoutRemainingMs by remember {
+        mutableLongStateOf(initialLockoutRemainingMs.coerceAtLeast(0L))
+    }
+
+    fun syncLockoutNow() {
+        val fresh = getLockoutRemainingMs?.invoke()?.coerceAtLeast(0L)
+            ?: (lockoutDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        lockoutRemainingMs = fresh
+        if (fresh == 0L) {
+            lockoutDeadlineMs = 0L
+            errorMessage = null
+            errorFlash = false
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                syncLockoutNow()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Intercept system back button so lock screen cannot be dismissed without authenticating
@@ -149,15 +184,11 @@ fun AppLockScreen(
         activity.moveTaskToBack(true)
     }
 
-    // Live 1s countdown during 30s brute-force cooldown
-    LaunchedEffect(lockoutRemainingMs > 0L) {
+    // Wall-clock lockout countdown (survives app suspension without drifting)
+    LaunchedEffect(lockoutRemainingMs > 0L, lockoutDeadlineMs) {
         while (lockoutRemainingMs > 0L) {
             delay(500L)
-            lockoutRemainingMs = (lockoutRemainingMs - 500L).coerceAtLeast(0L)
-            if (lockoutRemainingMs == 0L) {
-                errorMessage = null
-                errorFlash = false
-            }
+            syncLockoutNow()
         }
     }
 
@@ -185,7 +216,8 @@ fun AppLockScreen(
     LaunchedEffect(pinBuffer) {
         if (pinBuffer.length == 6 && lockoutRemainingMs <= 0L) {
             delay(110L)
-            when (val res = onVerifyPin(pinBuffer)) {
+            val candidate = pinBuffer
+            when (val res = withContext(Dispatchers.Default) { onVerifyPin(candidate) }) {
                 is AppSecurityStore.PinVerifyResult.Success -> {
                     HapticEngine.pulseConfirm(ctx)
                     pinBuffer = ""
@@ -204,6 +236,7 @@ fun AppLockScreen(
                     HapticEngine.pulseError(ctx)
                     errorFlash = true
                     shakeCount++
+                    lockoutDeadlineMs = SystemClock.elapsedRealtime() + res.remainingMs
                     lockoutRemainingMs = res.remainingMs
                     pinBuffer = ""
                     delay(220L)
@@ -302,12 +335,15 @@ fun PinSetupScreen(
     activity: FragmentActivity,
     mode: PinSetupMode,
     canUseBiometricUnlockForDisable: Boolean,
+    initialLockoutRemainingMs: Long = 0L,
+    getLockoutRemainingMs: (() -> Long)? = null,
     onVerifyCurrentPin: (String) -> AppSecurityStore.PinVerifyResult,
     onCommitNewPin: (newPin: String, enableBiometric: Boolean) -> Unit,
     onConfirmDisablePin: () -> Unit,
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val biometricSupported = remember(ctx) { BiometricAuthHelper.isBiometricAvailable(ctx) }
 
     // Stage 0 = Verify current PIN (for CHANGE / DISABLE), Stage 1 = Enter new PIN, Stage 2 = Confirm new PIN
@@ -319,22 +355,45 @@ fun PinSetupScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var errorFlash by remember { mutableStateOf(false) }
     var shakeCount by remember { mutableIntStateOf(0) }
-    var lockoutRemainingMs by remember { mutableLongStateOf(0L) }
+    var lockoutDeadlineMs by remember(initialLockoutRemainingMs) {
+        mutableLongStateOf(
+            if (initialLockoutRemainingMs > 0L) SystemClock.elapsedRealtime() + initialLockoutRemainingMs else 0L,
+        )
+    }
+    var lockoutRemainingMs by remember { mutableLongStateOf(initialLockoutRemainingMs.coerceAtLeast(0L)) }
 
-    LaunchedEffect(lockoutRemainingMs > 0L) {
+    fun syncLockoutNow() {
+        val fresh = getLockoutRemainingMs?.invoke()?.coerceAtLeast(0L)
+            ?: (lockoutDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        lockoutRemainingMs = fresh
+        if (fresh == 0L) {
+            lockoutDeadlineMs = 0L
+            errorMessage = null
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) syncLockoutNow()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(lockoutRemainingMs > 0L, lockoutDeadlineMs) {
         while (lockoutRemainingMs > 0L) {
             delay(500L)
-            lockoutRemainingMs = (lockoutRemainingMs - 500L).coerceAtLeast(0L)
-            if (lockoutRemainingMs == 0L) errorMessage = null
+            syncLockoutNow()
         }
     }
 
     LaunchedEffect(pinBuffer, step) {
         if (pinBuffer.length == 6 && lockoutRemainingMs <= 0L) {
             delay(110L)
+            val candidate = pinBuffer
             when (step) {
                 0 -> {
-                    when (val res = onVerifyCurrentPin(pinBuffer)) {
+                    when (val res = withContext(Dispatchers.Default) { onVerifyCurrentPin(candidate) }) {
                         is AppSecurityStore.PinVerifyResult.Success -> {
                             HapticEngine.pulseConfirm(ctx)
                             pinBuffer = ""
@@ -358,6 +417,7 @@ fun PinSetupScreen(
                             HapticEngine.pulseError(ctx)
                             errorFlash = true
                             shakeCount++
+                            lockoutDeadlineMs = SystemClock.elapsedRealtime() + res.remainingMs
                             lockoutRemainingMs = res.remainingMs
                             pinBuffer = ""
                             delay(220L)
@@ -559,8 +619,10 @@ fun TransactionAuthOverlay(
     onVerifyPin: (String) -> AppSecurityStore.PinVerifyResult,
     onAuthenticated: () -> Unit,
     onCancel: () -> Unit,
+    getLockoutRemainingMs: (() -> Long)? = null,
 ) {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val canBiometric = remember(ctx, biometricEnabled) {
         biometricEnabled && BiometricAuthHelper.isBiometricAvailable(ctx)
     }
@@ -568,17 +630,39 @@ fun TransactionAuthOverlay(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var errorFlash by remember { mutableStateOf(false) }
     var shakeCount by remember { mutableIntStateOf(0) }
-    var lockoutRemainingMs by remember(initialLockoutRemainingMs) {
-        mutableLongStateOf(initialLockoutRemainingMs)
+    var lockoutDeadlineMs by remember(initialLockoutRemainingMs) {
+        mutableLongStateOf(
+            if (initialLockoutRemainingMs > 0L) SystemClock.elapsedRealtime() + initialLockoutRemainingMs else 0L,
+        )
+    }
+    var lockoutRemainingMs by remember {
+        mutableLongStateOf(initialLockoutRemainingMs.coerceAtLeast(0L))
+    }
+
+    fun syncLockoutNow() {
+        val fresh = getLockoutRemainingMs?.invoke()?.coerceAtLeast(0L)
+            ?: (lockoutDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        lockoutRemainingMs = fresh
+        if (fresh == 0L) {
+            lockoutDeadlineMs = 0L
+            errorMessage = null
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) syncLockoutNow()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     BackHandler(enabled = true) { onCancel() }
 
-    LaunchedEffect(lockoutRemainingMs > 0L) {
+    LaunchedEffect(lockoutRemainingMs > 0L, lockoutDeadlineMs) {
         while (lockoutRemainingMs > 0L) {
             delay(500L)
-            lockoutRemainingMs = (lockoutRemainingMs - 500L).coerceAtLeast(0L)
-            if (lockoutRemainingMs == 0L) errorMessage = null
+            syncLockoutNow()
         }
     }
 
@@ -606,7 +690,8 @@ fun TransactionAuthOverlay(
     LaunchedEffect(pinBuffer) {
         if (pinBuffer.length == 6 && lockoutRemainingMs <= 0L) {
             delay(100L)
-            when (val res = onVerifyPin(pinBuffer)) {
+            val candidate = pinBuffer
+            when (val res = withContext(Dispatchers.Default) { onVerifyPin(candidate) }) {
                 is AppSecurityStore.PinVerifyResult.Success -> {
                     HapticEngine.pulseConfirm(ctx)
                     pinBuffer = ""
@@ -625,6 +710,7 @@ fun TransactionAuthOverlay(
                     HapticEngine.pulseError(ctx)
                     errorFlash = true
                     shakeCount++
+                    lockoutDeadlineMs = SystemClock.elapsedRealtime() + res.remainingMs
                     lockoutRemainingMs = res.remainingMs
                     pinBuffer = ""
                     delay(220L)
@@ -682,7 +768,8 @@ fun TransactionAuthOverlay(
                     text = when {
                         isLockedOut -> "Too many attempts. Try again in ${secondsLeft}s"
                         errorMessage != null -> errorMessage!!
-                        else -> actionSummary
+                        canBiometric -> "Enter your 6-digit PIN or use biometrics"
+                        else -> "Enter your 6-digit PIN"
                     },
                     color = if (isLockedOut || errorMessage != null) VigilPalette.Danger else VigilPalette.InkSecondary,
                     fontSize = 13.5.sp,

@@ -95,13 +95,10 @@ export async function handleLivePriceWebSocket(
     );
   }
 
-  const pair = new WebSocketPair();
-  const client = pair[0];
-  const server = pair[1];
-  server.accept();
-
-  // Connect outbound authenticated WebSocket to CoinGecko Pro Stream v1
+  // Dial outbound authenticated WebSocket to CoinGecko Pro Stream v1 BEFORE accepting client upgrade
+  // so upstream failures return HTTP 502/503 instead of a 101 -> 1011 reconnect storm.
   let upstream: CfWebSocket | undefined;
+  let upstreamStatus = 502;
   try {
     const upstreamResp = (await fetch(
       `https://stream.coingecko.com/v1?x_cg_pro_api_key=${encodeURIComponent(cleanKey)}`,
@@ -110,34 +107,34 @@ export async function handleLivePriceWebSocket(
           Upgrade: "websocket",
           "User-Agent": "VIGIL-Seeker-Proxy/6.0",
         },
+        signal: AbortSignal.timeout(8_000),
       }
     )) as unknown as { webSocket?: CfWebSocket; status: number };
+    upstreamStatus = upstreamResp.status || 502;
     upstream = upstreamResp.webSocket;
   } catch (err) {
-    try {
-      server.send(
-        JSON.stringify({
-          type: "error",
-          message: err instanceof Error ? err.message : "Upstream WebSocket dial failed",
-        })
-      );
-      server.close(1011, "Upstream dial failed");
-    } catch {
-      // ignore
-    }
-    return new Response(null, { status: 101, webSocket: client } as any);
+    return new Response(
+      JSON.stringify({
+        error: err instanceof Error ? err.message : "Upstream WebSocket dial failed",
+      }),
+      { status: 503, headers: { "Content-Type": "application/json" } }
+    );
   }
 
   if (!upstream) {
-    try {
-      server.send(JSON.stringify({ type: "error", message: "Upstream rejected WebSocket upgrade" }));
-      server.close(1011, "Upstream upgrade failed");
-    } catch {
-      // ignore
-    }
-    return new Response(null, { status: 101, webSocket: client } as any);
+    return new Response(
+      JSON.stringify({
+        error: "Upstream rejected WebSocket upgrade",
+        upstreamStatus,
+      }),
+      { status: upstreamStatus === 429 ? 503 : 502, headers: { "Content-Type": "application/json" } }
+    );
   }
 
+  const pair = new WebSocketPair();
+  const client = pair[0];
+  const server = pair[1];
+  server.accept();
   upstream.accept();
 
   let subscribedChannel = false;

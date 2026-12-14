@@ -19,6 +19,13 @@ import {
   resolveDevnetMirrorMints,
 } from "./devnetDex.js";
 import { buildJupiterSwapTx, fetchJupiterQuote, simulateRoundTrip } from "./jupiter.js";
+import {
+  LimitOrderValidationError,
+  cancelJupiterLimitOrder,
+  createJupiterLimitOrder,
+  executeJupiterLimitOrderTx,
+  fetchJupiterLimitOrders,
+} from "./jupiterTrigger.js";
 import { VIGIL_FAVICON_PNG_BASE64 } from "./favicon.js";
 import { parsePayLinkParams, renderPayCheckoutHtml } from "./payPage.js";
 import { assessPoolRisk } from "./riskEngine.js";
@@ -32,6 +39,7 @@ import { resolveSkrForward, resolveSkrReverse } from "./skrDomains.js";
 import {
   SGT_GROUP_ADDRESS,
   fetchWalletHistory,
+  relaySolanaJsonRpc,
   scanWalletPortfolioXray,
   verifySeekerGenesisToken,
 } from "./solanaRpc.js";
@@ -601,6 +609,93 @@ export default {
         const before = url.searchParams.get("before")?.trim() || null;
         const history = await fetchWalletHistory(address, network, limit, before);
         return jsonResponse(history, 200, 12);
+      }
+
+      if (path === "/api/v1/limit/orders" && request.method === "GET") {
+        const user = (url.searchParams.get("user") ?? "").trim();
+        const rawStatus = (url.searchParams.get("status") ?? "active").trim().toLowerCase();
+        const orderStatus: "active" | "history" = rawStatus === "history" ? "history" : "active";
+        try {
+          const data = await fetchJupiterLimitOrders(user, orderStatus);
+          return jsonResponse(data, 200, 5);
+        } catch (err) {
+          if (err instanceof LimitOrderValidationError) {
+            return jsonResponse({ error: err.message }, err.statusCode);
+          }
+          throw err;
+        }
+      }
+
+      if (path === "/api/v1/limit/create" && request.method === "POST") {
+        const body = (await request.json().catch(() => null)) as Record<string, any> | null;
+        if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400);
+        try {
+          const built = await createJupiterLimitOrder({
+            inputMint: body.inputMint,
+            outputMint: body.outputMint,
+            maker: body.maker,
+            makingAmount: body.makingAmount,
+            takingAmount: body.takingAmount,
+            expiredAt: body.expiredAt ?? null,
+          });
+          return jsonResponse(built, 200, 0);
+        } catch (err) {
+          if (err instanceof LimitOrderValidationError) {
+            return jsonResponse({ error: err.message }, err.statusCode);
+          }
+          throw err;
+        }
+      }
+
+      if (path === "/api/v1/limit/cancel" && request.method === "POST") {
+        const body = (await request.json().catch(() => null)) as Record<string, any> | null;
+        if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400);
+        try {
+          const built = await cancelJupiterLimitOrder({
+            maker: body.maker,
+            order: body.order,
+          });
+          return jsonResponse(built, 200, 0);
+        } catch (err) {
+          if (err instanceof LimitOrderValidationError) {
+            return jsonResponse({ error: err.message }, err.statusCode);
+          }
+          throw err;
+        }
+      }
+
+      if (path === "/api/v1/limit/execute" && request.method === "POST") {
+        const body = (await request.json().catch(() => null)) as Record<string, any> | null;
+        if (!body) return jsonResponse({ error: "Invalid JSON body" }, 400);
+        try {
+          const result = await executeJupiterLimitOrderTx({
+            signedTransaction: body.signedTransaction,
+            requestId: body.requestId,
+          });
+          return jsonResponse(result, 200, 0);
+        } catch (err) {
+          if (err instanceof LimitOrderValidationError) {
+            return jsonResponse({ error: err.message }, err.statusCode);
+          }
+          throw err;
+        }
+      }
+
+      if (path === "/api/v1/rpc" && request.method === "POST") {
+        const network = url.searchParams.get("network") === "devnet" ? "devnet" : "mainnet";
+        const body = await request.json().catch(() => null);
+        if (body == null) {
+          return jsonResponse({ error: "Invalid JSON-RPC request body" }, 400);
+        }
+        const relayed = await relaySolanaJsonRpc(network, body);
+        return new Response(relayed.body, {
+          status: relayed.status,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+            ...CORS_HEADERS,
+          },
+        });
       }
 
       if (path === "/api/v1/wallets/watch-feed" && request.method === "POST") {

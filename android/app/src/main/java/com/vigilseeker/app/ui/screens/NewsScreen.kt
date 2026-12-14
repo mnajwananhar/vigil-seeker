@@ -301,25 +301,24 @@ fun NewsScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 32.dp, vertical = 48.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                VexMascot(mood = VexMood.OFFLINE, size = 96.dp)
+                                VexMascot(mood = VexMood.OFFLINE, size = 104.dp)
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = state.newsError,
-                                    color = VigilPalette.InkSecondary,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = "News unavailable right now",
+                                    color = VigilPalette.InkPrimary,
+                                    fontFamily = VigilFonts.Display,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
                                     textAlign = TextAlign.Center,
                                 )
-                                Button(
-                                    onClick = onRefreshNews,
-                                    shape = RoundedCornerShape(VigilRadius.sm),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = VigilPalette.Volt,
-                                        contentColor = VigilPalette.OnVolt,
-                                    ),
-                                ) {
-                                    Text("Retry", fontWeight = FontWeight.Bold)
-                                }
+                                Text(
+                                    text = "Check your connection or pull down to refresh.",
+                                    color = VigilPalette.InkSecondary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
                     }

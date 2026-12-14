@@ -12,7 +12,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.vigilseeker.app.data.ExitTriggerKind
 import com.vigilseeker.app.data.GuardAlertStore
+import com.vigilseeker.app.data.GuardCondition
 import com.vigilseeker.app.data.OwnWalletGuardCursor
+import com.vigilseeker.app.data.SolanaRpcClient
 import com.vigilseeker.app.data.VigilApiClient
 import com.vigilseeker.app.data.WalletWatchMode
 import com.vigilseeker.app.data.WatchedWallet
@@ -43,8 +45,16 @@ class AlertMonitorWorker(
         val connectedOwn = store.loadConnectedWalletAddress()
         val watchedWallets = store.loadWatchedWallets()
         val activeAlerts = alerts.filter { it.active }
-        val activePlans = exitPlans.filter { it.active && !it.isTriggered }
         val hasOwnGuardWork = !connectedOwn.isNullOrBlank()
+        val activePlans = if (hasOwnGuardWork) {
+            exitPlans.filter { plan ->
+                plan.active && !plan.isTriggered &&
+                    plan.cluster.equals(store.loadSolanaCluster(), ignoreCase = true) &&
+                    (plan.walletAddress.isBlank() || plan.walletAddress.equals(connectedOwn, ignoreCase = true))
+            }
+        } else {
+            emptyList()
+        }
         val hasWatchWork = watchedWallets.any { (it.active && it.notifyEnabled) || !it.baselineSeeded }
         if (activeAlerts.isEmpty() && activePlans.isEmpty() && !hasWatchWork && !hasOwnGuardWork) {
             return Result.success()
@@ -53,65 +63,85 @@ class AlertMonitorWorker(
         val proxyUrl = store.loadProxyUrl()
         val cluster = store.loadSolanaCluster()
         val api = VigilApiClient()
+        val rpc = SolanaRpcClient()
 
-        // 0A. Always-On Built-In Protection for Connected Wallet (Real Mainnet Outflows & External Swaps)
+        // 0A. Always-On Built-In Protection for Connected Wallet (Incoming & Outgoing Transfers on Active Cluster)
         var ownGuardSucceeded = !hasOwnGuardWork
         if (!connectedOwn.isNullOrBlank()) {
-            val ownCursor = store.loadOwnWalletGuardCursor(connectedOwn, "mainnet")
-            val knownLocalSigs = store.loadActivityReceipts()
-                .mapNotNull { it.signatureBase58.takeIf { s -> s.isNotBlank() } }
-                .toHashSet()
-            val syntheticOwn = WatchedWallet(
-                id = "own_guard_$connectedOwn",
-                address = connectedOwn,
-                label = "Your wallet",
-                mode = WalletWatchMode.ALL_MOVES,
-                minUsd = 0.0,
-                isOwnWallet = true,
-                active = true,
-                notifyEnabled = true,
-                baselineSeeded = ownCursor.baselineSeeded,
-                lastNotifiedSignature = ownCursor.lastNotifiedSignature,
-                lastNotifiedBlockTimeMs = ownCursor.lastNotifiedBlockTimeMs,
-            )
-            val ownFeed = runCatching {
-                api.fetchWalletWatchFeed(
-                    proxyBaseUrl = proxyUrl,
-                    wallets = listOf(syntheticOwn),
-                    network = "mainnet",
-                    limitPerWallet = 8,
-                )
-            }.getOrNull()
-            if (ownFeed != null) {
+            val activeCluster = if (cluster == "devnet") "devnet" else "mainnet"
+            val ownCursor = store.loadOwnWalletGuardCursor(connectedOwn, activeCluster)
+            val rpcUrl = if (activeCluster == "devnet") SolanaRpcClient.DEVNET_RPC else SolanaRpcClient.MAINNET_RPC
+            // Zero-CoinGecko lightweight tip probe: if chain head hasn't moved since last cursor, skip proxy feed completely
+            val latestTipSig = if (ownCursor.baselineSeeded && !ownCursor.lastNotifiedSignature.isNullOrBlank()) {
+                rpc.getLatestWalletSignature(connectedOwn, rpcUrl)
+            } else {
+                null
+            }
+            if (latestTipSig != null && latestTipSig == ownCursor.lastNotifiedSignature) {
                 ownGuardSucceeded = true
-                val filteredOwnEvents = ownFeed.events.filterNot { it.signature in knownLocalSigs }
-                val ownOutcome = WalletWatchEvaluator.evaluate(
-                    wallets = listOf(syntheticOwn),
-                    cursors = ownFeed.cursors,
-                    events = filteredOwnEvents,
-                    connectedWalletAddress = connectedOwn,
+            } else {
+                val knownLocalSigs = store.loadActivityReceipts()
+                    .mapNotNull { it.signatureBase58.takeIf { s -> s.isNotBlank() } }
+                    .toHashSet()
+                val syntheticOwn = WatchedWallet(
+                    id = "own_guard_$connectedOwn",
+                    address = connectedOwn,
+                    label = "Your wallet",
+                    mode = WalletWatchMode.ALL_MOVES,
+                    minUsd = 0.0,
+                    isOwnWallet = true,
+                    active = true,
+                    notifyEnabled = true,
+                    baselineSeeded = ownCursor.baselineSeeded,
+                    lastNotifiedSignature = ownCursor.lastNotifiedSignature,
+                    lastNotifiedBlockTimeMs = ownCursor.lastNotifiedBlockTimeMs,
                 )
-                ownOutcome.notifications.forEach { n ->
-                    NotificationHelper.sendWalletWatchNotification(
-                        context = applicationContext,
-                        id = n.notificationId,
-                        title = n.title,
-                        body = n.body,
-                        targetMint = n.targetMint,
-                        allowQuickBuy = false,
-                        isOwnOutflowEmergency = n.isOwnOutflowEmergency,
+                val ownFeed = runCatching {
+                    api.fetchWalletWatchFeed(
+                        proxyBaseUrl = proxyUrl,
+                        wallets = listOf(syntheticOwn),
+                        network = activeCluster,
+                        limitPerWallet = 8,
+                    )
+                }.getOrNull()
+                if (ownFeed != null) {
+                    ownGuardSucceeded = true
+                    val filteredOwnEvents = ownFeed.events.filterNot {
+                        it.signature in knownLocalSigs ||
+                            store.hasNotifiedTransfer(connectedOwn, "LOCAL_TX", it.signature)
+                    }
+                    val ownOutcome = WalletWatchEvaluator.evaluate(
+                        wallets = listOf(syntheticOwn),
+                        cursors = ownFeed.cursors,
+                        events = filteredOwnEvents,
+                        connectedWalletAddress = connectedOwn,
+                    )
+                    ownOutcome.notifications.forEach { n ->
+                        val claimDir = if (n.isOwnOutflowEmergency) "OUTFLOW" else "RECEIVE"
+                        if (store.tryClaimTransferNotification(connectedOwn, claimDir, n.signature)) {
+                            NotificationHelper.sendWalletWatchNotification(
+                                context = applicationContext,
+                                id = n.notificationId,
+                                title = n.title,
+                                body = n.body,
+                                targetMint = n.targetMint,
+                                allowQuickBuy = false,
+                                isOwnOutflowEmergency = n.isOwnOutflowEmergency,
+                                isOwnWalletEvent = true,
+                            )
+                        }
+                    }
+                    val updatedSynthetic = ownOutcome.updatedWallets.firstOrNull() ?: syntheticOwn
+                    store.saveOwnWalletGuardCursor(
+                        OwnWalletGuardCursor(
+                            address = connectedOwn,
+                            cluster = activeCluster,
+                            baselineSeeded = updatedSynthetic.baselineSeeded,
+                            lastNotifiedSignature = updatedSynthetic.lastNotifiedSignature,
+                            lastNotifiedBlockTimeMs = updatedSynthetic.lastNotifiedBlockTimeMs,
+                        ),
                     )
                 }
-                val updatedSynthetic = ownOutcome.updatedWallets.firstOrNull() ?: syntheticOwn
-                store.saveOwnWalletGuardCursor(
-                    OwnWalletGuardCursor(
-                        address = connectedOwn,
-                        cluster = "mainnet",
-                        baselineSeeded = updatedSynthetic.baselineSeeded,
-                        lastNotifiedSignature = updatedSynthetic.lastNotifiedSignature,
-                        lastNotifiedBlockTimeMs = updatedSynthetic.lastNotifiedBlockTimeMs,
-                    ),
-                )
             }
         }
 
@@ -122,7 +152,7 @@ class AlertMonitorWorker(
                 api.fetchWalletWatchFeed(
                     proxyBaseUrl = proxyUrl,
                     wallets = watchedWallets,
-                    network = cluster,
+                    network = "mainnet",
                     limitPerWallet = 10,
                 )
             }.getOrNull()
@@ -135,17 +165,29 @@ class AlertMonitorWorker(
                     connectedWalletAddress = connectedOwn,
                 )
                 outcome.notifications.forEach { n ->
-                    NotificationHelper.sendWalletWatchNotification(
-                        context = applicationContext,
-                        id = n.notificationId,
-                        title = n.title,
-                        body = n.body,
-                        targetMint = n.targetMint,
-                        allowQuickBuy = n.allowQuickBuy,
-                        isOwnOutflowEmergency = n.isOwnOutflowEmergency,
+                    if (store.tryClaimTransferNotification(n.walletAddress, "WATCH", n.signature)) {
+                        NotificationHelper.sendWalletWatchNotification(
+                            context = applicationContext,
+                            id = n.notificationId,
+                            title = n.title,
+                            body = n.body,
+                            targetMint = n.targetMint,
+                            allowQuickBuy = n.allowQuickBuy,
+                            isOwnOutflowEmergency = n.isOwnOutflowEmergency,
+                        )
+                    }
+                }
+                // Re-read latest stored watched wallets before saving so concurrent foreground edits/deletes are never clobbered
+                val evaluatedById = outcome.updatedWallets.associateBy { it.id }
+                val latestWallets = store.loadWatchedWallets().map { latest ->
+                    val eval = evaluatedById[latest.id] ?: return@map latest
+                    latest.copy(
+                        baselineSeeded = latest.baselineSeeded || eval.baselineSeeded,
+                        lastNotifiedSignature = eval.lastNotifiedSignature ?: latest.lastNotifiedSignature,
+                        lastNotifiedBlockTimeMs = maxOf(latest.lastNotifiedBlockTimeMs, eval.lastNotifiedBlockTimeMs),
                     )
                 }
-                store.saveWatchedWallets(outcome.updatedWallets)
+                store.saveWatchedWallets(latestWallets)
                 if (feedRes.events.isNotEmpty()) {
                     store.saveCachedWatchEvents(feedRes.events)
                 }
@@ -164,7 +206,20 @@ class AlertMonitorWorker(
         } else {
             emptyMap()
         }
-        val radarBundle = runCatching { api.loadRadar(proxyUrl) }.getOrNull()
+        val needsRadarForAlerts = activeAlerts.any { alert ->
+            alert.condition == GuardCondition.LIQUIDITY_DROP ||
+                alert.condition == GuardCondition.WHALE_SELL_SPIKE ||
+                alert.condition == GuardCondition.RISK_ABOVE ||
+                batchPrices[alert.tokenAddress] == null
+        }
+        val needsRadarForPlans = activePlans.any { plan ->
+            batchPrices[plan.tokenAddress] == null && tokenSnapshots[plan.tokenAddress] == null
+        }
+        val radarBundle = if (needsRadarForAlerts || needsRadarForPlans) {
+            runCatching { api.loadRadar(proxyUrl) }.getOrNull()
+        } else {
+            null
+        }
 
         if (batchPrices.isEmpty() && tokenSnapshots.isEmpty() && radarBundle == null) {
             return if (watchSucceeded && hasWatchWork) Result.success() else Result.retry()
@@ -174,8 +229,8 @@ class AlertMonitorWorker(
 
         // 1. Evaluate Self-Custody Exit Plans (TP / SL / Rug Guard)
         if (activePlans.isNotEmpty()) {
-            val updatedPlans = exitPlans.map { plan ->
-                if (!plan.active || plan.isTriggered) return@map plan
+            val evaluatedPlansById = HashMap<String, com.vigilseeker.app.data.ExitPlan>()
+            activePlans.forEach { plan ->
                 val snap = tokenSnapshots[plan.tokenAddress]
                 val pool = radarBundle?.pools?.firstOrNull {
                     it.tokenAddress.equals(plan.tokenAddress, ignoreCase = true)
@@ -197,7 +252,7 @@ class AlertMonitorWorker(
                 )
                 val nextPrice = livePrice ?: plan.lastObservedPriceUsd
                 val nextLiq = liveLiq ?: plan.lastObservedLiquidityUsd
-                if (eval.triggered && eval.triggeredKind != null && eval.sellPct != null) {
+                evaluatedPlansById[plan.id] = if (eval.triggered && eval.triggeredKind != null && eval.sellPct != null) {
                     NotificationHelper.sendExitPlanNotification(
                         context = applicationContext,
                         id = plan.id.hashCode(),
@@ -223,16 +278,30 @@ class AlertMonitorWorker(
                     )
                 }
             }
-            store.saveExitPlans(updatedPlans)
+            // Merge into latest stored plans so concurrent foreground edits/deletes are never clobbered
+            val mergedPlans = store.loadExitPlans().map { latest ->
+                val eval = evaluatedPlansById[latest.id] ?: return@map latest
+                if (!latest.active || latest.isTriggered) return@map latest
+                latest.copy(
+                    active = eval.active,
+                    triggeredKind = eval.triggeredKind,
+                    triggeredReason = eval.triggeredReason,
+                    triggeredSellPct = eval.triggeredSellPct,
+                    triggeredAtMs = eval.triggeredAtMs,
+                    lastObservedPriceUsd = eval.lastObservedPriceUsd,
+                    lastObservedLiquidityUsd = eval.lastObservedLiquidityUsd,
+                )
+            }
+            store.saveExitPlans(mergedPlans)
         }
 
         // 2. Evaluate Manual Price & Safety Guard Alerts
         if (activeAlerts.isNotEmpty()) {
-            val updatedAlerts = alerts.map { alert ->
-                if (!alert.active) return@map alert
+            val evaluatedAlertsById = HashMap<String, com.vigilseeker.app.data.GuardAlert>()
+            activeAlerts.forEach { alert ->
+                // Strict mint match only — prevents spoofed scam tickers from triggering real token alerts
                 val pool = radarBundle?.pools?.firstOrNull {
-                    it.tokenAddress.equals(alert.tokenAddress, ignoreCase = true) ||
-                        it.symbol.equals(alert.symbol, ignoreCase = true)
+                    it.tokenAddress.equals(alert.tokenAddress, ignoreCase = true)
                 }
                 val livePrice = batchPrices[alert.tokenAddress]?.first
                     ?: (if (alert.tokenAddress == solMint) radarBundle?.market?.solPriceUsd?.takeIf { it > 0 } else null)
@@ -254,9 +323,9 @@ class AlertMonitorWorker(
                 }
 
                 val eval = AlertEvaluator.evaluate(alert, obs)
-                val observedVal = eval.observedValue ?: return@map alert
+                val observedVal = eval.observedValue ?: return@forEach
 
-                if (eval.triggered && !alert.triggered) {
+                evaluatedAlertsById[alert.id] = if (eval.triggered && !alert.triggered) {
                     NotificationHelper.sendGuardNotification(
                         context = applicationContext,
                         id = alert.id.hashCode(),
@@ -273,10 +342,20 @@ class AlertMonitorWorker(
                     alert.copy(triggered = eval.triggered, lastValue = observedVal)
                 }
             }
-            store.saveAlerts(updatedAlerts)
+            // Merge into latest stored alerts so concurrent foreground edits/deletes are never clobbered
+            val mergedAlerts = store.loadAlerts().map { latest ->
+                val eval = evaluatedAlertsById[latest.id] ?: return@map latest
+                if (!latest.active) return@map latest
+                latest.copy(
+                    triggered = eval.triggered,
+                    active = eval.active,
+                    lastValue = eval.lastValue,
+                )
+            }
+            store.saveAlerts(mergedAlerts)
         }
         runCatching {
-            VigilHomeWidgetProvider.syncAndRenderAll(applicationContext, forceNetwork = true)
+            VigilHomeWidgetProvider.syncAndRenderAll(applicationContext, forceNetwork = false)
         }
         return Result.success()
     }

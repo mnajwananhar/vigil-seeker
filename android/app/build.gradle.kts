@@ -52,6 +52,11 @@ android {
                 signingConfigs.getByName("debug")
             }
         }
+        create("clone") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".clone"
+            matchingFallbacks += listOf("debug", "release")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

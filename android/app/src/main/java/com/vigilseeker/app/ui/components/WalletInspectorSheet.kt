@@ -503,6 +503,8 @@ fun WalletInspectorSheet(
                                 WalletProtectionResultCard(
                                     xray = xray,
                                     isOwnWallet = false,
+                                    currency = state.displayCurrency,
+                                    usdToFiatRate = state.usdToDisplayRate,
                                     onInspectHoldingMint = onInspectHoldingMint,
                                     onOpenSettings = onOpenSettings,
                                 )
@@ -525,6 +527,8 @@ fun WalletInspectorSheet(
                                         HapticEngine.pulseTick(ctx)
                                         selectedTxDetail = tx
                                     },
+                                    currency = state.displayCurrency,
+                                    usdToFiatRate = state.usdToDisplayRate,
                                 )
                             }
                         }
@@ -539,6 +543,8 @@ fun WalletInspectorSheet(
     selectedTxDetail?.let { tx ->
         TransactionDetailSheet(
             tx = tx,
+            currency = state.displayCurrency,
+            usdToFiatRate = state.usdToDisplayRate,
             onCopy = { label, value ->
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText(label, value))

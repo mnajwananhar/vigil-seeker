@@ -2,9 +2,7 @@ package com.vigilseeker.app.ui.components
 
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -216,33 +214,39 @@ fun WidgetPreviewSheet(
                 scrollable = false,
             )
 
-            // Live Compose Preview Mirroring widget_vigil_home.xml with Real Data
+            // Live Compose Preview Mirroring the redesigned Obsidian-Ember widget_vigil_home.xml 1:1
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(VigilRadius.lg))
+                    .clip(RoundedCornerShape(26.dp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(Color(0xFF1F1915), Color(0xFF110F0D), Color(0xFF1A1410)),
+                            colors = listOf(Color(0xFF281A13), Color(0xFF14110F), Color(0xFF1F1611)),
                         ),
                     )
-                    .padding(16.dp),
+                    .padding(14.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFF0E0D0C),
-                    shadowElevation = 10.dp,
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, Color(0xFF38281F)),
+                    shadowElevation = 12.dp,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(Color(0xFF241710), Color(0xFF13100E), Color(0xFF0C0B0A)),
+                                ),
+                            )
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                     ) {
                         val walletTitle = if (effectivePortfolioTab) {
                             if (walletConnected) {
-                                val base = state.walletSkrDomain?.takeIf { it.isNotBlank() }
+                                state.walletSkrDomain?.takeIf { it.isNotBlank() }
                                     ?: PriceFormatter.shortAddress(state.walletAddress.orEmpty(), 4, 4)
-                                if (state.solanaCluster == "devnet") "$base (Devnet)" else base
                             } else {
                                 "Connect wallet"
                             }
@@ -255,34 +259,109 @@ fun WidgetPreviewSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Image(
                                     painter = painterResource(R.drawable.ic_vigil_logo),
                                     contentDescription = null,
-                                    modifier = Modifier.size(17.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
-                                Spacer(Modifier.width(7.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = walletTitle,
                                     color = VigilPalette.InkPrimary,
-                                    fontSize = 12.sp,
+                                    fontFamily = VigilFonts.Display,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (effectivePortfolioTab && walletConnected && state.solanaCluster == "devnet") {
+                                    Spacer(Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFF2D1B11),
+                                        border = BorderStroke(0.75.dp, Color(0xFF52301C)),
+                                    ) {
+                                        Text(
+                                            text = "DEVNET",
+                                            color = VigilPalette.Volt,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
                             }
-                            Text("Edit", color = VigilPalette.InkSecondary, fontSize = 11.sp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        HapticEngine.pulseTick(ctx)
+                                        onSyncWidgetNow()
+                                    },
+                                    shape = CircleShape,
+                                    color = Color(0xFF221C18),
+                                    border = BorderStroke(0.75.dp, Color(0xFF3A2F28)),
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_refresh),
+                                            contentDescription = "Refresh widget",
+                                            tint = Color(0xFFC9C0B5),
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xFF221C18),
+                                    border = BorderStroke(0.75.dp, Color(0xFF3A2F28)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_v_edit),
+                                            contentDescription = null,
+                                            tint = Color(0xFFC9C0B5),
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                        Text(
+                                            text = "Edit",
+                                            color = Color(0xFFE2DBD0),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         if (effectivePortfolioTab) {
                             if (!walletConnected) {
                                 Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = "Connect your Solana wallet to mirror your live balance and held tokens here.",
-                                    color = VigilPalette.InkSecondary,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0xFF171412),
+                                    border = BorderStroke(0.75.dp, Color(0xFF2B231E)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = "Connect your Solana wallet to mirror your live balance and held tokens right on your home screen.",
+                                        color = VigilPalette.InkSecondary,
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
                             } else {
                                 val xray = state.ownWalletXray
                                 val totalUsd = xray?.totalValueUsd
@@ -297,34 +376,45 @@ fun WidgetPreviewSheet(
                                     ""
                                 }
 
-                                Spacer(Modifier.height(6.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = PriceFormatter.formatDisplayPrice(
-                                            usdPrice = totalUsd,
-                                            currency = state.displayCurrency,
-                                            usdToFiatRate = state.usdToDisplayRate,
-                                            masked = state.hideBalances,
-                                        ),
-                                        color = VigilPalette.InkPrimary,
-                                        fontFamily = VigilFonts.Display,
-                                        fontSize = 21.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = PriceFormatter.formatDisplayPrice(
+                                        usdPrice = totalUsd,
+                                        currency = state.displayCurrency,
+                                        usdToFiatRate = state.usdToDisplayRate,
+                                        masked = state.hideBalances,
+                                    ),
+                                    color = Color(0xFFFAF6EE),
+                                    fontFamily = VigilFonts.Display,
+                                    fontSize = 27.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.6).sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                                Spacer(Modifier.height(5.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isUp) VigilPalette.SafeSurface else VigilPalette.DangerSurface)
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isUp) Color(0xFF112A20) else Color(0xFF291418))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
                                     ) {
                                         Text(
                                             text = "${PriceFormatter.formatSignedPct(deltaPct)}$signedFiat",
                                             color = if (isUp) VigilPalette.Safe else VigilPalette.Danger,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
                                         )
                                     }
+                                    Text(
+                                        text = "24h",
+                                        color = Color(0xFF8D867D),
+                                        fontSize = 11.sp,
+                                    )
                                 }
 
                                 val heldRows = xray?.holdings
@@ -333,79 +423,109 @@ fun WidgetPreviewSheet(
                                     ?.take(3)
                                     .orEmpty()
 
-                                Spacer(Modifier.height(8.dp))
-                                if (heldRows.isEmpty()) {
-                                    Text(
-                                        text = if (state.isScanningOwnWallet) {
-                                            "Scanning wallet holdings..."
-                                        } else {
-                                            "No tokens held on ${if (state.solanaCluster == "devnet") "Devnet" else "Mainnet"} yet."
-                                        },
-                                        color = VigilPalette.InkMuted,
-                                        fontSize = 12.sp,
-                                    )
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        heldRows.forEach { h ->
-                                            WidgetPreviewRow(
-                                                symbol = h.symbol,
-                                                subtitle = if (state.hideBalances) {
-                                                    "${PriceFormatter.MASKED_SHORT} ${h.symbol}"
-                                                } else {
-                                                    "${PriceFormatter.formatTokenQty(h.balance)} ${h.symbol}"
-                                                },
-                                                imageUrl = h.imageUrl,
-                                                primaryRight = PriceFormatter.formatDisplayPrice(
-                                                    usdPrice = h.valueUsd,
-                                                    currency = state.displayCurrency,
-                                                    usdToFiatRate = state.usdToDisplayRate,
-                                                    masked = state.hideBalances,
-                                                ),
-                                                deltaPct = h.priceChange24h,
-                                            )
+                                Spacer(Modifier.height(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0xFF171412),
+                                    border = BorderStroke(0.75.dp, Color(0xFF2B231E)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    if (heldRows.isEmpty()) {
+                                        Text(
+                                            text = if (state.isScanningOwnWallet) {
+                                                "Scanning wallet holdings..."
+                                            } else {
+                                                "No tokens held on ${if (state.solanaCluster == "devnet") "Devnet" else "Mainnet"} yet."
+                                            },
+                                            color = VigilPalette.InkMuted,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(12.dp),
+                                        )
+                                    } else {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                                        ) {
+                                            heldRows.forEachIndexed { idx, h ->
+                                                if (idx > 0) {
+                                                    HorizontalDivider(color = Color(0xFF241F1B), thickness = 0.75.dp)
+                                                }
+                                                WidgetPreviewRow(
+                                                    symbol = h.symbol,
+                                                    subtitle = if (state.hideBalances) {
+                                                        "${PriceFormatter.MASKED_SHORT} ${h.symbol}"
+                                                    } else {
+                                                        "${PriceFormatter.formatTokenQty(h.balance)} ${h.symbol}"
+                                                    },
+                                                    imageUrl = h.imageUrl,
+                                                    primaryRight = PriceFormatter.formatDisplayPrice(
+                                                        usdPrice = h.valueUsd,
+                                                        currency = state.displayCurrency,
+                                                        usdToFiatRate = state.usdToDisplayRate,
+                                                        masked = state.hideBalances,
+                                                    ),
+                                                    deltaPct = h.priceChange24h,
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         } else {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(10.dp))
                             val watchRows = state.widgetWatchEntries.take(4)
-                            if (watchRows.isEmpty()) {
-                                Text(
-                                    text = "Add 1 to 4 Solana tokens below to display them on your widget.",
-                                    color = VigilPalette.InkMuted,
-                                    fontSize = 12.sp,
-                                )
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    watchRows.forEach { entry ->
-                                        WidgetPreviewRow(
-                                            symbol = entry.symbol,
-                                            subtitle = entry.name,
-                                            imageUrl = entry.imageUrl,
-                                            primaryRight = if (entry.priceUsd > 0.0) {
-                                                PriceFormatter.formatDisplayPrice(
-                                                    usdPrice = entry.priceUsd,
-                                                    currency = state.displayCurrency,
-                                                    usdToFiatRate = state.usdToDisplayRate,
-                                                )
-                                            } else {
-                                                "--"
-                                            },
-                                            deltaPct = entry.change24hPct,
-                                        )
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF171412),
+                                border = BorderStroke(0.75.dp, Color(0xFF2B231E)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (watchRows.isEmpty()) {
+                                    Text(
+                                        text = "Add 1 to 4 Solana tokens below to display them on your widget.",
+                                        color = VigilPalette.InkMuted,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                } else {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                                    ) {
+                                        watchRows.forEachIndexed { idx, entry ->
+                                            if (idx > 0) {
+                                                HorizontalDivider(color = Color(0xFF241F1B), thickness = 0.75.dp)
+                                            }
+                                            WidgetPreviewRow(
+                                                symbol = entry.symbol,
+                                                subtitle = entry.name,
+                                                imageUrl = entry.imageUrl,
+                                                primaryRight = if (entry.priceUsd > 0.0) {
+                                                    PriceFormatter.formatDisplayPrice(
+                                                        usdPrice = entry.priceUsd,
+                                                        currency = state.displayCurrency,
+                                                        usdToFiatRate = state.usdToDisplayRate,
+                                                    )
+                                                } else {
+                                                    "--"
+                                                },
+                                                deltaPct = entry.change24hPct,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("Data by CoinGecko", color = VigilPalette.InkMuted, fontSize = 10.sp)
-                            Text("Live", color = VigilPalette.InkMuted, fontSize = 10.sp)
+                            Text("Data by CoinGecko", color = Color(0xFF7A736A), fontSize = 10.5.sp)
+                            Text("Live", color = Color(0xFF7A736A), fontSize = 10.5.sp)
                         }
                     }
                 }
@@ -500,7 +620,11 @@ fun WidgetPreviewSheet(
                                         }
                                         if (entry.priceUsd > 0.0) {
                                             Text(
-                                                text = PriceFormatter.formatUsdPrice(entry.priceUsd),
+                                                text = PriceFormatter.formatDisplayPrice(
+                                                    entry.priceUsd,
+                                                    state.displayCurrency,
+                                                    state.usdToDisplayRate,
+                                                ),
                                                 color = VigilPalette.InkSecondary,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Medium,
@@ -635,6 +759,8 @@ fun WidgetPreviewSheet(
                                         WidgetSearchCandidateRow(
                                             pool = pool,
                                             alreadyAdded = already,
+                                            currency = state.displayCurrency,
+                                            usdToFiatRate = state.usdToDisplayRate,
                                             onAdd = {
                                                 onAddWatchToken(
                                                     pool.tokenAddress,
@@ -739,66 +865,15 @@ fun WidgetPreviewSheet(
                 )
             }
 
-            // Universal launcher widget placement instructions (brand-agnostic across all Android devices)
-            Surface(
-                shape = RoundedCornerShape(VigilRadius.md),
-                color = VigilPalette.SurfaceLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Add manually from your home screen",
-                        color = VigilPalette.InkPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "1. Long-press an empty space on your home screen\n2. Tap Widgets and select VIGIL\n3. Drag the widget card onto your screen",
-                        color = VigilPalette.InkSecondary,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                    )
-                    Surface(
-                        onClick = {
-                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = Uri.fromParts("package", ctx.packageName, null)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            runCatching { ctx.startActivity(intent) }
-                        },
-                        shape = RoundedCornerShape(VigilRadius.sm),
-                        color = VigilPalette.SurfaceMid,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_settings),
-                                contentDescription = null,
-                                tint = VigilPalette.InkPrimary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = "Open app settings",
-                                color = VigilPalette.InkPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
+            // Clean concise placement hint without clunky multi-button box
+            Text(
+                text = "Changes sync automatically to your home screen widget. You can also add VIGIL manually from your launcher's Widgets drawer.",
+                color = VigilPalette.InkMuted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(6.dp))
         }
     }
 }
@@ -813,29 +888,31 @@ private fun WidgetPreviewRow(
 ) {
     val isUp = deltaPct >= 0.0
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         VigilTokenAvatar(
             symbol = symbol,
             imageUrl = imageUrl,
-            size = 22.dp,
+            size = 30.dp,
             shape = CircleShape,
         )
-        Spacer(Modifier.width(9.dp))
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = symbol,
                 color = VigilPalette.InkPrimary,
-                fontSize = 12.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
-                color = VigilPalette.InkMuted,
-                fontSize = 10.sp,
+                color = Color(0xFF968F85),
+                fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -844,16 +921,18 @@ private fun WidgetPreviewRow(
             Text(
                 text = primaryRight,
                 color = VigilPalette.InkPrimary,
-                fontSize = 12.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
             Text(
                 text = PriceFormatter.formatSignedPct(deltaPct),
                 color = if (isUp) VigilPalette.Safe else VigilPalette.Danger,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
     }
@@ -863,6 +942,8 @@ private fun WidgetPreviewRow(
 private fun WidgetSearchCandidateRow(
     pool: PoolRadarItem,
     alreadyAdded: Boolean,
+    currency: com.vigilseeker.app.data.DisplayCurrency = com.vigilseeker.app.data.DisplayCurrency.USD,
+    usdToFiatRate: Double = 1.0,
     onAdd: () -> Unit,
 ) {
     Row(
@@ -899,7 +980,7 @@ private fun WidgetSearchCandidateRow(
         }
         if (pool.priceUsd > 0.0) {
             Text(
-                text = PriceFormatter.formatUsdPrice(pool.priceUsd),
+                text = PriceFormatter.formatDisplayPrice(pool.priceUsd, currency, usdToFiatRate),
                 color = VigilPalette.InkSecondary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,

@@ -7,9 +7,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -82,6 +84,7 @@ import com.vigilseeker.app.util.NotificationHelper
 import com.vigilseeker.app.util.ParsedSolanaTarget
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaInputParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -105,7 +108,10 @@ class QuickAuditActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         consumeIntent(intent)
 
         val apiClient = VigilApiClient()
@@ -139,8 +145,17 @@ class QuickAuditActivity : ComponentActivity() {
                     onOpenScanner = {
                         openMainDeepLink(openTab = "SCAN")
                     },
-                    onOpenAlerts = {
-                        openMainDeepLink(openTab = "ALERTS")
+                    onOpenAlerts = { mint ->
+                        openMainDeepLink(openTab = "ALERTS", openMint = mint)
+                    },
+                    onOpenSolanaPayUri = { rawUri ->
+                        val payIntent = Intent(this, MainActivity::class.java).apply {
+                            action = Intent.ACTION_VIEW
+                            data = Uri.parse(rawUri)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        }
+                        startActivity(payIntent)
+                        finish()
                     },
                 )
             }
@@ -198,15 +213,23 @@ private fun QuickAuditOverlayScreen(
     onOpenWalletXray: (String) -> Unit,
     onOpenLinkFirewall: (String) -> Unit,
     onOpenScanner: () -> Unit,
-    onOpenAlerts: () -> Unit,
+    onOpenAlerts: (String?) -> Unit,
+    onOpenSolanaPayUri: (String) -> Unit,
 ) {
     BackHandler { onDismiss() }
 
     val parsed = remember(rawText) { SolanaInputParser.parse(rawText) }
+    val targetPayUri = remember(parsed) {
+        (parsed as? ParsedSolanaTarget.SolanaPayUri)?.rawUri
+    }
+    LaunchedEffect(targetPayUri) {
+        val pay = targetPayUri ?: return@LaunchedEffect
+        onOpenSolanaPayUri(pay)
+    }
+
     val targetMint = remember(parsed) {
         when (parsed) {
             is ParsedSolanaTarget.Address -> parsed.base58
-            is ParsedSolanaTarget.SolanaPayUri -> parsed.splToken ?: parsed.recipient
             else -> null
         }
     }
@@ -233,6 +256,7 @@ private fun QuickAuditOverlayScreen(
         detectedAsWallet = false
         val res = withContext(Dispatchers.IO) {
             runCatching { apiClient.auditToken(proxyUrl, mint, ChartTimeframe.H24) }
+                .onFailure { if (it is CancellationException) throw it }
         }
         res.onSuccess { loaded ->
             HapticEngine.pulseForRisk(ctx, loaded.riskLevel)
@@ -256,6 +280,7 @@ private fun QuickAuditOverlayScreen(
         errorMsg = null
         val res = withContext(Dispatchers.IO) {
             runCatching { apiClient.inspectSolanaLink(proxyUrl, url, connectedWalletAddress) }
+                .onFailure { if (it is CancellationException) throw it }
         }
         res.onSuccess { loaded ->
             HapticEngine.pulseForRisk(ctx, loaded.riskLevel)
@@ -318,8 +343,8 @@ private fun QuickAuditOverlayScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = maxSheetHeight)
                     .imePadding()
+                    .heightIn(max = maxSheetHeight)
                     .clickable(enabled = false) {},
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 color = VigilPalette.Canvas,
@@ -349,7 +374,7 @@ private fun QuickAuditOverlayScreen(
                                 audit = data,
                                 onDismiss = onDismiss,
                                 onQuickSwap = { onQuickSwap(data.tokenAddress) },
-                                onOpenAlerts = onOpenAlerts,
+                                onOpenAlerts = { onOpenAlerts(data.tokenAddress) },
                                 onOpenFull = { onOpenFullDossier(data.tokenAddress) },
                                 onOpenOfficialMint = onOpenFullDossier,
                             )
@@ -451,6 +476,11 @@ private fun QuickAuditOverlayScreen(
                         }
                         else -> {
                             // Zero dead-end fallback: Quick Paste & Audit bar right over Telegram / X / Chrome
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
                             OverlayHeaderRow(
                                 title = "VIGIL Quick Audit",
                                 onDismiss = onDismiss,
@@ -565,6 +595,7 @@ private fun QuickAuditOverlayScreen(
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -623,10 +654,15 @@ private fun OverlayAuditContent(
 ) {
     val isHoneypot = audit.roundTripSim?.honeypotSuspected == true ||
         audit.roundTripSim?.verdict == "HONEYPOT" ||
+        audit.roundTripSim?.verdict == "HIGH_EXIT_LOSS" ||
+        (audit.roundTripSim?.roundTripLossPct ?: 0.0) >= 25.0 ||
         audit.security?.isHoneypot?.equals("yes", ignoreCase = true) == true
 
     val (verdictLabel, verdictColor) = when {
-        isHoneypot -> "Honeypot" to VigilPalette.Danger
+        audit.roundTripSim?.honeypotSuspected == true ||
+            audit.roundTripSim?.verdict == "HONEYPOT" ||
+            audit.security?.isHoneypot?.equals("yes", ignoreCase = true) == true -> "Honeypot" to VigilPalette.Danger
+        isHoneypot -> "High Exit Tax" to VigilPalette.Danger
         audit.riskLevel == RiskLevel.LOW -> "Clear" to VigilPalette.Safe
         audit.riskLevel == RiskLevel.MODERATE -> "Caution" to VigilPalette.Caution
         else -> "Risky" to VigilPalette.Danger
@@ -851,9 +887,10 @@ private fun OverlayAuditContent(
                         .weight(1.25f)
                         .height(48.dp),
                     shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f)),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.Danger,
-                        contentColor = Color.White,
+                        containerColor = VigilPalette.DangerSurface,
+                        contentColor = VigilPalette.Danger,
                     ),
                 ) {
                     Text("Block & close", fontWeight = FontWeight.Bold)
@@ -1058,9 +1095,10 @@ private fun OverlayLinkFirewallContent(
                         .weight(1.25f)
                         .height(48.dp),
                     shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f)),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.Danger,
-                        contentColor = Color.White,
+                        containerColor = VigilPalette.DangerSurface,
+                        contentColor = VigilPalette.Danger,
                     ),
                 ) {
                     Text("Block & close", fontWeight = FontWeight.Bold)

@@ -365,10 +365,11 @@ internal fun LinkInspectionReportBody(
                 Button(
                     onClick = onBlockAndClose,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(VigilRadius.sm),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f)),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.Danger,
-                        contentColor = Color.White,
+                        containerColor = VigilPalette.DangerSurface,
+                        contentColor = VigilPalette.Danger,
                     ),
                 ) {
                     Text("Block & close link", fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -377,9 +378,9 @@ internal fun LinkInspectionReportBody(
                 Button(
                     onClick = { onOpenExternal(report.targetUrl) },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(VigilRadius.sm),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (report.domainStatus == DomainTrustStatus.VERIFIED_OFFICIAL) VigilPalette.Safe else VigilPalette.Volt,
+                        containerColor = VigilPalette.Volt,
                         contentColor = VigilPalette.OnVolt,
                     ),
                 ) {

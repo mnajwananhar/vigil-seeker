@@ -12,6 +12,8 @@ sealed class ParsedSolanaTarget {
         val reference: String? = null,
         val label: String? = null,
         val memo: String? = null,
+        val cluster: String? = null,
+        val rawUri: String = "",
     ) : ParsedSolanaTarget()
     data class WebOrBlinkUrl(
         val url: String,
@@ -24,7 +26,25 @@ sealed class ParsedSolanaTarget {
  * from raw text, clipboard snippets, QR codes, or shared chat links.
  */
 object SolanaInputParser {
+    private const val MAX_SAFE_SOLANA_PAY_AMOUNT = 1_000_000_000.0
     private val SKR_REGEX = Regex("\\b([a-zA-Z0-9][a-zA-Z0-9_-]{0,31}\\.skr)\\b", RegexOption.IGNORE_CASE)
+
+    internal fun parseSafePositiveAmount(raw: String?): Double? {
+        val clean = raw?.trim()?.replace(",", ".") ?: return null
+        if (clean.isEmpty() || clean.length > 24) return null
+        val parsed = clean.toDoubleOrNull() ?: return null
+        if (!parsed.isFinite() || parsed <= 0.0 || parsed > MAX_SAFE_SOLANA_PAY_AMOUNT) return null
+        return parsed
+    }
+
+    private fun sanitizeMetaText(raw: String?): String? {
+        val cleaned = raw
+            ?.replace(Regex("[\\u0000-\\u001F\\u007F]"), " ")
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(120)
+        return cleaned?.takeIf { it.isNotEmpty() }
+    }
     private val HTTP_URL_REGEX = Regex("(https?://[^\\s<>\"']+)", RegexOption.IGNORE_CASE)
     private val URL_MINT_REGEXES = listOf(
         "pump.fun" to Regex("pump\\.fun/(?:coin/)?([1-9A-HJ-NP-Za-km-z]{32,44})", RegexOption.IGNORE_CASE),
@@ -71,13 +91,19 @@ object SolanaInputParser {
                         }
                     }
                 }
+                val explicitCluster = (params["c"] ?: params["cluster"])
+                    ?.trim()
+                    ?.lowercase()
+                    ?.takeIf { it == "devnet" || it == "mainnet" }
                 return ParsedSolanaTarget.SolanaPayUri(
                     recipient = recipient,
-                    amountSol = params["amount"]?.toDoubleOrNull(),
+                    amountSol = parseSafePositiveAmount(params["amount"]),
                     splToken = params["spl-token"]?.takeIf { SolanaMath.isValidBase58Address(it) },
                     reference = params["reference"]?.takeIf { SolanaMath.isValidBase58Address(it) },
-                    label = params["label"],
-                    memo = params["memo"] ?: params["message"],
+                    label = sanitizeMetaText(params["label"]),
+                    memo = sanitizeMetaText(params["memo"] ?: params["message"]),
+                    cluster = explicitCluster,
+                    rawUri = text,
                 )
             }
         }
@@ -101,7 +127,11 @@ object SolanaInputParser {
                 }
                 val recipient = (params["to"] ?: params["r"]).orEmpty().trim()
                 if (SolanaMath.isValidBase58Address(recipient) || recipient.endsWith(".skr", ignoreCase = true)) {
-                    val isDevnet = (params["c"] ?: params["cluster"]).equals("devnet", ignoreCase = true)
+                    val explicitCluster = (params["c"] ?: params["cluster"])
+                        ?.trim()
+                        ?.lowercase()
+                        ?.takeIf { it == "devnet" || it == "mainnet" }
+                    val isDevnet = explicitCluster == "devnet"
                     val tokenSym = (params["t"] ?: params["token"]).orEmpty().trim().uppercase()
                     val explicitMint = (params["m"] ?: params["mint"] ?: params["spl-token"])
                         ?.trim()
@@ -119,11 +149,13 @@ object SolanaInputParser {
                     }
                     return ParsedSolanaTarget.SolanaPayUri(
                         recipient = recipient,
-                        amountSol = (params["a"] ?: params["amount"])?.toDoubleOrNull(),
+                        amountSol = parseSafePositiveAmount(params["a"] ?: params["amount"]),
                         splToken = resolvedMint,
                         reference = (params["ref"] ?: params["reference"])?.takeIf { SolanaMath.isValidBase58Address(it) },
-                        label = label,
-                        memo = memo,
+                        label = sanitizeMetaText(label),
+                        memo = sanitizeMetaText(memo),
+                        cluster = explicitCluster,
+                        rawUri = candidateUrl,
                     )
                 }
             }

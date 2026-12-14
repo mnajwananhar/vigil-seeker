@@ -28,19 +28,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -69,6 +73,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -81,6 +86,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
@@ -111,7 +118,10 @@ fun ScanPayScreen(
 ) {
     val ctx = LocalContext.current
     val activity = ctx as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
     var torchEnabled by remember { mutableStateOf(false) }
     var manualInput by remember { mutableStateOf("") }
@@ -121,6 +131,18 @@ fun ScanPayScreen(
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED,
         )
+    }
+    DisposableEffect(lifecycleOwner, ctx) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(
+                    ctx,
+                    Manifest.permission.CAMERA,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
     var permissionRequestedOnce by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -157,8 +179,10 @@ fun ScanPayScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
                         .padding(horizontal = 32.dp)
-                        .padding(bottom = 120.dp),
+                        .padding(top = 72.dp, bottom = 210.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -345,7 +369,7 @@ fun ScanPayScreen(
                         )
                         Text(
                             text = "Scan a token QR, wallet, Blink, or Solana Pay code",
-                            color = Color.White.copy(alpha = 0.94f),
+                            color = VigilPalette.InkPrimary.copy(alpha = 0.94f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                         )
@@ -393,7 +417,7 @@ fun ScanPayScreen(
                                 if (torchEnabled) R.drawable.ic_v_torch_on else R.drawable.ic_v_torch_off,
                             ),
                             contentDescription = "Toggle flashlight",
-                            tint = if (torchEnabled) VigilPalette.Volt else Color.White,
+                            tint = if (torchEnabled) VigilPalette.Volt else VigilPalette.InkPrimary,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -406,10 +430,14 @@ fun ScanPayScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 92.dp)
-                .imePadding(),
+                .then(
+                    if (isImeVisible) {
+                        Modifier.imePadding().padding(bottom = 12.dp)
+                    } else {
+                        Modifier.navigationBarsPadding().padding(bottom = 92.dp)
+                    },
+                )
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Surface(
@@ -590,6 +618,13 @@ private fun BorderlessCameraQrPreview(
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { scanner.close() }
+            runCatching { executor.shutdown() }
+        }
+    }
+
     LaunchedEffect(torchEnabled, boundCamera) {
         runCatching { boundCamera?.cameraControl?.enableTorch(torchEnabled) }
     }
@@ -597,9 +632,13 @@ private fun BorderlessCameraQrPreview(
     DisposableEffect(isActive, lifecycleOwner) {
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
         var provider: ProcessCameraProvider? = null
+        var activeAnalysis: ImageAnalysis? = null
+        var disposed = false
         val listener = Runnable {
+            if (disposed) return@Runnable
             runCatching {
                 val p = providerFuture.get()
+                if (disposed) return@runCatching
                 provider = p
                 p.unbindAll()
                 if (!isActive) {
@@ -613,20 +652,26 @@ private fun BorderlessCameraQrPreview(
                     .setTargetResolution(Size(960, 720))
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
+                activeAnalysis = analysis
                 analysis.setAnalyzer(executor) { imageProxy ->
                     val mediaImage = imageProxy.image
-                    if (mediaImage != null) {
-                        val img = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                        scanner.process(img)
-                            .addOnSuccessListener { barcodes ->
-                                val raw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                                val now = System.currentTimeMillis()
-                                if (!raw.isNullOrBlank() && now - lastScanMs > 1800L) {
-                                    lastScanMs = now
-                                    currentOnQr(raw)
+                    if (mediaImage != null && !disposed) {
+                        try {
+                            val img = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                            scanner.process(img)
+                                .addOnSuccessListener { barcodes ->
+                                    if (disposed) return@addOnSuccessListener
+                                    val raw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+                                    val now = System.currentTimeMillis()
+                                    if (!raw.isNullOrBlank() && now - lastScanMs > 1800L) {
+                                        lastScanMs = now
+                                        currentOnQr(raw)
+                                    }
                                 }
-                            }
-                            .addOnCompleteListener { imageProxy.close() }
+                                .addOnCompleteListener { imageProxy.close() }
+                        } catch (_: Throwable) {
+                            imageProxy.close()
+                        }
                     } else {
                         imageProxy.close()
                     }
@@ -641,6 +686,8 @@ private fun BorderlessCameraQrPreview(
         }
         providerFuture.addListener(listener, ContextCompat.getMainExecutor(ctx))
         onDispose {
+            disposed = true
+            runCatching { activeAnalysis?.clearAnalyzer() }
             runCatching { provider?.unbindAll() }
             boundCamera = null
         }

@@ -1,6 +1,7 @@
 package com.vigilseeker.app.data
 
 import com.funkatronics.encoders.Base58
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -59,10 +60,25 @@ class SolanaRpcClient {
 
     companion object {
         const val DEVNET_RPC = "https://api.devnet.solana.com"
+        const val MAGICBLOCK_DEVNET_RPC = "https://rpc.magicblock.app/devnet"
+        const val RPCPOOL_DEVNET_RPC = "https://devnet.rpcpool.com"
+        const val ONFINALITY_DEVNET_RPC = "https://solana-devnet.api.onfinality.io/public"
         const val MAINNET_RPC = "https://api.mainnet-beta.solana.com"
         const val PUBLICNODE_MAINNET_RPC = "https://solana-rpc.publicnode.com"
-        val MAINNET_RPCS_FAST = listOf(PUBLICNODE_MAINNET_RPC, MAINNET_RPC)
-        val MAINNET_RPCS_ARCHIVAL = listOf(MAINNET_RPC, PUBLICNODE_MAINNET_RPC)
+        val DEVNET_PROXY_RPC = "${VigilApiClient.DEFAULT_PROXY_URL}/api/v1/rpc?network=devnet"
+        val MAINNET_PROXY_RPC = "${VigilApiClient.DEFAULT_PROXY_URL}/api/v1/rpc?network=mainnet"
+        val DEVNET_LEGACY_PROXY_RPC = "${VigilApiClient.LEGACY_WORKERS_PROXY_URL}/api/v1/rpc?network=devnet"
+        val MAINNET_LEGACY_PROXY_RPC = "${VigilApiClient.LEGACY_WORKERS_PROXY_URL}/api/v1/rpc?network=mainnet"
+        val DEVNET_RPCS = listOf(
+            DEVNET_PROXY_RPC,
+            MAGICBLOCK_DEVNET_RPC,
+            RPCPOOL_DEVNET_RPC,
+            ONFINALITY_DEVNET_RPC,
+            DEVNET_RPC,
+            DEVNET_LEGACY_PROXY_RPC,
+        )
+        val MAINNET_RPCS_FAST = listOf(PUBLICNODE_MAINNET_RPC, MAINNET_PROXY_RPC, MAINNET_RPC, MAINNET_LEGACY_PROXY_RPC)
+        val MAINNET_RPCS_ARCHIVAL = listOf(MAINNET_PROXY_RPC, MAINNET_RPC, PUBLICNODE_MAINNET_RPC, MAINNET_LEGACY_PROXY_RPC)
         const val SYSTEM_PROGRAM_ID = "11111111111111111111111111111111"
         const val MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
         const val SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
@@ -115,6 +131,9 @@ class SolanaRpcClient {
 
         private val DEVNET_MIRROR_MEMO_REGEX =
             Regex("VIGIL_M2:([1-9A-HJ-NP-Za-km-z]{32,44}):([1-9A-HJ-NP-Za-km-z]{32,44})")
+        private val MEMO_PREFIX_REGEX = Regex("^\\[\\d+]\\s*")
+        private val mintDecimalsCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        private val derivedAtaCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
         /**
          * Exact byte-for-byte mirror of proxy/src/devnetDex.ts `deriveDevnetMirrorMint`:
@@ -307,7 +326,7 @@ class SolanaRpcClient {
             out.write(transferData)
 
             // Instruction 2: Optional SPL Memo v2 receipt
-            if (includeMemo && memoText != null) {
+            if (memoText != null) {
                 val memoBytes = memoText.encodeToByteArray()
                 out.write(memoIdx)
                 writeCompactU16(out, 1)
@@ -441,10 +460,13 @@ class SolanaRpcClient {
 
         internal fun findProgramAddress(seeds: List<ByteArray>, programId: ByteArray): Pair<ByteArray, Int> {
             val marker = "ProgramDerivedAddress".encodeToByteArray()
+            val md = MessageDigest.getInstance("SHA-256")
+            val bumpByte = ByteArray(1)
             for (bump in 255 downTo 0) {
-                val md = MessageDigest.getInstance("SHA-256")
+                md.reset()
                 seeds.forEach { md.update(it) }
-                md.update(byteArrayOf(bump.toByte()))
+                bumpByte[0] = bump.toByte()
+                md.update(bumpByte)
                 md.update(programId)
                 md.update(marker)
                 val hash = md.digest()
@@ -459,13 +481,22 @@ class SolanaRpcClient {
             mintBase58: String,
             tokenProgramBase58: String = SPL_TOKEN_PROGRAM_ID,
         ): String {
-            val owner = Base58.decode(ownerBase58.trim())
-            val mint = Base58.decode(mintBase58.trim())
-            val tokenProgram = Base58.decode(tokenProgramBase58.trim())
+            val cleanOwner = ownerBase58.trim()
+            val cleanMint = mintBase58.trim()
+            val cleanProg = tokenProgramBase58.trim()
+            val cacheKey = "$cleanOwner|$cleanMint|$cleanProg"
+            derivedAtaCache[cacheKey]?.let { return it }
+            val owner = Base58.decode(cleanOwner)
+            val mint = Base58.decode(cleanMint)
+            val tokenProgram = Base58.decode(cleanProg)
             require(owner.size == 32 && mint.size == 32 && tokenProgram.size == 32) { "Invalid ATA seed length" }
             val ataProgram = Base58.decode(ASSOCIATED_TOKEN_PROGRAM_ID)
             val (pda, _) = findProgramAddress(listOf(owner, tokenProgram, mint), ataProgram)
-            return Base58.encodeToString(pda)
+            val encoded = Base58.encodeToString(pda)
+            if (derivedAtaCache.size < 512) {
+                derivedAtaCache[cacheKey] = encoded
+            }
+            return encoded
         }
 
         /**
@@ -631,6 +662,7 @@ class SolanaRpcClient {
             rawAccounts: List<RawParsedTokenAccount>,
             knownMeta: Map<String, CleanupTokenMeta> = emptyMap(),
             scannedAtMs: Long = System.currentTimeMillis(),
+            unpricedSkipDustMints: Set<String> = emptySet(),
         ): WalletCleanupReport {
             val cleanWallet = walletAddress.trim()
             val emptyMapByAcct = LinkedHashMap<String, EmptyTokenAccountItem>()
@@ -685,7 +717,8 @@ class SolanaRpcClient {
                     acct.lamports > 0L &&
                     canOwnerClose &&
                     hasSafeExtensions &&
-                    mint !in PROTECTED_NEVER_BURN_MINTS
+                    mint !in PROTECTED_NEVER_BURN_MINTS &&
+                    mint !in unpricedSkipDustMints
                 ) {
                     val rawBig = acct.rawAmount.trim().toBigIntegerOrNull()
                     val safeDecimals = acct.decimals.coerceIn(0, 18)
@@ -1178,8 +1211,6 @@ class SolanaRpcClient {
             }.getOrDefault(false)
         }
 
-    private val mintDecimalsCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
-
     /**
      * Resolves exact on-chain SPL / Token-2022 decimals for any Solana mint address.
      * Cached in-memory per process so repeated swap pair switches incur zero extra RPC calls.
@@ -1219,24 +1250,19 @@ class SolanaRpcClient {
     ): String? = withContext(Dispatchers.IO) {
         val clean = referencePubkey.trim()
         if (clean.length !in 32..44) return@withContext null
-        val urls = if (rpcUrl == DEVNET_RPC) listOf(DEVNET_RPC) else MAINNET_RPCS_FAST
-        for (url in urls) {
-            val hit = runCatching {
-                val cfg = JSONObject().put("limit", 3).put("commitment", "confirmed")
-                val res = rpcPost(url, "getSignaturesForAddress", JSONArray().put(clean).put(cfg))
-                val arr = res.optJSONArray("result") ?: return@runCatching null
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    if (item.isNull("err")) {
-                        val sig = item.optString("signature", "").trim()
-                        if (sig.length >= 40) return@runCatching sig
-                    }
+        runCatching {
+            val cfg = JSONObject().put("limit", 3).put("commitment", "confirmed")
+            val res = rpcPost(rpcUrl, "getSignaturesForAddress", JSONArray().put(clean).put(cfg))
+            val arr = res.optJSONArray("result") ?: return@runCatching null
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                if (item.isNull("err")) {
+                    val sig = item.optString("signature", "").trim()
+                    if (sig.length >= 40) return@runCatching sig
                 }
-                null
-            }.getOrNull()
-            if (hit != null) return@withContext hit
-        }
-        null
+            }
+            null
+        }.getOrNull()
     }
 
     /**
@@ -1394,6 +1420,209 @@ class SolanaRpcClient {
 
         // Oldest first so multiple equal-share transfers settle participants cleanly in arrival order
         results.sortedBy { if (it.blockTimeMs > 0L) it.blockTimeMs else Long.MAX_VALUE }
+    }
+
+    data class DetectedIncomingPayment(
+        val signature: String,
+        val assetSymbol: String,
+        val amount: Double,
+        val senderAddress: String?,
+        val memo: String?,
+        val blockTimeMs: Long,
+    )
+
+    /**
+     * Lightweight single-RPC-batch head signature check across BOTH [walletOwner] and its canonical
+     * USDC ATA (0 CoinGecko calls). Used by foreground wallet activity watcher to detect incoming
+     * SOL or USDC transfers without polling heavy history endpoints when nothing changed.
+     */
+    suspend fun fetchLatestWalletHeadSignature(
+        walletOwner: String,
+        cluster: String,
+    ): String? = withContext(Dispatchers.IO) {
+        val cleanOwner = walletOwner.trim()
+        if (cleanOwner.length !in 32..44) return@withContext null
+        val isDevnet = cluster.equals("devnet", ignoreCase = true)
+        val rpcUrl = if (isDevnet) DEVNET_RPC else MAINNET_RPC
+        val usdcMint = if (isDevnet) DEVNET_USDC_MINT else MAINNET_USDC_MINT
+        val usdcAta = runCatching {
+            findAssociatedTokenAddress(cleanOwner, usdcMint, SPL_TOKEN_PROGRAM_ID)
+        }.getOrNull()
+        val targets = listOfNotNull(cleanOwner, usdcAta).distinct()
+        val batch = JSONArray()
+        val cfg = JSONObject().put("limit", 2).put("commitment", "confirmed")
+        targets.forEachIndexed { idx, addr ->
+            batch.put(
+                JSONObject()
+                    .put("jsonrpc", "2.0")
+                    .put("id", idx + 1)
+                    .put("method", "getSignaturesForAddress")
+                    .put("params", JSONArray().put(addr).put(cfg)),
+            )
+        }
+        val resp = runCatching { rpcBatchPost(rpcUrl, batch, preferArchival = false) }.getOrNull()
+            ?: return@withContext null
+        var bestSig: String? = null
+        var bestSlot = -1L
+        for (i in 0 until resp.length()) {
+            val arr = resp.optJSONObject(i)?.optJSONArray("result") ?: continue
+            for (j in 0 until arr.length()) {
+                val item = arr.optJSONObject(j) ?: continue
+                if (!item.isNull("err")) continue
+                val sig = item.optString("signature", "").trim()
+                val slot = item.optLong("slot", 0L)
+                if (sig.length >= 40 && slot >= bestSlot) {
+                    bestSlot = slot
+                    bestSig = sig
+                }
+            }
+        }
+        bestSig
+    }
+
+    /**
+     * Inspects a confirmed transaction on [cluster] and extracts the exact net incoming SOL or SPL token
+     * received by [recipientOwner], along with sender address and memo.
+     */
+    suspend fun inspectConfirmedTransactionForRecipient(
+        signature: String,
+        recipientOwner: String,
+        cluster: String,
+        knownTokenSymbols: Map<String, String> = emptyMap(),
+    ): DetectedIncomingPayment? = withContext(Dispatchers.IO) {
+        val cleanSig = signature.trim()
+        val cleanRecipient = recipientOwner.trim()
+        if (cleanSig.length < 40 || cleanRecipient.length !in 32..44) return@withContext null
+        val isDevnet = cluster.equals("devnet", ignoreCase = true)
+        val rpcUrl = if (isDevnet) DEVNET_RPC else MAINNET_RPC
+        val opts = JSONObject()
+            .put("encoding", "jsonParsed")
+            .put("commitment", "confirmed")
+            .put("maxSupportedTransactionVersion", 1)
+        val txObj = runCatching {
+            rpcPost(rpcUrl, "getTransaction", JSONArray().put(cleanSig).put(opts))
+                .optJSONObject("result")
+        }.getOrNull() ?: return@withContext null
+        val meta = txObj.optJSONObject("meta") ?: return@withContext null
+        if (!meta.isNull("err")) return@withContext null
+
+        val blockTimeSec = txObj.optLong("blockTime", 0L)
+        val blockTimeMs = if (blockTimeSec > 0L) blockTimeSec * 1000L else System.currentTimeMillis()
+        val messageObj = txObj.optJSONObject("transaction")?.optJSONObject("message") ?: return@withContext null
+        val accountKeysArr = messageObj.optJSONArray("accountKeys") ?: return@withContext null
+
+        var recipientIndex = -1
+        var feePayer: String? = null
+        for (k in 0 until accountKeysArr.length()) {
+            val elem = accountKeysArr.opt(k)
+            val pubkey = when (elem) {
+                is JSONObject -> elem.optString("pubkey", "").trim()
+                is String -> elem.trim()
+                else -> ""
+            }
+            if (k == 0 && pubkey.isNotEmpty()) feePayer = pubkey
+            if (pubkey == cleanRecipient && recipientIndex == -1) recipientIndex = k
+        }
+
+        // 1. Check incoming SPL token balance increase for recipientOwner
+        val preTok = meta.optJSONArray("preTokenBalances")
+        val postTok = meta.optJSONArray("postTokenBalances")
+        val preByMint = HashMap<String, Double>()
+        if (preTok != null) {
+            for (i in 0 until preTok.length()) {
+                val b = preTok.optJSONObject(i) ?: continue
+                if (b.optString("owner") != cleanRecipient) continue
+                val mint = b.optString("mint", "").trim()
+                val ui = b.optJSONObject("uiTokenAmount") ?: continue
+                val amt = ui.optString("uiAmountString", "").toDoubleOrNull() ?: ui.optDouble("uiAmount", 0.0)
+                if (mint.isNotEmpty() && amt.isFinite()) {
+                    preByMint[mint] = (preByMint[mint] ?: 0.0) + amt
+                }
+            }
+        }
+        var bestSplMint: String? = null
+        var bestSplDelta = 0.0
+        if (postTok != null) {
+            val postByMint = HashMap<String, Double>()
+            for (i in 0 until postTok.length()) {
+                val b = postTok.optJSONObject(i) ?: continue
+                if (b.optString("owner") != cleanRecipient) continue
+                val mint = b.optString("mint", "").trim()
+                val ui = b.optJSONObject("uiTokenAmount") ?: continue
+                val amt = ui.optString("uiAmountString", "").toDoubleOrNull() ?: ui.optDouble("uiAmount", 0.0)
+                if (mint.isNotEmpty() && amt.isFinite()) {
+                    postByMint[mint] = (postByMint[mint] ?: 0.0) + amt
+                }
+            }
+            for ((mint, postAmt) in postByMint) {
+                val delta = postAmt - (preByMint[mint] ?: 0.0)
+                if (delta > bestSplDelta + 1e-9) {
+                    bestSplDelta = delta
+                    bestSplMint = mint
+                }
+            }
+        }
+
+        // 2. Check incoming native SOL balance increase for recipientOwner
+        val solDelta = if (recipientIndex >= 0) {
+            val preLamports = meta.optJSONArray("preBalances")?.optLong(recipientIndex, -1L) ?: -1L
+            val postLamports = meta.optJSONArray("postBalances")?.optLong(recipientIndex, -1L) ?: -1L
+            if (preLamports >= 0L && postLamports > preLamports) {
+                (postLamports - preLamports).toDouble() / 1_000_000_000.0
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        }
+
+        // Extract SPL Memo instruction if present
+        var memoText: String? = null
+        val instructions = messageObj.optJSONArray("instructions")
+        if (instructions != null) {
+            for (i in 0 until instructions.length()) {
+                val ix = instructions.optJSONObject(i) ?: continue
+                val prog = ix.optString("program", "").lowercase()
+                val progId = ix.optString("programId", "")
+                if (prog == "spl-memo" || progId == MEMO_PROGRAM_ID) {
+                    val parsedStr = ix.optString("parsed", "").trim()
+                    if (parsedStr.isNotEmpty() && !parsedStr.startsWith("{")) {
+                        memoText = parsedStr
+                        break
+                    }
+                }
+            }
+        }
+
+        val sender = feePayer?.takeIf { it != cleanRecipient }
+        when {
+            bestSplMint != null && bestSplDelta > 0.0 -> {
+                val sym = when {
+                    bestSplMint == MAINNET_USDC_MINT || bestSplMint == DEVNET_USDC_MINT -> "USDC"
+                    knownTokenSymbols[bestSplMint] != null -> knownTokenSymbols.getValue(bestSplMint)
+                    else -> bestSplMint.take(4).uppercase()
+                }
+                DetectedIncomingPayment(
+                    signature = cleanSig,
+                    assetSymbol = sym,
+                    amount = bestSplDelta,
+                    senderAddress = sender,
+                    memo = memoText,
+                    blockTimeMs = blockTimeMs,
+                )
+            }
+            solDelta >= 0.000005 -> {
+                DetectedIncomingPayment(
+                    signature = cleanSig,
+                    assetSymbol = "SOL",
+                    amount = solDelta,
+                    senderAddress = sender,
+                    memo = memoText,
+                    blockTimeMs = blockTimeMs,
+                )
+            }
+            else -> null
+        }
     }
 
     /**
@@ -1750,6 +1979,86 @@ class SolanaRpcClient {
             }.getOrElse { false to null }
         }
 
+    /**
+     * Send Firewall on-chain probe: inspects a candidate recipient address via `getAccountInfo`
+     * (jsonParsed) and, when unfunded (null account), checks `getSignaturesForAddress` (limit 1)
+     * to distinguish brand-new 0-tx wallets from active personal wallets, executable Programs,
+     * SPL / Token-2022 Mints, PDAs, and Token Accounts (ATAs, recovering the real owner wallet).
+     */
+    suspend fun inspectRecipientAccount(
+        address: String,
+        rpcUrl: String = MAINNET_RPC,
+    ): OnChainRecipientAccountProbe = withContext(Dispatchers.IO) {
+        val clean = address.trim()
+        try {
+            val infoParams = JSONArray()
+                .put(clean)
+                .put(JSONObject().put("encoding", "jsonParsed").put("commitment", "confirmed"))
+            val res = rpcPost(rpcUrl, "getAccountInfo", infoParams)
+            val resultObj = res.optJSONObject("result")
+            val valObj = if (resultObj != null && !resultObj.isNull("value")) {
+                resultObj.optJSONObject("value")
+            } else {
+                null
+            }
+            if (valObj != null) {
+                val lamports = valObj.optLong("lamports", 0L)
+                val ownerProgram = valObj.optString("owner").trim().takeIf { it.isNotBlank() }
+                val executable = valObj.optBoolean("executable", false)
+                val dataObj = valObj.optJSONObject("data")
+                val parsedObj = dataObj?.optJSONObject("parsed")
+                val parsedType = parsedObj?.optString("type")?.trim()?.takeIf { it.isNotBlank() }
+                val tokenAccountOwner = if (parsedType.equals("account", ignoreCase = true)) {
+                    parsedObj?.optJSONObject("info")?.optString("owner")?.trim()?.takeIf { it.length in 32..44 }
+                } else {
+                    null
+                }
+                return@withContext OnChainRecipientAccountProbe(
+                    address = clean,
+                    exists = true,
+                    lamports = lamports,
+                    ownerProgram = ownerProgram,
+                    executable = executable,
+                    parsedType = parsedType,
+                    tokenAccountOwner = tokenAccountOwner,
+                    hasPastTransactions = true,
+                    probeSucceeded = true,
+                )
+            }
+
+            // Account is unfunded (0 lamports). Check if it has ever transacted before.
+            val hasPastTx = runCatching {
+                val sigCfg = JSONObject().put("limit", 1).put("commitment", "confirmed")
+                val sigRes = rpcPost(rpcUrl, "getSignaturesForAddress", JSONArray().put(clean).put(sigCfg))
+                (sigRes.optJSONArray("result")?.length() ?: 0) > 0
+            }.getOrDefault(false)
+
+            OnChainRecipientAccountProbe(
+                address = clean,
+                exists = false,
+                lamports = 0L,
+                ownerProgram = null,
+                executable = false,
+                parsedType = null,
+                tokenAccountOwner = null,
+                hasPastTransactions = hasPastTx,
+                probeSucceeded = true,
+            )
+        } catch (_: Exception) {
+            OnChainRecipientAccountProbe(
+                address = clean,
+                exists = false,
+                lamports = 0L,
+                ownerProgram = null,
+                executable = false,
+                parsedType = null,
+                tokenAccountOwner = null,
+                hasPastTransactions = false,
+                probeSucceeded = false,
+            )
+        }
+    }
+
     enum class TxConfirmation {
         CONFIRMED,
         FAILED,
@@ -1774,43 +2083,99 @@ class SolanaRpcClient {
             .put("maxRetries", 3)
         val params = JSONArray().put(encoded).put(cfg)
         val endpoints = rpcEndpointsFor(rpcUrl, preferArchival = false)
+        var firstRpcError: Exception? = null
         var lastErr: Exception? = null
-        for (endpoint in endpoints) {
-            try {
-                val res = rpcPostSingle(endpoint, "sendTransaction", params)
-                val sigStr = res.optString("result").trim()
-                if (sigStr.length in 64..100) {
-                    return@withContext Base58.decode(sigStr)
-                }
-                val errObj = res.optJSONObject("error")
-                val errMsg = errObj?.optString("message")?.trim().orEmpty()
-                if (errMsg.contains("already been processed", ignoreCase = true) ||
-                    errMsg.contains("AlreadyProcessed", ignoreCase = true)
-                ) {
-                    if (expectedSig != null) return@withContext expectedSig
-                }
-                val isHardTxError = errMsg.contains("custom program error", ignoreCase = true) ||
-                    errMsg.contains("insufficient", ignoreCase = true) ||
-                    errMsg.contains("InstructionError", ignoreCase = true) ||
-                    errMsg.contains("Transaction simulation failed", ignoreCase = true)
-                val ex = IllegalStateException(
-                    errMsg.takeIf { it.isNotBlank() } ?: "Solana RPC rejected transaction",
+        // Android 15+ freezes backgrounded UID network access until ~60-400ms after returning
+        // from an external MWA wallet (Phantom/Solflare/FakeWallet). Retry across quick wake waves
+        // whenever every endpoint fails with a transient DNS/transport error.
+        val wakeDelaysMs = longArrayOf(0L, 280L, 650L, 1_100L)
+        for (wave in wakeDelaysMs.indices) {
+            if (wave > 0) {
+                android.util.Log.i(
+                    "VIGIL_MWA",
+                    "sendRawTransaction wake retry wave=$wave after ${wakeDelaysMs[wave]}ms (waiting for post-wallet network restore)",
                 )
-                if (isHardTxError) throw ex
-                lastErr = ex
-            } catch (e: IllegalStateException) {
-                if (e.message?.contains("simulation failed", ignoreCase = true) == true ||
-                    e.message?.contains("insufficient", ignoreCase = true) == true ||
-                    e.message?.contains("custom program error", ignoreCase = true) == true
-                ) {
-                    throw e
-                }
-                lastErr = e
-            } catch (e: Exception) {
-                lastErr = e
+                kotlinx.coroutines.delay(wakeDelaysMs[wave])
             }
+            var hadNonTransportError = false
+            for (endpoint in endpoints) {
+                try {
+                    val res = rpcPostSingle(endpoint, "sendTransaction", params)
+                    val sigStr = res.optString("result").trim()
+                    if (sigStr.length in 64..100) {
+                        android.util.Log.i("VIGIL_MWA", "sendRawTransaction[$endpoint] OK sig=$sigStr (wave=$wave)")
+                        return@withContext Base58.decode(sigStr)
+                    }
+                    val errObj = res.optJSONObject("error")
+                    val errMsg = errObj?.optString("message")?.trim().orEmpty()
+                    android.util.Log.w("VIGIL_MWA", "sendRawTransaction[$endpoint] RPC error: $errMsg (raw=${errObj?.toString()?.take(220)})")
+                    if (errMsg.contains("already been processed", ignoreCase = true) ||
+                        errMsg.contains("AlreadyProcessed", ignoreCase = true)
+                    ) {
+                        if (expectedSig != null) return@withContext expectedSig
+                    }
+                    val isHardTxError = errMsg.contains("custom program error", ignoreCase = true) ||
+                        errMsg.contains("insufficient", ignoreCase = true) ||
+                        errMsg.contains("InstructionError", ignoreCase = true) ||
+                        errMsg.contains("Transaction simulation failed", ignoreCase = true) ||
+                        errMsg.contains("signature verification", ignoreCase = true) ||
+                        errMsg.contains("Blockhash not found", ignoreCase = true) ||
+                        errMsg.contains("failed to deserialize", ignoreCase = true) ||
+                        errMsg.contains("invalid transaction", ignoreCase = true)
+                    val ex = IllegalStateException(
+                        errMsg.takeIf { it.isNotBlank() } ?: "Solana RPC rejected transaction",
+                    )
+                    hadNonTransportError = true
+                    if (firstRpcError == null && errMsg.isNotBlank()) firstRpcError = ex
+                    if (isHardTxError) throw ex
+                    lastErr = ex
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    val msg = e.message.orEmpty()
+                    android.util.Log.w("VIGIL_MWA", "sendRawTransaction[$endpoint] ISE: $msg")
+                    hadNonTransportError = true
+                    if (msg.contains("simulation failed", ignoreCase = true) ||
+                        msg.contains("insufficient", ignoreCase = true) ||
+                        msg.contains("custom program error", ignoreCase = true) ||
+                        msg.contains("signature verification", ignoreCase = true) ||
+                        msg.contains("Blockhash not found", ignoreCase = true) ||
+                        msg.contains("failed to deserialize", ignoreCase = true) ||
+                        msg.contains("invalid transaction", ignoreCase = true)
+                    ) {
+                        throw e
+                    }
+                    lastErr = e
+                } catch (e: Exception) {
+                    android.util.Log.w("VIGIL_MWA", "sendRawTransaction[$endpoint] EXC: ${e.javaClass.simpleName}: ${e.message}")
+                    lastErr = e
+                    val raw = e.message.orEmpty()
+                    val isTransientNetworkWake = e is java.net.UnknownHostException ||
+                        e is java.net.ConnectException ||
+                        e is java.net.NoRouteToHostException ||
+                        e is java.net.SocketException ||
+                        raw.contains("Unable to resolve host", ignoreCase = true) ||
+                        raw.contains("No address associated", ignoreCase = true) ||
+                        raw.contains("Network is unreachable", ignoreCase = true) ||
+                        raw.contains("Failed to connect", ignoreCase = true)
+                    if (!isTransientNetworkWake) {
+                        hadNonTransportError = true
+                    }
+                }
+            }
+            if (hadNonTransportError) break
         }
-        throw lastErr ?: IllegalStateException("Could not broadcast transaction to Solana RPC")
+        val preferredErr = firstRpcError ?: lastErr
+        val rawMsg = preferredErr?.message?.trim().orEmpty()
+        val friendly = when {
+            rawMsg.contains("Unable to resolve host", ignoreCase = true) ||
+                rawMsg.contains("Failed to connect", ignoreCase = true) ||
+                rawMsg.contains("timeout", ignoreCase = true) ->
+                "Network unreachable. Check your internet connection and try again."
+            rawMsg.isNotBlank() -> rawMsg
+            else -> "Could not broadcast transaction to Solana right now"
+        }
+        throw IllegalStateException(friendly, preferredErr)
     }
 
     /** Lightweight snapshot of the wallet's latest confirmed signature right before invoking MWA. */
@@ -1933,7 +2298,24 @@ class SolanaRpcClient {
         }
         val sigRes = rpcPost(rpcUrl, "getSignaturesForAddress", JSONArray().put(cleanAddr).put(sigCfg), preferArchival = true)
         val sigArr = sigRes.optJSONArray("result") ?: JSONArray()
-        if (sigArr.length() == 0) {
+        val ataSigArr = if (before.isNullOrBlank()) {
+            val usdcMint = if (isDevnet) DEVNET_USDC_MINT else MAINNET_USDC_MINT
+            val usdcAta = runCatching {
+                findAssociatedTokenAddress(cleanAddr, usdcMint, SPL_TOKEN_PROGRAM_ID)
+            }.getOrNull()
+            if (!usdcAta.isNullOrBlank()) {
+                val ataCfg = JSONObject().put("limit", minOf(8, safeLimit))
+                runCatching {
+                    rpcPost(rpcUrl, "getSignaturesForAddress", JSONArray().put(usdcAta).put(ataCfg), preferArchival = true)
+                        .optJSONArray("result")
+                }.getOrNull()
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        if (sigArr.length() == 0 && (ataSigArr == null || ataSigArr.length() == 0)) {
             return@withContext WalletHistoryPage(
                 address = cleanAddr,
                 network = if (isDevnet) "devnet" else "mainnet",
@@ -1950,21 +2332,33 @@ class SolanaRpcClient {
             val memo: String?,
         )
 
-        val rows = ArrayList<SigRow>(sigArr.length())
-        for (i in 0 until sigArr.length()) {
-            val o = sigArr.optJSONObject(i) ?: continue
-            val sig = o.optString("signature").trim()
-            if (sig.isBlank()) continue
-            val rawMemo = if (o.isNull("memo")) null else o.optString("memo")
-                ?.replace(Regex("^\\[\\d+]\\s*"), "")
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
-            rows += SigRow(
-                signature = sig,
-                err = !o.isNull("err"),
-                blockTimeSec = o.optLong("blockTime", 0L),
-                memo = rawMemo,
-            )
+        val seenSigs = HashSet<String>()
+        val rows = ArrayList<SigRow>(sigArr.length() + (ataSigArr?.length() ?: 0))
+        fun appendSigRows(arr: JSONArray?) {
+            if (arr == null) return
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val sig = o.optString("signature").trim()
+                if (sig.isBlank() || !seenSigs.add(sig)) continue
+                val rawMemo = if (o.isNull("memo")) null else o.optString("memo")
+                    .replace(MEMO_PREFIX_REGEX, "")
+                    .trim()
+                    .takeIf { it.isNotBlank() }
+                rows += SigRow(
+                    signature = sig,
+                    err = !o.isNull("err"),
+                    blockTimeSec = o.optLong("blockTime", 0L),
+                    memo = rawMemo,
+                )
+            }
+        }
+        appendSigRows(sigArr)
+        appendSigRows(ataSigArr)
+        if (ataSigArr != null && ataSigArr.length() > 0) {
+            rows.sortByDescending { it.blockTimeSec }
+        }
+        if (rows.size > safeLimit) {
+            rows.subList(safeLimit, rows.size).clear()
         }
 
         // Batch getTransaction in chunks of 10 with maxSupportedTransactionVersion = 1
@@ -2266,10 +2660,31 @@ class SolanaRpcClient {
     }
 
     private fun rpcEndpointsFor(rpcUrl: String, preferArchival: Boolean): List<String> = when {
-        rpcUrl == DEVNET_RPC -> listOf(DEVNET_RPC)
-        rpcUrl == MAINNET_RPC || rpcUrl == PUBLICNODE_MAINNET_RPC ->
+        // Route Devnet through VIGIL Cloudflare Worker RPC relay + independent Devnet RPCs
+        // so carrier DNS blocks on api.devnet.solana.com never fail Swap, Token Accounts, Send, or History.
+        rpcUrl == DEVNET_RPC || rpcUrl == DEVNET_PROXY_RPC || rpcUrl == MAGICBLOCK_DEVNET_RPC ->
+            DEVNET_RPCS
+        rpcUrl == MAINNET_RPC || rpcUrl == PUBLICNODE_MAINNET_RPC || rpcUrl == MAINNET_PROXY_RPC ->
             if (preferArchival) MAINNET_RPCS_ARCHIVAL else MAINNET_RPCS_FAST
-        else -> listOf(rpcUrl, PUBLICNODE_MAINNET_RPC, MAINNET_RPC).distinct()
+        else -> listOf(rpcUrl, MAINNET_PROXY_RPC, PUBLICNODE_MAINNET_RPC, MAINNET_RPC).distinct()
+    }
+
+    private fun isProviderRejectError(errObj: JSONObject?): Boolean {
+        if (errObj == null) return false
+        val code = errObj.optInt("code", 0)
+        if (code == 403 || code == 429 || code == -32029 || code == -32005 || code == -16401) {
+            return true
+        }
+        val msg = errObj.optString("message").lowercase()
+        return msg.contains("too many requests") ||
+            msg.contains("rate limit") ||
+            msg.contains("provider is blocked") ||
+            msg.contains("ip or provider is blocked") ||
+            msg.contains("paid plans only") ||
+            msg.contains("upgrade to paid") ||
+            msg.contains("must authenticate") ||
+            msg.contains("access forbidden") ||
+            msg.contains("unauthorized")
     }
 
     private fun rpcBatchPost(
@@ -2282,7 +2697,9 @@ class SolanaRpcClient {
         for (endpoint in endpoints) {
             val res = runCatching { rpcBatchPostSingle(endpoint, batchPayload) }
             if (res.isSuccess) return res.getOrThrow()
-            lastError = res.exceptionOrNull()
+            val err = res.exceptionOrNull()
+            if (err is CancellationException) throw err
+            lastError = err
         }
         throw (lastError as? Exception) ?: IllegalStateException("Solana RPC batch request failed")
     }
@@ -2305,7 +2722,11 @@ class SolanaRpcClient {
             if (code !in 200..299) {
                 throw IllegalStateException("Solana RPC Batch HTTP $code: ${body.take(160)}")
             }
-            JSONArray(body)
+            val arr = JSONArray(body)
+            if (arr.length() > 0 && isProviderRejectError(arr.optJSONObject(0)?.optJSONObject("error"))) {
+                throw IllegalStateException("Solana RPC Batch provider rejected request")
+            }
+            arr
         } finally {
             conn.disconnect()
         }
@@ -2319,12 +2740,31 @@ class SolanaRpcClient {
     ): JSONObject {
         val endpoints = rpcEndpointsFor(rpcUrl, preferArchival)
         var lastError: Throwable? = null
-        for (endpoint in endpoints) {
+        endpoints.forEachIndexed { idx, endpoint ->
+            if (idx > 0 && endpoint == endpoints[idx - 1]) {
+                runCatching { Thread.sleep(450L) }
+            }
             val res = runCatching { rpcPostSingle(endpoint, method, params) }
             if (res.isSuccess) return res.getOrThrow()
-            lastError = res.exceptionOrNull()
+            val err = res.exceptionOrNull()
+            if (err is CancellationException) throw err
+            lastError = err
         }
-        throw (lastError as? Exception) ?: IllegalStateException("Solana RPC $method failed")
+        val cleanMsg = lastError?.message?.trim()?.trimEnd(':')?.takeIf { it.isNotBlank() }
+        val friendly = when {
+            cleanMsg == null -> "Solana RPC $method failed"
+            cleanMsg.contains("Unable to resolve host", ignoreCase = true) ||
+                cleanMsg.contains("UnknownHostException", ignoreCase = true) ||
+                cleanMsg.contains("No address associated", ignoreCase = true) ||
+                cleanMsg.contains("Failed to connect", ignoreCase = true) ||
+                cleanMsg.contains("ECONNREFUSED", ignoreCase = true) ->
+                "Network unreachable. Check your internet connection and try again."
+            cleanMsg.contains("timeout", ignoreCase = true) ||
+                cleanMsg.contains("timed out", ignoreCase = true) ->
+                "Connection timed out. Please try again."
+            else -> cleanMsg
+        }
+        throw IllegalStateException(friendly, lastError)
     }
 
     private fun rpcPostSingle(rpcUrl: String, method: String, params: JSONArray): JSONObject {
@@ -2352,7 +2792,12 @@ class SolanaRpcClient {
             if (code !in 200..299) {
                 throw IllegalStateException("Solana RPC HTTP $code: ${body.take(160)}")
             }
-            JSONObject(body)
+            val json = JSONObject(body)
+            val errObj = json.optJSONObject("error")
+            if (isProviderRejectError(errObj)) {
+                throw IllegalStateException("Solana RPC provider unavailable: ${errObj?.optString("message").orEmpty()}")
+            }
+            json
         } finally {
             conn.disconnect()
         }

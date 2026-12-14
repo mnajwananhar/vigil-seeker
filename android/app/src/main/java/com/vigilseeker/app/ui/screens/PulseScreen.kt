@@ -18,12 +18,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -160,13 +164,14 @@ fun PulseScreen(
             RiskFilter.CAUTION -> rawPools.filter { it.riskLevel == RiskLevel.MODERATE }
             RiskFilter.HIGH_RISK -> rawPools.filter { it.riskLevel == RiskLevel.HIGH || it.riskLevel == RiskLevel.CRITICAL }
         }
-        when (state.marketSort) {
+        val sorted = when (state.marketSort) {
             MarketSort.DEFAULT -> byRisk
             MarketSort.VOLUME -> byRisk.sortedByDescending { it.volume24hUsd }
             MarketSort.LIQUIDITY -> byRisk.sortedByDescending { it.liquidityUsd }
             MarketSort.GAINERS -> byRisk.sortedByDescending { it.priceChange24h }
             MarketSort.SAFEST -> byRisk.sortedByDescending { it.healthScore }
         }
+        sorted.distinctBy { it.poolAddress.ifBlank { it.tokenAddress } }
     }
 
     val activeTabState = state.activeTabState
@@ -257,6 +262,8 @@ fun PulseScreen(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 132.dp),
                         )
                     }
                 }
@@ -323,7 +330,7 @@ fun PulseScreen(
                 }
                 if (state.isSearching) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp).padding(end = 6.dp),
+                        modifier = Modifier.padding(end = 6.dp).size(16.dp),
                         strokeWidth = 2.dp,
                         color = VigilPalette.Volt,
                     )
@@ -630,9 +637,10 @@ fun PulseScreen(
             onRefresh = onRefresh,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(bottom = 136.dp),
+                contentPadding = PaddingValues(bottom = 136.dp + navBottom),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 when {
@@ -647,27 +655,26 @@ fun PulseScreen(
                         (!isStocksTab || activeTabState.stocks.isEmpty()) -> {
                         item {
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                VexMascot(mood = VexMood.OFFLINE, size = 96.dp)
+                                VexMascot(mood = VexMood.OFFLINE, size = 104.dp)
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = activeTabState.error ?: state.radarError ?: "Markets unavailable right now.",
-                                    color = VigilPalette.InkSecondary,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = "Markets unavailable right now",
+                                    color = VigilPalette.InkPrimary,
+                                    fontFamily = VigilFonts.Display,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
                                     textAlign = TextAlign.Center,
                                 )
-                                Button(
-                                    onClick = onRefresh,
-                                    shape = RoundedCornerShape(VigilRadius.sm),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = VigilPalette.Volt,
-                                        contentColor = VigilPalette.OnVolt,
-                                    ),
-                                ) {
-                                    Text("Retry", fontWeight = FontWeight.Bold)
-                                }
+                                Text(
+                                    text = "Check your connection or pull down to refresh.",
+                                    color = VigilPalette.InkSecondary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
                     }
@@ -728,7 +735,7 @@ fun PulseScreen(
                     else -> {
                         itemsIndexed(
                             items = filteredPools,
-                            key = { idx, p -> "${p.poolAddress.ifBlank { p.tokenAddress }}_$idx" },
+                            key = { _, p -> p.poolAddress.ifBlank { p.tokenAddress } },
                         ) { idx, pool ->
                             val liveTick = livePrices[pool.tokenAddress]
                             MarketPoolRow(

@@ -48,7 +48,21 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
+const MAX_CACHE_ENTRIES = 500;
 const cache = new Map<string, CacheEntry<unknown>>();
+const inFlight = new Map<string, Promise<unknown>>();
+
+function setBoundedCache<T>(key: string, entry: CacheEntry<T>): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, entry);
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
 
 function getConfig() {
   const apiKey = (getEnv("COINGECKO_API_KEY") ?? "").trim();
@@ -82,18 +96,40 @@ async function withCache<T>(
   const now = Date.now();
   const existing = cache.get(key) as CacheEntry<T> | undefined;
   if (existing && existing.expiresAt > now) {
+    // Refresh LRU recency
+    cache.delete(key);
+    cache.set(key, existing);
     return { data: existing.value, cached: true };
   }
-  try {
+  const pending = inFlight.get(key) as Promise<T> | undefined;
+  if (pending) {
+    try {
+      const value = await pending;
+      return { data: value, cached: true };
+    } catch (err) {
+      if (existing) {
+        return { data: existing.value, cached: true };
+      }
+      throw err;
+    }
+  }
+  const promise = (async () => {
     const value = await fetcher();
     const ttl = customTtlMs ?? getConfig().cacheTtlMs;
-    cache.set(key, { value, expiresAt: now + ttl });
+    setBoundedCache(key, { value, expiresAt: Date.now() + ttl });
+    return value;
+  })();
+  inFlight.set(key, promise);
+  try {
+    const value = await promise;
     return { data: value, cached: false };
   } catch (err) {
     if (existing) {
       return { data: existing.value, cached: true };
     }
     throw err;
+  } finally {
+    inFlight.delete(key);
   }
 }
 
@@ -307,19 +343,18 @@ export async function fetchMarketOverview(): Promise<{ data: MarketOverview; cac
   });
 }
 
-async function enrichPoolsWithJupiterV2(pools: PoolRadarItem[]): Promise<PoolRadarItem[]> {
-  if (pools.length === 0) return pools;
+async function enrichPoolsWithJupiterV2Detailed(pools: PoolRadarItem[]): Promise<{
+  pools: PoolRadarItem[];
+  jupMap: Map<string, any>;
+}> {
+  if (pools.length === 0) return { pools, jupMap: new Map() };
   const mints = Array.from(new Set(pools.map((p) => p.tokenAddress).filter(Boolean)));
-  const [jupMap, rwaRegistry] = await Promise.all([
+  const [jupMap, rwaByMint] = await Promise.all([
     fetchJupiterTokensV2Meta(mints).catch(() => new Map()),
-    fetchSolanaRwaRegistry().catch(() => new Map<string, SolanaRwaEntry>()),
+    fetchSolanaRwaByMintIndex().catch(() => new Map<string, string>()),
   ]);
-  const rwaByMint = new Map<string, string>();
-  for (const entry of rwaRegistry.values()) {
-    rwaByMint.set(entry.solanaMint, entry.issuerName);
-  }
 
-  return pools.map((item) => {
+  const enriched = pools.map((item) => {
     const jupMeta = jupMap.get(item.tokenAddress) ?? null;
     const rwaIssuer = rwaByMint.get(item.tokenAddress) ?? null;
     const assessment = assessPoolRisk({
@@ -351,6 +386,11 @@ async function enrichPoolsWithJupiterV2(pools: PoolRadarItem[]): Promise<PoolRad
       signals: assessment.signals,
     };
   });
+  return { pools: enriched, jupMap };
+}
+
+async function enrichPoolsWithJupiterV2(pools: PoolRadarItem[]): Promise<PoolRadarItem[]> {
+  return (await enrichPoolsWithJupiterV2Detailed(pools)).pools;
 }
 
 export async function fetchSolanaRadar(): Promise<RadarResponse> {
@@ -426,11 +466,18 @@ function cleanRwaStockName(rawName: string): string {
     .trim();
 }
 
-async function fetchSolanaRwaRegistry(): Promise<Map<string, SolanaRwaEntry>> {
-  const { data } = await withCache<Array<[string, SolanaRwaEntry]>>(
-    "solana_rwa_issuer_registry_v1",
+async function fetchSolanaRwaIndexBundle(): Promise<{
+  byCoinId: Map<string, SolanaRwaEntry>;
+  byMint: Map<string, string>;
+}> {
+  const { data } = await withCache<{
+    byCoinId: Map<string, SolanaRwaEntry>;
+    byMint: Map<string, string>;
+  }>(
+    "solana_rwa_issuer_registry_v2",
     async () => {
-      const entries = new Map<string, SolanaRwaEntry>();
+      const byCoinId = new Map<string, SolanaRwaEntry>();
+      const byMint = new Map<string, string>();
       const settled = await Promise.allSettled(
         SOLANA_RWA_ISSUERS.map(async (issuer) => {
           const req = buildCoinGeckoRequest(`/rwas/issuers/${issuer.id}`);
@@ -446,27 +493,34 @@ async function fetchSolanaRwaRegistry(): Promise<Map<string, SolanaRwaEntry>> {
             const coinId = typeof t.id === "string" ? t.id.trim() : "";
             const solMint = typeof t.platforms?.solana === "string" ? t.platforms.solana.trim() : "";
             if (coinId && solMint.length >= 32 && solMint.length <= 44) {
-              entries.set(coinId, { solanaMint: solMint, issuerName: issuerLabel });
+              byCoinId.set(coinId, { solanaMint: solMint, issuerName: issuerLabel });
+              byMint.set(solMint, issuerLabel);
             }
           }
         })
       );
       void settled;
-      return Array.from(entries.entries());
+      return { byCoinId, byMint };
     },
     15 * 60_000
   );
-  return new Map<string, SolanaRwaEntry>(data);
+  return data;
+}
+
+async function fetchSolanaRwaRegistry(): Promise<Map<string, SolanaRwaEntry>> {
+  return (await fetchSolanaRwaIndexBundle()).byCoinId;
+}
+
+async function fetchSolanaRwaByMintIndex(): Promise<Map<string, string>> {
+  return (await fetchSolanaRwaIndexBundle()).byMint;
 }
 
 export async function lookupSolanaRwaIssuerByMint(mint: string): Promise<string | null> {
   const clean = mint.trim();
   if (!clean) return null;
   try {
-    const registry = await fetchSolanaRwaRegistry();
-    for (const entry of registry.values()) {
-      if (entry.solanaMint === clean) return entry.issuerName;
-    }
+    const byMint = await fetchSolanaRwaByMintIndex();
+    return byMint.get(clean) ?? null;
   } catch {
     // Non-fatal fallback
   }
@@ -560,7 +614,11 @@ export async function fetchPaginatedMarkets(
     };
   }
 
-  const cacheKey = `markets_v9_${tab}_${duration}_p${safePage}`;
+  // Share trending page-1 24h cache with fetchSolanaRadar() so startup never double-fetches CoinGecko
+  const cacheKey =
+    tab === "trending" && safePage === 1 && duration === "24h"
+      ? "solana_trending_pools_v9"
+      : `markets_v9_${tab}_${duration}_p${safePage}`;
   const { data } = await withCache<PoolRadarItem[]>(
     cacheKey,
     async () => {
@@ -618,7 +676,7 @@ export async function fetchPaginatedMarkets(
       ingestResponse(json);
       return await enrichPoolsWithJupiterV2(parsed);
     },
-    8_000
+    30_000
   );
 
   const maxPages = tab === "volume" ? 5 : 10;
@@ -634,6 +692,19 @@ export async function fetchPaginatedMarkets(
   };
 }
 
+// Per-mint live price cache (10s positive TTL, 60s negative TTL for unpriced mints)
+const perMintPriceCache = new Map<string, CacheEntry<LivePriceEntry | null>>();
+
+function setPerMintPrice(mint: string, entry: LivePriceEntry | null, ttlMs: number): void {
+  if (perMintPriceCache.has(mint)) perMintPriceCache.delete(mint);
+  perMintPriceCache.set(mint, { value: entry, expiresAt: Date.now() + ttlMs });
+  while (perMintPriceCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = perMintPriceCache.keys().next().value;
+    if (oldest === undefined) break;
+    perMintPriceCache.delete(oldest);
+  }
+}
+
 export async function fetchBatchLivePrices(mints: string[]): Promise<BatchPricesResponse> {
   const clean = Array.from(
     new Set(mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)))
@@ -643,62 +714,88 @@ export async function fetchBatchLivePrices(mints: string[]): Promise<BatchPrices
     return { prices: {}, fetchedAt: nowIso, attribution: ATTRIBUTION };
   }
 
-  const key = `batch_prices_v6_${clean.slice().sort().join(",")}`;
-  const { data } = await withCache<Record<string, LivePriceEntry>>(
-    key,
-    async () => {
-      const out: Record<string, LivePriceEntry> = {};
-      // 1. Sub-second Jupiter Price v3 primary (~125ms)
-      const jupMap = await fetchJupiterPricesV3(clean);
-      for (const [mint, val] of jupMap.entries()) {
-        out[mint] = {
-          mint,
-          priceUsd: val.priceUsd,
-          change24h: val.change24h,
-          source: "jupiter",
-        };
-      }
+  const now = Date.now();
+  const out: Record<string, LivePriceEntry> = {};
+  const toFetch: string[] = [];
 
-      // 2. CoinGecko Pro onchain simple token price fallback for any missing mints
-      const missing = clean.filter((m) => !out[m]).slice(0, 30);
-      if (missing.length > 0) {
-        try {
-          const req = buildOnchainRequest(
-            `/simple/networks/solana/token_price/${encodeURIComponent(missing.join(","))}?include_24hr_price_change=true`
-          );
-          const json = await fetchJson<{
-            data?: {
-              attributes?: {
-                token_prices?: Record<string, string>;
-                h24_price_change_percentage?: Record<string, string>;
-              };
-            };
-          }>(req.url, req.headers);
-          const tp = json.data?.attributes?.token_prices ?? {};
-          const ch = json.data?.attributes?.h24_price_change_percentage ?? {};
-          for (const mint of missing) {
-            const p = Number(tp[mint]);
-            if (Number.isFinite(p) && p > 0) {
-              const c = Number(ch[mint]);
-              out[mint] = {
-                mint,
-                priceUsd: p,
-                change24h: Number.isFinite(c) ? c : null,
-                source: "coingecko",
-              };
-            }
-          }
-        } catch {
-          // Non-fatal fallback
+  for (const mint of clean) {
+    const hit = perMintPriceCache.get(mint);
+    if (hit && hit.expiresAt > now) {
+      if (hit.value) out[mint] = hit.value;
+    } else {
+      toFetch.push(mint);
+    }
+  }
+
+  if (toFetch.length > 0) {
+    const key = `batch_prices_v7_${toFetch.slice().sort().join(",")}`;
+    const { data } = await withCache<Record<string, LivePriceEntry>>(
+      key,
+      async () => {
+        const fetched: Record<string, LivePriceEntry> = {};
+        // 1. Sub-second Jupiter Price v3 primary (~125ms)
+        const jupMap = await fetchJupiterPricesV3(toFetch);
+        for (const [mint, val] of jupMap.entries()) {
+          const entry: LivePriceEntry = {
+            mint,
+            priceUsd: val.priceUsd,
+            change24h: val.change24h,
+            source: "jupiter",
+          };
+          fetched[mint] = entry;
+          setPerMintPrice(mint, entry, 10_000);
         }
-      }
-      return out;
-    },
-    4_000
-  );
+
+        // 2. CoinGecko Pro onchain simple token price fallback for any missing mints
+        const missing = toFetch.filter((m) => !fetched[m]).slice(0, 30);
+        if (missing.length > 0) {
+          let cgAttempted = false;
+          try {
+            const req = buildOnchainRequest(
+              `/simple/networks/solana/token_price/${encodeURIComponent(missing.join(","))}?include_24hr_price_change=true`
+            );
+            const json = await fetchJson<{
+              data?: {
+                attributes?: {
+                  token_prices?: Record<string, string>;
+                  h24_price_change_percentage?: Record<string, string>;
+                };
+              };
+            }>(req.url, req.headers);
+            cgAttempted = true;
+            const tp = json.data?.attributes?.token_prices ?? {};
+            const ch = json.data?.attributes?.h24_price_change_percentage ?? {};
+            for (const mint of missing) {
+              const p = Number(tp[mint]);
+              if (Number.isFinite(p) && p > 0) {
+                const c = Number(ch[mint]);
+                const entry: LivePriceEntry = {
+                  mint,
+                  priceUsd: p,
+                  change24h: Number.isFinite(c) ? c : null,
+                  source: "coingecko",
+                };
+                fetched[mint] = entry;
+                setPerMintPrice(mint, entry, 10_000);
+              } else {
+                // Negative-cache unpriced mints for 60s so spam/devnet mints don't hammer CoinGecko
+                setPerMintPrice(mint, null, 60_000);
+              }
+            }
+          } catch {
+            // Non-fatal fallback; do not negative-cache on transient network error
+            void cgAttempted;
+          }
+        }
+        return fetched;
+      },
+      6_000
+    );
+    Object.assign(out, data);
+  }
 
   return {
-    prices: data,
+    prices: out,
     fetchedAt: nowIso,
     attribution: ATTRIBUTION,
   };
@@ -970,13 +1067,56 @@ const CANONICAL_SAFE_MINTS = new Set([
   "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", // WIF
 ]);
 
+async function fetchPoolOhlcv(
+  poolAddress: string,
+  timeframe: "1h" | "24h" | "7d" | "30d"
+): Promise<OhlcvPoint[]> {
+  if (!poolAddress) return [];
+  const { data } = await withCache<OhlcvPoint[]>(
+    `token_ohlcv_v1_${poolAddress}_${timeframe}`,
+    async () => {
+      try {
+        const tfSpec =
+          timeframe === "1h"
+            ? "minute?aggregate=5&limit=14"
+            : timeframe === "7d"
+              ? "hour?aggregate=4&limit=42"
+              : timeframe === "30d"
+                ? "day?aggregate=1&limit=30"
+                : "hour?aggregate=1&limit=24";
+        const ohlcvReq = buildOnchainRequest(
+          `/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/${tfSpec}`
+        );
+        const ohlcvJson = await fetchJson<{
+          data?: { attributes?: { ohlcv_list?: number[][] } };
+        }>(ohlcvReq.url, ohlcvReq.headers);
+        const rows = ohlcvJson.data?.attributes?.ohlcv_list ?? [];
+        if (rows.length >= 2) {
+          return rows
+            .slice()
+            .reverse()
+            .map((r) => ({ ts: toNum(r[0]), close: toNum(r[4]) }))
+            .filter((p) => p.close > 0);
+        }
+      } catch {
+        // Fallback to sparkline in caller
+      }
+      return [];
+    },
+    30_000
+  );
+  return data;
+}
+
 export async function fetchTokenAudit(
   tokenAddress: string,
   timeframe: "1h" | "24h" | "7d" | "30d" = "24h"
 ): Promise<TokenAuditResponse> {
   const clean = tokenAddress.trim();
-  const { data } = await withCache<TokenAuditResponse>(
-    `token_audit_v9_${clean}_${timeframe}`,
+  // Split heavy 11-source base audit (60s TTL) from lightweight per-timeframe OHLCV (30s TTL)
+  // so toggling 1H / 24H / 7D / 30D never re-burns security, holders, trades, or round-trip APIs!
+  const { data: baseAudit } = await withCache<TokenAuditResponse>(
+    `token_audit_base_v10_${clean}`,
     async () => {
       const req = buildOnchainRequest(
         `/networks/solana/tokens/${encodeURIComponent(clean)}?include=top_pools`
@@ -1054,35 +1194,6 @@ export async function fetchTokenAudit(
         .map((p) => parsePoolResource(p, tokenMap, dexMap));
 
       const primaryPool = topPools[0];
-      let ohlcvPoints: OhlcvPoint[] = [];
-      if (primaryPool?.poolAddress) {
-        try {
-          const tfSpec =
-            timeframe === "1h"
-              ? "minute?aggregate=5&limit=14"
-              : timeframe === "7d"
-                ? "hour?aggregate=4&limit=42"
-                : timeframe === "30d"
-                  ? "day?aggregate=1&limit=30"
-                  : "hour?aggregate=1&limit=24";
-          const ohlcvReq = buildOnchainRequest(
-            `/networks/solana/pools/${encodeURIComponent(primaryPool.poolAddress)}/ohlcv/${tfSpec}`
-          );
-          const ohlcvJson = await fetchJson<{
-            data?: { attributes?: { ohlcv_list?: number[][] } };
-          }>(ohlcvReq.url, ohlcvReq.headers);
-          const rows = ohlcvJson.data?.attributes?.ohlcv_list ?? [];
-          if (rows.length >= 2) {
-            ohlcvPoints = rows
-              .slice()
-              .reverse()
-              .map((r) => ({ ts: toNum(r[0]), close: toNum(r[4]) }))
-              .filter((p) => p.close > 0);
-          }
-        } catch {
-          // Fallback to sparkline below
-        }
-      }
 
       const cgLiq = topPools.reduce((acc, p) => acc + p.liquidityUsd, 0);
       const rawTotalLiquidityUsd = Math.max(cgLiq, dexSnap?.liquidityUsd ?? 0);
@@ -1225,23 +1336,10 @@ export async function fetchTokenAudit(
         });
       }
 
-      const ohlcvClose =
-        ohlcvPoints.length >= 2
-          ? ohlcvPoints.map((p) => p.close)
-          : primaryPool?.sparkline ??
-            synthSparkline(priceUsd, priceChange24h, priceChange1h, priceChange5m);
-      if (ohlcvPoints.length < 2 && ohlcvClose.length >= 2) {
-        const nowSec = Math.floor(Date.now() / 1000);
-        ohlcvPoints = ohlcvClose.map((c, idx) => ({
-          ts: nowSec - (ohlcvClose.length - 1 - idx) * 3600,
-          close: c,
-        }));
-      }
-
       return {
         tokenAddress: clean,
-        symbol: tokenRes?.attributes?.symbol ?? primaryPool?.symbol ?? clean.slice(0, 5),
-        name: tokenRes?.attributes?.name ?? primaryPool?.name ?? clean,
+        symbol: resolvedSymbol,
+        name: resolvedName,
         imageUrl: resolveLogoUrl(tokenRes?.attributes?.image_url ?? dexSnap?.imageUrl, clean),
         priceUsd,
         coingeckoGlobalPriceUsd,
@@ -1267,8 +1365,8 @@ export async function fetchTokenAudit(
         holderDistribution: secBundle.distribution,
         topPools,
         timeframe,
-        ohlcvClose,
-        ohlcvPoints,
+        ohlcvClose: [],
+        ohlcvPoints: [],
         security,
         topHolders,
         holdersChart,
@@ -1278,9 +1376,37 @@ export async function fetchTokenAudit(
         attribution: ATTRIBUTION,
       };
     },
-    18_000
+    60_000
   );
-  return data;
+
+  const primaryPool = baseAudit.topPools[0];
+  let ohlcvPoints = primaryPool?.poolAddress
+    ? await fetchPoolOhlcv(primaryPool.poolAddress, timeframe)
+    : [];
+  const ohlcvClose =
+    ohlcvPoints.length >= 2
+      ? ohlcvPoints.map((p) => p.close)
+      : primaryPool?.sparkline ??
+        synthSparkline(
+          baseAudit.priceUsd,
+          baseAudit.priceChange24h ?? 0,
+          baseAudit.priceChange1h ?? 0,
+          baseAudit.priceChange5m ?? 0
+        );
+  if (ohlcvPoints.length < 2 && ohlcvClose.length >= 2) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    ohlcvPoints = ohlcvClose.map((c, idx) => ({
+      ts: nowSec - (ohlcvClose.length - 1 - idx) * 3600,
+      close: c,
+    }));
+  }
+
+  return {
+    ...baseAudit,
+    timeframe,
+    ohlcvClose,
+    ohlcvPoints,
+  };
 }
 
 export async function searchSolanaPools(query: string): Promise<PoolRadarItem[]> {
@@ -1310,10 +1436,7 @@ export async function searchSolanaPools(query: string): Promise<PoolRadarItem[]>
       rawPools.push(item);
       if (rawPools.length >= 16) break;
     }
-    const enriched = await enrichPoolsWithJupiterV2(rawPools);
-    const jupMap = await fetchJupiterTokensV2Meta(enriched.map((p) => p.tokenAddress)).catch(
-      () => new Map()
-    );
+    const { pools: enriched, jupMap } = await enrichPoolsWithJupiterV2Detailed(rawPools);
 
     // Rank verified & CoinGecko-indexed tokens and true quote-side liquidity ABOVE unverified vanity impersonators!
     enriched.sort((a, b) => {
@@ -1334,48 +1457,94 @@ export async function searchSolanaPools(query: string): Promise<PoolRadarItem[]>
   return data;
 }
 
+type MultiTokenMetricEntry = {
+  symbol: string;
+  name: string;
+  decimals: number;
+  imageUrl: string | null;
+  priceUsd: number;
+  liquidityUsd: number;
+  volume24hUsd: number;
+  fdvUsd: number;
+  coingeckoCoinId: string | null;
+};
+
+const perMintMetricsCache = new Map<string, CacheEntry<MultiTokenMetricEntry | null>>();
+
+function setPerMintMetric(mint: string, entry: MultiTokenMetricEntry | null, ttlMs: number): void {
+  if (perMintMetricsCache.has(mint)) perMintMetricsCache.delete(mint);
+  perMintMetricsCache.set(mint, { value: entry, expiresAt: Date.now() + ttlMs });
+  while (perMintMetricsCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = perMintMetricsCache.keys().next().value;
+    if (oldest === undefined) break;
+    perMintMetricsCache.delete(oldest);
+  }
+}
+
 export async function fetchMultiTokenMetrics(
   mints: string[]
-): Promise<Map<string, { symbol: string; name: string; decimals: number; imageUrl: string | null; priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; coingeckoCoinId: string | null }>> {
-  const result = new Map<
-    string,
-    { symbol: string; name: string; decimals: number; imageUrl: string | null; priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; coingeckoCoinId: string | null }
-  >();
-  const clean = mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)).slice(0, 30);
+): Promise<Map<string, MultiTokenMetricEntry>> {
+  const result = new Map<string, MultiTokenMetricEntry>();
+  const clean = Array.from(
+    new Set(mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)))
+  ).slice(0, 30);
   if (clean.length === 0) return result;
 
-  const key = `multi_tokens_${clean.slice().sort().join(",")}`;
-  const { data } = await withCache(key, async () => {
-    const req = buildOnchainRequest(
-      `/networks/solana/tokens/multi/${encodeURIComponent(clean.join(","))}`
-    );
-    const json = await fetchJson<{ data?: RawGtResource[] }>(req.url, req.headers);
-    const entries: Array<[string, any]> = [];
-    for (const item of json.data ?? []) {
-      const a = item.attributes ?? {};
-      const addr = String(a.address ?? "");
-      if (!addr) continue;
-      const parsedDecimals = Number(a.decimals);
-      entries.push([
-        addr,
-        {
-          symbol: String(a.symbol ?? addr.slice(0, 4)),
-          name: String(a.name ?? a.symbol ?? addr),
-          decimals: Number.isFinite(parsedDecimals) && parsedDecimals >= 0 ? parsedDecimals : 6,
-          imageUrl: resolveLogoUrl(a.image_url, addr),
-          priceUsd: toNum(a.price_usd),
-          liquidityUsd: toNum(a.total_reserve_in_usd),
-          volume24hUsd: toNum(a.volume_usd?.h24),
-          fdvUsd: toNum(a.fdv_usd ?? a.market_cap_usd),
-          coingeckoCoinId: a.coingecko_coin_id ?? null,
-        },
-      ]);
+  const now = Date.now();
+  const toFetch: string[] = [];
+  for (const mint of clean) {
+    const hit = perMintMetricsCache.get(mint);
+    if (hit && hit.expiresAt > now) {
+      if (hit.value) result.set(mint, hit.value);
+    } else {
+      toFetch.push(mint);
     }
-    return entries;
-  });
+  }
 
-  for (const [k, v] of data) {
-    result.set(k, v);
+  if (toFetch.length > 0) {
+    const key = `multi_tokens_v2_${toFetch.slice().sort().join(",")}`;
+    const { data } = await withCache<Array<[string, MultiTokenMetricEntry]>>(
+      key,
+      async () => {
+        const req = buildOnchainRequest(
+          `/networks/solana/tokens/multi/${encodeURIComponent(toFetch.join(","))}`
+        );
+        const json = await fetchJson<{ data?: RawGtResource[] }>(req.url, req.headers);
+        const entries: Array<[string, MultiTokenMetricEntry]> = [];
+        const foundMints = new Set<string>();
+        for (const item of json.data ?? []) {
+          const a = item.attributes ?? {};
+          const addr = String(a.address ?? "");
+          if (!addr) continue;
+          const parsedDecimals = Number(a.decimals);
+          const metric: MultiTokenMetricEntry = {
+            symbol: String(a.symbol ?? addr.slice(0, 4)),
+            name: String(a.name ?? a.symbol ?? addr),
+            decimals: Number.isFinite(parsedDecimals) && parsedDecimals >= 0 ? parsedDecimals : 6,
+            imageUrl: resolveLogoUrl(a.image_url, addr),
+            priceUsd: toNum(a.price_usd),
+            liquidityUsd: toNum(a.total_reserve_in_usd),
+            volume24hUsd: toNum(a.volume_usd?.h24),
+            fdvUsd: toNum(a.fdv_usd ?? a.market_cap_usd),
+            coingeckoCoinId: a.coingecko_coin_id ?? null,
+          };
+          foundMints.add(addr);
+          setPerMintMetric(addr, metric, 45_000);
+          entries.push([addr, metric]);
+        }
+        for (const mint of toFetch) {
+          if (!foundMints.has(mint)) {
+            setPerMintMetric(mint, null, 60_000);
+          }
+        }
+        return entries;
+      },
+      45_000
+    );
+
+    for (const [k, v] of data) {
+      result.set(k, v);
+    }
   }
   return result;
 }

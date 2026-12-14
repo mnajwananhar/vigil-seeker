@@ -31,6 +31,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -75,13 +77,19 @@ fun SolEarnScreen(
     onUnstakeOption: (LstEarnOption) -> Unit,
 ) {
     val idleSol = (state.solBalanceCluster ?: 0.0).coerceAtLeast(0.0)
-    val defaultPreviewSol = remember(idleSol) {
+    val initialPreviewSol = remember {
         when {
             idleSol >= 0.015 -> (idleSol - 0.006).coerceAtLeast(0.005)
             else -> 10.0
         }
     }
-    var previewSol by remember(defaultPreviewSol) { mutableDoubleStateOf(defaultPreviewSol) }
+    var previewSol by remember { mutableDoubleStateOf(initialPreviewSol) }
+    var userEditedPreview by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(idleSol) {
+        if (!userEditedPreview && idleSol >= 0.015) {
+            previewSol = (idleSol - 0.006).coerceAtLeast(0.005)
+        }
+    }
 
     val options = state.lstEarnBundle?.options.orEmpty()
     val solPriceUsd = state.lstEarnBundle?.solPriceUsd?.takeIf { it > 0.0 }
@@ -118,6 +126,25 @@ fun SolEarnScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (state.solanaCluster != "mainnet") {
+                        item(key = "devnet_notice") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = VigilPalette.CautionSurface,
+                                border = BorderStroke(0.75.dp, VigilPalette.Caution.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "Liquid staking executes on Solana Mainnet only. Switch network in Settings to stake or unstake.",
+                                    color = VigilPalette.Caution,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                )
+                            }
+                        }
+                    }
+
                     // Interactive Yield Projection Card
                     item(key = "projection_card") {
                         val bestApy = bestOption?.apyPct ?: 5.2
@@ -214,7 +241,10 @@ fun SolEarnScreen(
                                             border = if (selected) BorderStroke(1.dp, VigilPalette.Volt.copy(alpha = 0.6f)) else null,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(VigilRadius.full))
-                                                .clickable { previewSol = amt },
+                                                .clickable {
+                                                    userEditedPreview = true
+                                                    previewSol = amt
+                                                },
                                         ) {
                                             Text(
                                                 text = label,
@@ -249,26 +279,45 @@ fun SolEarnScreen(
 
                         state.lstEarnError != null && options.isEmpty() -> {
                             item(key = "error") {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = VigilPalette.SurfaceLow,
-                                    modifier = Modifier.fillMaxWidth(),
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 40.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(state.lstEarnError, color = VigilPalette.InkSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                        Spacer(Modifier.width(12.dp))
-                                        Button(
-                                            onClick = onRefresh,
-                                            colors = ButtonDefaults.buttonColors(containerColor = VigilPalette.Volt, contentColor = VigilPalette.OnVolt),
-                                            shape = RoundedCornerShape(10.dp),
-                                        ) {
-                                            Text("Retry", fontWeight = FontWeight.Bold)
-                                        }
-                                    }
+                                    VexMascot(mood = VexMood.OFFLINE, size = 92.dp)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "Validator yields unavailable",
+                                        color = VigilPalette.InkPrimary,
+                                        fontFamily = VigilFonts.Display,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        text = "Check your connection or pull down to refresh.",
+                                        color = VigilPalette.InkSecondary,
+                                        fontSize = 13.sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                        }
+
+                        options.isEmpty() -> {
+                            item(key = "empty_waiting") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 44.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    VexMascot(mood = VexMood.SCAN, size = 76.dp)
+                                    CircularProgressIndicator(color = VigilPalette.Volt, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                    Text("Fetching live Solana validator yields...", color = VigilPalette.InkSecondary, fontSize = 13.sp)
                                 }
                             }
                         }

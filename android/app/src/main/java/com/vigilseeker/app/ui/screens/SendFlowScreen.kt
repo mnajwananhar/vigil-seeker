@@ -16,6 +16,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +78,8 @@ import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.data.AddressBookContact
 import com.vigilseeker.app.data.SendAssetOption
+import com.vigilseeker.app.data.SendFirewallReport
+import com.vigilseeker.app.data.SendFirewallStatus
 import com.vigilseeker.app.data.SendTransferReceipt
 import com.vigilseeker.app.data.WalletTxKind
 import com.vigilseeker.app.ui.components.VigilMotion
@@ -116,6 +119,8 @@ fun SendFlowScreen(
     state: VigilUiState,
     availableAssets: List<SendAssetOption>,
     onResolveSkr: (String, (String?) -> Unit) -> Unit,
+    onInspectRecipient: (String) -> Unit,
+    onAcknowledgeFirewall: (String) -> Unit,
     onCheckRecipientAta: (String, SendAssetOption) -> Unit,
     onExecuteTransfer: (asset: SendAssetOption, recipientInput: String, tokenAmount: Double, memo: String) -> Unit,
     onSaveContact: (name: String, addressOrDomain: String, note: String) -> String?,
@@ -152,7 +157,11 @@ fun SendFlowScreen(
     var entryInFiat by rememberSaveable { mutableStateOf(false) }
     var amountInput by rememberSaveable {
         mutableStateOf(
-            if (initialDraft != null && initialDraft.tokenAmount > 0.0) {
+            if (initialDraft != null &&
+                initialDraft.tokenAmount.isFinite() &&
+                initialDraft.tokenAmount > 0.0 &&
+                initialDraft.tokenAmount <= 1_000_000_000.0
+            ) {
                 BigDecimal.valueOf(initialDraft.tokenAmount)
                     .setScale(6, RoundingMode.DOWN)
                     .stripTrailingZeros()
@@ -175,11 +184,50 @@ fun SendFlowScreen(
     }
     var stepForward by remember { mutableStateOf(true) }
 
-    // Advance automatically to Step 4 Receipt as soon as ViewModel records a submitted transfer
+    // Sync SendFlow state whenever a new Solana Pay DeepLink / QR draft arrives while Send is open
+    var lastAppliedDraftKey by rememberSaveable {
+        mutableStateOf(
+            initialDraft?.let { "${it.recipientAddress}|${it.tokenAmount}|${it.splTokenMint}|${it.memo}|${it.referencePubkey}" }.orEmpty(),
+        )
+    }
+    LaunchedEffect(state.activePayDraft) {
+        val draft = state.activePayDraft ?: return@LaunchedEffect
+        val key = "${draft.recipientAddress}|${draft.tokenAmount}|${draft.splTokenMint}|${draft.memo}|${draft.referencePubkey}"
+        if (key != lastAppliedDraftKey) {
+            lastAppliedDraftKey = key
+            val nextRecipient = draft.recipientDomain?.takeIf { it.isNotBlank() }
+                ?: draft.recipientAddress.takeIf { it.isNotBlank() }
+                ?: ""
+            recipientInput = nextRecipient
+            resolvedRecipientAddr = draft.recipientAddress.takeIf { SolanaMath.isValidBase58Address(it) }
+            selectedMint = draft.splTokenMint
+                ?: state.sendPreselectedMint
+                ?: availableAssets.firstOrNull()?.mint
+                ?: "So11111111111111111111111111111111111111112"
+            entryInFiat = false
+            amountInput = if (draft.tokenAmount.isFinite() && draft.tokenAmount > 0.0 && draft.tokenAmount <= 1_000_000_000.0) {
+                BigDecimal.valueOf(draft.tokenAmount)
+                    .setScale(6, RoundingMode.DOWN)
+                    .stripTrailingZeros()
+                    .toPlainString()
+            } else {
+                ""
+            }
+            memoInput = draft.memo
+            stepForward = true
+            stepIndex = if (nextRecipient.isNotBlank()) SendStep.AMOUNT.ordinal else SendStep.RECIPIENT.ordinal
+        }
+    }
+
+    // Advance automatically to Step 4 Receipt as soon as ViewModel records a submitted transfer,
+    // and guard against blank Step 4 if receipt is cleared by a fresh Solana Pay URI or reset.
     LaunchedEffect(state.sendTransferReceipt?.signatureBase58) {
         if (state.sendTransferReceipt != null && stepIndex != SendStep.RECEIPT.ordinal) {
             stepForward = true
             stepIndex = SendStep.RECEIPT.ordinal
+        } else if (state.sendTransferReceipt == null && stepIndex == SendStep.RECEIPT.ordinal) {
+            stepForward = false
+            stepIndex = if (recipientInput.isNotBlank()) SendStep.AMOUNT.ordinal else SendStep.RECIPIENT.ordinal
         }
     }
 
@@ -221,13 +269,22 @@ fun SendFlowScreen(
         else parsedNumeric
     }
     val fiatAmountUsd: Double = remember(tokenAmount, selectedAsset.priceUsd) {
-        if (tokenAmount > 0.0 && selectedAsset.priceUsd > 0.0) tokenAmount * selectedAsset.priceUsd else 0.0
+        if (tokenAmount.isFinite() && tokenAmount > 0.0 && selectedAsset.priceUsd > 0.0) {
+            (tokenAmount * selectedAsset.priceUsd).takeIf { it.isFinite() } ?: 0.0
+        } else {
+            0.0
+        }
     }
 
     val activeStep = SendStep.entries[stepIndex.coerceIn(0, SendStep.entries.lastIndex)]
 
+    // Automatically run live Send Firewall (anti-poisoning + on-chain Mint/Program/ATA/unfunded check)
+    LaunchedEffect(resolvedRecipientAddr, state.solanaCluster) {
+        onInspectRecipient(resolvedRecipientAddr.orEmpty())
+    }
+
     // Trigger live on-chain ATA check whenever entering Review step for an SPL / Token-2022 asset
-    LaunchedEffect(activeStep, selectedAsset.mint, recipientInput, resolvedRecipientAddr) {
+    LaunchedEffect(activeStep, selectedAsset.mint, recipientInput, resolvedRecipientAddr, state.solanaCluster) {
         if (activeStep == SendStep.REVIEW) {
             val target = resolvedRecipientAddr ?: recipientInput.trim()
             onCheckRecipientAta(target, selectedAsset)
@@ -366,6 +423,11 @@ fun SendFlowScreen(
                             val trimmed = next.trim()
                             resolvedRecipientAddr = if (SolanaMath.isValidBase58Address(trimmed)) trimmed else null
                         },
+                        onUseSuggestedOwnerWallet = { ownerAddr ->
+                            recipientInput = ownerAddr
+                            resolvedRecipientAddr = ownerAddr
+                        },
+                        onAcknowledgeFirewall = onAcknowledgeFirewall,
                         onSelectTarget = { target, resolved ->
                             keyboard?.hide()
                             recipientInput = target
@@ -374,11 +436,19 @@ fun SendFlowScreen(
                                 onResolveSkr(target) { addr ->
                                     if (addr != null) {
                                         resolvedRecipientAddr = addr
-                                        navigateStep(SendStep.AMOUNT)
+                                        onInspectRecipient(addr)
                                     }
                                 }
-                            } else {
-                                navigateStep(SendStep.AMOUNT)
+                            } else if (resolvedRecipientAddr != null) {
+                                val targetAddr = resolvedRecipientAddr!!
+                                val existingFw = state.sendFirewallReport?.takeIf { it.targetAddress == targetAddr }
+                                val isTrustedContact = state.addressBookContacts.any { c ->
+                                    c.addressOrDomain.equals(targetAddr, ignoreCase = false) ||
+                                        c.resolvedAddress.equals(targetAddr, ignoreCase = false)
+                                }
+                                if (isTrustedContact && existingFw?.isHardBlocked != true) {
+                                    navigateStep(SendStep.AMOUNT)
+                                }
                             }
                         },
                         onContinue = {
@@ -406,6 +476,7 @@ fun SendFlowScreen(
 
                     SendStep.AMOUNT -> SendAmountStep(
                         state = state,
+                        resolvedRecipientAddr = resolvedRecipientAddr,
                         recipientDisplay = selectedContactName
                             ?: recipientInput.trim().takeIf { it.endsWith(".skr", ignoreCase = true) }
                             ?: PriceFormatter.shortAddress(resolvedRecipientAddr ?: recipientInput.trim(), 6, 4),
@@ -417,6 +488,12 @@ fun SendFlowScreen(
                         tokenAmount = tokenAmount,
                         fiatAmountUsd = fiatAmountUsd,
                         onChangeRecipient = { navigateStep(SendStep.RECIPIENT) },
+                        onUseSuggestedOwner = { ownerWallet ->
+                            recipientInput = ownerWallet
+                            resolvedRecipientAddr = ownerWallet
+                            onInspectRecipient(ownerWallet)
+                        },
+                        onAcknowledgeFirewall = onAcknowledgeFirewall,
                         onToggleAssetPicker = {
                             if (availableAssets.size > 1) {
                                 assetPickerExpanded = !assetPickerExpanded
@@ -510,6 +587,7 @@ fun SendFlowScreen(
                         fiatAmountUsd = fiatAmountUsd,
                         memo = memoInput,
                         onMemoChange = { if (it.length <= 80) memoInput = it },
+                        onAcknowledgeFirewall = onAcknowledgeFirewall,
                         onConnectWallet = onConnectWallet,
                         onSignAndSend = {
                             keyboard?.hide()
@@ -547,6 +625,8 @@ private fun SendRecipientStep(
     contacts: List<AddressBookContact>,
     recentRecipients: List<String>,
     onInputChange: (String) -> Unit,
+    onUseSuggestedOwnerWallet: (String) -> Unit,
+    onAcknowledgeFirewall: (String) -> Unit,
     onSelectTarget: (target: String, resolved: String?) -> Unit,
     onContinue: () -> Unit,
     onOpenScanner: () -> Unit,
@@ -558,7 +638,16 @@ private fun SendRecipientStep(
     val isBase58 = SolanaMath.isValidBase58Address(trimmed)
     val isOwnWallet = !state.walletAddress.isNullOrBlank() &&
         (trimmed == state.walletAddress || resolvedAddress == state.walletAddress)
-    val canProceed = (isBase58 || isSkr) && !isOwnWallet && !state.isResolvingSkr
+    val activeAddr = resolvedAddress ?: trimmed.takeIf { isBase58 }
+    val firewallReport = state.sendFirewallReport?.takeIf { activeAddr != null && it.targetAddress == activeAddr }
+    val firewallBlocked = firewallReport?.isHardBlocked == true
+    val firewallNeedsAck = firewallReport?.requiresExplicitAck == true && state.sendFirewallAckAddress != activeAddr
+    val canProceed = (isBase58 || isSkr) &&
+        !isOwnWallet &&
+        !state.isResolvingSkr &&
+        !state.isCheckingSendFirewall &&
+        !firewallBlocked &&
+        !firewallNeedsAck
 
     val filteredContacts = remember(contacts, trimmed) {
         if (trimmed.isEmpty()) contacts
@@ -730,6 +819,17 @@ private fun SendRecipientStep(
                         )
                     }
                 }
+            }
+
+            // Live Send Firewall Card (Anti Address Poisoning + Token Mint / Program / ATA Burn Blocker + Unfunded Check)
+            if (activeAddr != null && (state.isCheckingSendFirewall || firewallReport != null)) {
+                SendFirewallCard(
+                    isChecking = state.isCheckingSendFirewall,
+                    report = firewallReport,
+                    isAcknowledged = state.sendFirewallAckAddress == activeAddr,
+                    onAcknowledge = { onAcknowledgeFirewall(activeAddr) },
+                    onUseSuggestedOwnerWallet = onUseSuggestedOwnerWallet,
+                )
             }
 
             // Saved Address Book Contacts
@@ -969,6 +1069,7 @@ private fun SendRecipientStep(
 @Composable
 private fun SendAmountStep(
     state: VigilUiState,
+    resolvedRecipientAddr: String?,
     recipientDisplay: String,
     selectedAsset: SendAssetOption,
     availableAssets: List<SendAssetOption>,
@@ -978,6 +1079,8 @@ private fun SendAmountStep(
     tokenAmount: Double,
     fiatAmountUsd: Double,
     onChangeRecipient: () -> Unit,
+    onUseSuggestedOwner: (String) -> Unit,
+    onAcknowledgeFirewall: (String) -> Unit,
     onToggleAssetPicker: () -> Unit,
     onSelectAsset: (SendAssetOption) -> Unit,
     onToggleEntryMode: () -> Unit,
@@ -990,11 +1093,14 @@ private fun SendAmountStep(
     val usdToFiat = state.usdToDisplayRate
     val canFlipFiat = selectedAsset.priceUsd > 0.0
 
-    val validationError: String? = remember(tokenAmount, selectedAsset, state.solBalanceCluster) {
+    val minRentFloor = state.sendFirewallReport?.minRentSolRequired
+    val validationError: String? = remember(tokenAmount, selectedAsset, state.solBalanceCluster, minRentFloor) {
         if (tokenAmount <= 0.0) null
         else if (selectedAsset.isNativeSol) {
             val bd = BigDecimal.valueOf(tokenAmount)
             when {
+                minRentFloor != null && tokenAmount < minRentFloor ->
+                    "New 0-SOL wallet needs at least 0.000891 SOL for Solana rent exemption"
                 SolanaMath.isBelowRentExempt(bd) -> "Minimum SOL transfer is 0.00089 SOL"
                 !SolanaMath.hasSufficientSolWithFeeBuffer(selectedAsset.balance, bd) ->
                     "Insufficient SOL (keep 0.005 SOL for network fees)"
@@ -1011,7 +1117,23 @@ private fun SendAmountStep(
         }
     }
 
-    val canReview = tokenAmount > 0.0 && validationError == null
+    val amountFirewall = state.sendFirewallReport?.takeIf {
+        resolvedRecipientAddr != null && it.targetAddress == resolvedRecipientAddr
+    }
+    val amountFirewallHardBlocked = amountFirewall?.isHardBlocked == true
+    val amountFirewallNeedsAck = amountFirewall?.requiresExplicitAck == true &&
+        state.sendFirewallAckAddress != resolvedRecipientAddr
+    val showAmountFirewallCard = resolvedRecipientAddr != null && (
+        state.isCheckingSendFirewall ||
+            amountFirewallHardBlocked ||
+            amountFirewall?.status == SendFirewallStatus.DANGER_ADDRESS_POISONING
+        )
+
+    val canReview = tokenAmount > 0.0 &&
+        validationError == null &&
+        !state.isCheckingSendFirewall &&
+        !amountFirewallHardBlocked &&
+        !amountFirewallNeedsAck
 
     Column(
         modifier = Modifier
@@ -1061,6 +1183,17 @@ private fun SendAmountStep(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+
+            // Immediate Send Firewall guard on Step 2 (essential when arriving directly from a Solana Pay DeepLink / QR!)
+            if (showAmountFirewallCard && resolvedRecipientAddr != null) {
+                SendFirewallCard(
+                    isChecking = state.isCheckingSendFirewall,
+                    report = amountFirewall,
+                    isAcknowledged = state.sendFirewallAckAddress == resolvedRecipientAddr,
+                    onUseSuggestedOwnerWallet = onUseSuggestedOwner,
+                    onAcknowledge = { onAcknowledgeFirewall(resolvedRecipientAddr) },
+                )
             }
 
             // Asset Selector Card (Native SOL + any held SPL / Token-2022)
@@ -1333,6 +1466,7 @@ private fun SendReviewStep(
     fiatAmountUsd: Double,
     memo: String,
     onMemoChange: (String) -> Unit,
+    onAcknowledgeFirewall: (String) -> Unit,
     onConnectWallet: () -> Unit,
     onSignAndSend: () -> Unit,
 ) {
@@ -1342,6 +1476,10 @@ private fun SendReviewStep(
     val hasSufficientSolForAta = asset.isNativeSol ||
         !state.recipientNeedsAtaCreation ||
         (state.solBalanceCluster ?: 0.0) >= 0.00206
+    val reviewFirewall = state.sendFirewallReport?.takeIf { it.targetAddress == resolvedAddress }
+    val reviewBlocked = state.isCheckingSendFirewall ||
+        reviewFirewall?.isHardBlocked == true ||
+        (reviewFirewall?.requiresExplicitAck == true && state.sendFirewallAckAddress != resolvedAddress)
 
     Column(
         modifier = Modifier
@@ -1457,6 +1595,18 @@ private fun SendReviewStep(
                 }
             }
 
+            if (reviewFirewall != null && reviewFirewall.status != SendFirewallStatus.SAFE_CONTACT &&
+                reviewFirewall.status != SendFirewallStatus.SAFE_KNOWN_WALLET
+            ) {
+                SendFirewallCard(
+                    isChecking = state.isCheckingSendFirewall,
+                    report = reviewFirewall,
+                    isAcknowledged = state.sendFirewallAckAddress == resolvedAddress,
+                    onAcknowledge = { onAcknowledgeFirewall(resolvedAddress) },
+                    onUseSuggestedOwnerWallet = null,
+                )
+            }
+
             // Network & Fee Breakdown
             Surface(
                 shape = RoundedCornerShape(VigilRadius.md),
@@ -1472,7 +1622,7 @@ private fun SendReviewStep(
                     HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                     ReviewDetailRow(
                         label = "Asset",
-                        value = if (asset.isNativeSol) "Native SOL" else "${asset.name} (SPL TransferChecked)",
+                        value = if (asset.isNativeSol) "Native SOL" else "${asset.name} (SPL token)",
                     )
                     HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                     ReviewDetailRow(
@@ -1592,7 +1742,7 @@ private fun SendReviewStep(
 
         Button(
             onClick = { if (isConnected) onSignAndSend() else onConnectWallet() },
-            enabled = !state.txInFlight && (!isConnected || hasSufficientSolForAta),
+            enabled = !state.txInFlight && !reviewBlocked && (!isConnected || hasSufficientSolForAta),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 12.dp)
@@ -1747,7 +1897,10 @@ private fun SendReceiptStep(
                         mono = true,
                     )
                     HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
-                    ReviewDetailRow(label = "Network", value = "Solana ${receipt.cluster}")
+                    ReviewDetailRow(
+                        label = "Network",
+                        value = if (receipt.cluster.equals("devnet", ignoreCase = true)) "Solana Devnet" else "Solana Mainnet",
+                    )
                     HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                     ReviewDetailRow(label = "Fee", value = receipt.feeSummary)
                     if (receipt.memo.isNotBlank()) {
@@ -2014,5 +2167,263 @@ private fun formatSendRawInput(raw: String, modeCode: String): String {
         "$grouped$decSep${parts[1]}"
     } else {
         grouped
+    }
+}
+
+@Composable
+private fun SendFirewallCard(
+    isChecking: Boolean,
+    report: SendFirewallReport?,
+    isAcknowledged: Boolean,
+    onAcknowledge: () -> Unit,
+    onUseSuggestedOwnerWallet: ((String) -> Unit)?,
+) {
+    if (isChecking && report == null) {
+        Surface(
+            shape = RoundedCornerShape(VigilRadius.md),
+            color = VigilPalette.SurfaceLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(15.dp),
+                    color = VigilPalette.Volt,
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = "Verifying recipient on Solana...",
+                    color = VigilPalette.InkSecondary,
+                    fontSize = 12.5.sp,
+                )
+            }
+        }
+        return
+    }
+    if (report == null) return
+
+    val isDanger = report.isHardBlocked || report.status == SendFirewallStatus.DANGER_ADDRESS_POISONING
+    val isCaution = report.status == SendFirewallStatus.CAUTION_UNFUNDED_WALLET ||
+        report.status == SendFirewallStatus.CAUTION_UNVERIFIED_OFFLINE
+    val isSafe = report.status == SendFirewallStatus.SAFE_CONTACT ||
+        report.status == SendFirewallStatus.SAFE_KNOWN_WALLET
+
+    val bgColor = when {
+        isDanger -> VigilPalette.DangerDiffTint
+        isCaution -> VigilPalette.CautionSurface
+        else -> VigilPalette.SafeSurface
+    }
+    val accentColor = when {
+        isDanger -> VigilPalette.Danger
+        isCaution -> VigilPalette.Caution
+        else -> VigilPalette.Safe
+    }
+
+    Surface(
+        shape = RoundedCornerShape(VigilRadius.md),
+        color = bgColor,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = if (isDanger) 0.55f else 0.32f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (isDanger) {
+                    VexMascot(
+                        mood = VexMood.ALERT,
+                        size = 40.dp,
+                        interactive = false,
+                        showShadow = false,
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(
+                            if (isSafe) R.drawable.ic_risk_verified else R.drawable.ic_risk_warning,
+                        ),
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = report.title,
+                            color = accentColor,
+                            fontFamily = VigilFonts.Display,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                        )
+                        if (isChecking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(11.dp),
+                                color = accentColor,
+                                strokeWidth = 1.6.dp,
+                            )
+                        }
+                    }
+                    Text(
+                        text = report.detail,
+                        color = VigilPalette.InkPrimary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
+            }
+
+            // Visual side-by-side poisoning diff (matching edges vs differing middle)
+            val lookalikeAddr = report.poisonedLookalikeAddress
+            if (report.status == SendFirewallStatus.DANGER_ADDRESS_POISONING && lookalikeAddr != null) {
+                val pLen = report.poisonMatchPrefixLen.coerceIn(4, 8)
+                val sLen = report.poisonMatchSuffixLen.coerceIn(4, 8)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = VigilPalette.Canvas.copy(alpha = 0.72f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Entered address (untrusted)",
+                            color = VigilPalette.Danger,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = highlightAddressDiff(report.targetAddress, pLen, sLen, edgeColor = VigilPalette.Danger),
+                            fontFamily = VigilFonts.Mono,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                        Text(
+                            text = "${report.poisonedLookalikeLabel ?: "Trusted wallet"} (saved/recent)",
+                            color = VigilPalette.Safe,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = highlightAddressDiff(lookalikeAddr, pLen, sLen, edgeColor = VigilPalette.Safe),
+                            fontFamily = VigilFonts.Mono,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                }
+            }
+
+            // 1-tap Auto-Fix when user accidentally pasted an SPL Token Account (ATA) instead of wallet
+            val ownerSuggestion = report.suggestedOwnerWallet
+            if (report.status == SendFirewallStatus.BLOCKED_TOKEN_ACCOUNT &&
+                ownerSuggestion != null &&
+                onUseSuggestedOwnerWallet != null
+            ) {
+                Button(
+                    onClick = { onUseSuggestedOwnerWallet(ownerSuggestion) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VigilPalette.Volt,
+                        contentColor = VigilPalette.OnVolt,
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                ) {
+                    Text(
+                        text = "Use owner wallet (${PriceFormatter.shortAddress(ownerSuggestion, 4, 4)})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            // Explicit acknowledgement gate for Address Poisoning warnings
+            if (report.requiresExplicitAck) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isAcknowledged) VigilPalette.SurfaceMid else VigilPalette.Canvas.copy(alpha = 0.65f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isAcknowledged) VigilPalette.Volt else VigilPalette.Danger.copy(alpha = 0.45f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !isAcknowledged) { onAcknowledge() },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (isAcknowledged) VigilPalette.Volt else VigilPalette.SurfaceHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isAcknowledged) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_v_check),
+                                    contentDescription = null,
+                                    tint = VigilPalette.OnVolt,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (isAcknowledged) {
+                                "Full address verified manually"
+                            } else {
+                                "I verified every character of this address"
+                            },
+                            color = VigilPalette.InkPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun highlightAddressDiff(
+    addr: String,
+    prefixLen: Int,
+    suffixLen: Int,
+    edgeColor: Color,
+) = buildAnnotatedString {
+    if (addr.length <= prefixLen + suffixLen) {
+        withStyle(SpanStyle(color = VigilPalette.InkPrimary)) { append(addr) }
+        return@buildAnnotatedString
+    }
+    withStyle(SpanStyle(color = edgeColor, fontWeight = FontWeight.Bold)) {
+        append(addr.take(prefixLen))
+    }
+    withStyle(SpanStyle(color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)) {
+        append(addr.substring(prefixLen, addr.length - suffixLen))
+    }
+    withStyle(SpanStyle(color = edgeColor, fontWeight = FontWeight.Bold)) {
+        append(addr.takeLast(suffixLen))
     }
 }

@@ -47,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,15 +63,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vigilseeker.app.AlertTokenPreset
 import com.vigilseeker.app.R
 import com.vigilseeker.app.VigilUiState
 import com.vigilseeker.app.VigilViewModel
 import com.vigilseeker.app.data.FeedTab
+import com.vigilseeker.app.data.LimitOrderDirection
+import com.vigilseeker.app.data.LimitOrderEngine
+import com.vigilseeker.app.data.LimitOrderExpiry
+import com.vigilseeker.app.data.LivePriceTick
 import com.vigilseeker.app.data.RiskLevel
+import com.vigilseeker.app.data.SwapOrderMode
 import com.vigilseeker.app.data.SwapPickerSide
 import com.vigilseeker.app.data.SwapReceiptState
 import com.vigilseeker.app.data.SwapTokenAsset
@@ -80,6 +88,8 @@ import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaMath
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
 private val SwapEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
@@ -98,6 +108,8 @@ fun BuyTokenSheet(
     payBalance: Double?,
     receiveBalance: Double?,
     isHighExitDanger: Boolean,
+    livePricesFlow: StateFlow<Map<String, LivePriceTick>> = remember { MutableStateFlow(emptyMap()) },
+    quoteSecondsLeftFlow: StateFlow<Int> = remember { MutableStateFlow(state.quoteSecondsLeft) },
     onDismiss: () -> Unit,
     onOpenTokenPicker: (SwapPickerSide) -> Unit,
     onCloseTokenPicker: () -> Unit,
@@ -107,7 +119,14 @@ fun BuyTokenSheet(
     onAmountChange: (String) -> Unit,
     onApplyPreset: (Double) -> Unit,
     onSelectSlippageBps: (Int) -> Unit,
+    onSelectOrderMode: (SwapOrderMode) -> Unit,
+    onLimitTargetPriceChange: (String) -> Unit,
+    onApplyLimitPresetPct: (Double) -> Unit,
+    onSelectLimitExpiry: (LimitOrderExpiry) -> Unit,
     onConfirmBuy: () -> Unit,
+    onConfirmCreateLimitOrder: () -> Unit,
+    onSwitchToMainnet: () -> Unit,
+    onOpenActiveLimitOrders: () -> Unit,
     onSetExitPlan: (AlertTokenPreset) -> Unit,
     onCopyTx: (String) -> Unit,
 ) {
@@ -143,8 +162,11 @@ fun BuyTokenSheet(
         val isReceivingSol = receive.mint == VigilViewModel.SOL_MINT
         val isMainnet = state.solanaCluster == "mainnet"
         val quote = state.jupiterQuote
+        val livePrices by livePricesFlow.collectAsStateWithLifecycle()
+        val liveQuoteSecondsLeft by quoteSecondsLeftFlow.collectAsStateWithLifecycle()
 
         val payPriceUsd: Double = when {
+            livePrices[pay.mint]?.priceUsd?.let { it > 0.0 } == true -> livePrices[pay.mint]!!.priceUsd
             pay.priceUsd > 0.0 -> pay.priceUsd
             isPayingSol -> state.market.solPriceUsd
             pay.mint == VigilViewModel.USDC_MINT || pay.mint == VigilViewModel.USDT_MINT -> 1.0
@@ -152,6 +174,7 @@ fun BuyTokenSheet(
             else -> 0.0
         }
         val receivePriceUsd: Double = when {
+            livePrices[receive.mint]?.priceUsd?.let { it > 0.0 } == true -> livePrices[receive.mint]!!.priceUsd
             receive.priceUsd > 0.0 -> receive.priceUsd
             isReceivingSol -> state.market.solPriceUsd
             receive.mint == VigilViewModel.USDC_MINT || receive.mint == VigilViewModel.USDT_MINT -> 1.0
@@ -162,11 +185,45 @@ fun BuyTokenSheet(
         var showSlippageRow by remember { mutableStateOf(false) }
         var showLedgerExpanded by remember { mutableStateOf(false) }
         var flipSpins by remember { mutableIntStateOf(0) }
+        var keypadTargetIsLimitPrice by remember { mutableStateOf(false) }
+        val isLimitMode = state.swapOrderMode == SwapOrderMode.LIMIT
+        LaunchedEffect(isLimitMode) {
+            if (!isLimitMode) keypadTargetIsLimitPrice = false
+        }
         val flipRotation by animateFloatAsState(
             targetValue = flipSpins * 180f,
             animationSpec = tween(200, easing = SwapEaseOut),
             label = "swap_flip_rot",
         )
+
+        val limitEval = remember(
+            isLimitMode,
+            state.solanaCluster,
+            pay,
+            receive,
+            state.buySolInput,
+            state.limitTargetPriceInput,
+            payPriceUsd,
+            receivePriceUsd,
+            payBalance,
+            state.solBalanceCluster,
+            state.walletAddress,
+        ) {
+            if (!isLimitMode) null
+            else LimitOrderEngine.evaluate(
+                cluster = state.solanaCluster,
+                payAsset = pay,
+                receiveAsset = receive,
+                payAmountText = state.buySolInput,
+                targetPriceText = state.limitTargetPriceInput,
+                payPriceUsd = payPriceUsd,
+                receivePriceUsd = receivePriceUsd,
+                payBalance = payBalance,
+                solBalance = state.solBalanceCluster,
+                walletConnected = state.walletAddress != null,
+                isPayingSol = isPayingSol,
+            )
+        }
 
         val outQtyDouble = if (quote != null) {
             if (isReceivingSol) {
@@ -177,6 +234,9 @@ fun BuyTokenSheet(
         } else 0.0
 
         val outDisplay = when {
+            isLimitMode && limitEval != null && limitEval.expectedReceiveUi > 0.0 ->
+                PriceFormatter.formatTokenQty(limitEval.expectedReceiveUi)
+            isLimitMode -> "0"
             quote != null -> PriceFormatter.formatTokenQty(outQtyDouble)
             state.isFetchingQuote -> "..."
             else -> "0"
@@ -199,7 +259,12 @@ fun BuyTokenSheet(
         val insufficientSol = isPayingSol &&
             state.walletAddress != null &&
             inputBd != null &&
-            !SolanaMath.hasSufficientSolWithFeeBuffer(state.solBalanceCluster, inputBd)
+            if (isLimitMode) {
+                state.solBalanceCluster == null ||
+                    (inputQtyDouble + LimitOrderEngine.MIN_SOL_BUFFER_FOR_PAY_SOL) > state.solBalanceCluster + 1e-6
+            } else {
+                !SolanaMath.hasSufficientSolWithFeeBuffer(state.solBalanceCluster, inputBd)
+            }
         val insufficientToken = !isPayingSol &&
             state.walletAddress != null &&
             inputBd != null &&
@@ -207,10 +272,22 @@ fun BuyTokenSheet(
         val insufficientGasForSpl = !isPayingSol &&
             state.walletAddress != null &&
             state.solBalanceCluster != null &&
-            state.solBalanceCluster < 0.00001
+            state.solBalanceCluster < if (isLimitMode) LimitOrderEngine.MIN_SOL_BUFFER_FOR_PAY_SPL else 0.00001
         val hasBalanceError = insufficientSol || insufficientToken || insufficientGasForSpl
 
         fun appendDigit(d: String) {
+            if (isLimitMode && keypadTargetIsLimitPrice) {
+                val cur = state.limitTargetPriceInput
+                if (d == "." && cur.contains(".")) return
+                val next = when {
+                    cur == "0" && d != "." -> d
+                    cur.isEmpty() && d == "." -> "0."
+                    cur.length >= 13 -> cur
+                    else -> cur + d
+                }
+                onLimitTargetPriceChange(next)
+                return
+            }
             val cur = state.buySolInput
             if (d == "." && cur.contains(".")) return
             val next = when {
@@ -223,6 +300,11 @@ fun BuyTokenSheet(
         }
 
         fun backspaceDigit() {
+            if (isLimitMode && keypadTargetIsLimitPrice) {
+                val cur = state.limitTargetPriceInput
+                if (cur.isNotEmpty()) onLimitTargetPriceChange(cur.dropLast(1))
+                return
+            }
             val cur = state.buySolInput
             if (cur.isNotEmpty()) {
                 onAmountChange(cur.dropLast(1))
@@ -260,33 +342,54 @@ fun BuyTokenSheet(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(VigilRadius.full),
-                        color = if (showSlippageRow) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(VigilRadius.full))
-                            .clickable {
-                                HapticEngine.pulseTick(ctx)
-                                showSlippageRow = !showSlippageRow
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    if (isLimitMode && state.activeLimitOrders.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(VigilRadius.full),
+                            color = VigilPalette.VoltContainer,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(VigilRadius.full))
+                                .clickable {
+                                    HapticEngine.pulseTick(ctx)
+                                    onOpenActiveLimitOrders()
+                                },
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_v_sliders),
-                                contentDescription = "Slippage",
-                                tint = if (showSlippageRow) VigilPalette.Volt else VigilPalette.InkSecondary,
-                                modifier = Modifier.size(13.dp),
-                            )
                             Text(
-                                text = String.format(Locale.US, "%.1f%%", state.swapSlippageBps / 100.0),
-                                color = if (showSlippageRow) VigilPalette.Volt else VigilPalette.InkPrimary,
+                                text = "Orders (${state.activeLimitOrders.size})",
+                                color = VigilPalette.Volt,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                             )
+                        }
+                    } else if (!isLimitMode) {
+                        Surface(
+                            shape = RoundedCornerShape(VigilRadius.full),
+                            color = if (showSlippageRow) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(VigilRadius.full))
+                                .clickable {
+                                    HapticEngine.pulseTick(ctx)
+                                    showSlippageRow = !showSlippageRow
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_v_sliders),
+                                    contentDescription = "Slippage",
+                                    tint = if (showSlippageRow) VigilPalette.Volt else VigilPalette.InkSecondary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1f%%", state.swapSlippageBps / 100.0),
+                                    color = if (showSlippageRow) VigilPalette.Volt else VigilPalette.InkPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = onDismiss) {
@@ -299,6 +402,30 @@ fun BuyTokenSheet(
                     }
                 }
             }
+
+            // Editorial Order Mode Switcher: Market | Limit
+            VigilEditorialTabs(
+                tabs = listOf(
+                    SwapOrderMode.MARKET.label,
+                    if (state.activeLimitOrders.isNotEmpty() && isMainnet) {
+                        "Limit (${state.activeLimitOrders.size})"
+                    } else {
+                        SwapOrderMode.LIMIT.label
+                    },
+                ),
+                selectedIndex = if (isLimitMode) 1 else 0,
+                onSelect = { idx ->
+                    val targetMode = if (idx == 1) SwapOrderMode.LIMIT else SwapOrderMode.MARKET
+                    if (targetMode != state.swapOrderMode) {
+                        keypadTargetIsLimitPrice = false
+                        showSlippageRow = false
+                        onSelectOrderMode(targetMode)
+                    }
+                },
+                scrollable = false,
+                spacing = 24.dp,
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
 
             // Active Self-Custody Exit Plan Sell Banner (when opened via 1-tap Exit Plan)
             state.activeSellExitBanner?.let { bannerText ->
@@ -332,8 +459,8 @@ fun BuyTokenSheet(
                 }
             }
 
-            // Optional expandable slippage preset bar
-            AnimatedVisibility(visible = showSlippageRow) {
+            // Optional expandable slippage preset bar (Market mode only)
+            AnimatedVisibility(visible = showSlippageRow && !isLimitMode) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -368,7 +495,47 @@ fun BuyTokenSheet(
                 }
             }
 
-            // 2. Scrollable Middle Section: Honeypot Alert + Stacked Tonal Wells + Quote Strip
+            // 2. Scrollable Middle Section: Devnet Limit Guard / Honeypot Alert + Stacked Tonal Wells + Limit Price / Quote Strip
+            if (isLimitMode && !isMainnet) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    VexMascot(mood = VexMood.CALM, size = 96.dp)
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "Mainnet required for Limit Orders",
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "On-chain Limit Orders lock funds in Jupiter Trigger escrow and execute automatically 24/7 on Solana Mainnet.",
+                        color = VigilPalette.InkSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Button(
+                        onClick = onSwitchToMainnet,
+                        shape = RoundedCornerShape(VigilRadius.sm),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VigilPalette.Volt,
+                            contentColor = VigilPalette.OnVolt,
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                    ) {
+                        Text("Switch to Solana Mainnet", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                    }
+                }
+            } else {
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -418,11 +585,19 @@ fun BuyTokenSheet(
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         // Top Well: You pay
+                        val payWellBorder = when {
+                            hasBalanceError -> BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.7f))
+                            isLimitMode && !keypadTargetIsLimitPrice -> BorderStroke(1.dp, VigilPalette.Volt.copy(alpha = 0.55f))
+                            else -> null
+                        }
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = VigilPalette.SurfaceLow,
-                            border = if (hasBalanceError) BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.7f)) else null,
-                            modifier = Modifier.fillMaxWidth(),
+                            border = payWellBorder,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable(enabled = isLimitMode) { keypadTargetIsLimitPrice = false },
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 15.dp),
@@ -489,8 +664,10 @@ fun BuyTokenSheet(
 
                                 Text(
                                     text = when {
+                                        insufficientSol && isLimitMode -> "Keep at least 0.012 SOL for limit escrow rent and fees"
                                         insufficientSol -> "Keep at least 0.005 SOL for network fees"
                                         insufficientToken -> "Insufficient ${pay.symbol} balance in your wallet"
+                                        insufficientGasForSpl && isLimitMode -> "Need at least 0.005 SOL for limit escrow rent and fees"
                                         insufficientGasForSpl -> "Need at least 0.00001 SOL for network fees"
                                         inputUsdEst > 0.0 -> "≈ ${PriceFormatter.formatDisplayPrice(inputUsdEst, state.displayCurrency, state.usdToDisplayRate)}"
                                         else -> ""
@@ -531,11 +708,12 @@ fun BuyTokenSheet(
                                     }
                                     Text(
                                         text = when {
+                                            isLimitMode -> "At target price"
                                             state.isFetchingQuote -> "Updating..."
                                             state.isAuditingSwapReceive -> "Checking safety..."
-                                            else -> "Quote ${state.quoteSecondsLeft}s"
+                                            else -> "Quote ${liveQuoteSecondsLeft}s"
                                         },
-                                        color = VigilPalette.InkMuted,
+                                        color = if (isLimitMode) VigilPalette.Volt else VigilPalette.InkMuted,
                                         fontSize = 11.sp,
                                     )
                                 }
@@ -547,7 +725,11 @@ fun BuyTokenSheet(
                                 ) {
                                     Text(
                                         text = outDisplay,
-                                        color = if (quote == null) VigilPalette.InkMuted else VigilPalette.InkPrimary,
+                                        color = if ((!isLimitMode && quote == null) || (isLimitMode && (limitEval?.expectedReceiveUi ?: 0.0) <= 0.0)) {
+                                            VigilPalette.InkMuted
+                                        } else {
+                                            VigilPalette.InkPrimary
+                                        },
                                         fontFamily = VigilFonts.Display,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 34.sp,
@@ -564,7 +746,16 @@ fun BuyTokenSheet(
                                     )
                                 }
 
-                                if (state.quoteError != null) {
+                                if (isLimitMode) {
+                                    val recEstUsd = (limitEval?.expectedReceiveUi ?: 0.0) * receivePriceUsd
+                                    if (recEstUsd > 0.0) {
+                                        Text(
+                                            text = "≈ ${PriceFormatter.formatDisplayPrice(recEstUsd, state.displayCurrency, state.usdToDisplayRate)} at fill",
+                                            color = VigilPalette.InkMuted,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                } else if (state.quoteError != null) {
                                     Text(text = state.quoteError, color = VigilPalette.Danger, fontSize = 12.sp)
                                 } else if (outputUsdEst > 0.0) {
                                     Text(
@@ -632,8 +823,162 @@ fun BuyTokenSheet(
                     }
                 }
 
-                // Collapsible Transparent Quote Ledger (shows live rate, route, impact & network fee)
-                if (quote != null) {
+                // Limit Order Target Price, Quick Presets & Expiry Card (Limit Mode)
+                if (isLimitMode && limitEval != null) {
+                    val isBuyDip = limitEval.direction == LimitOrderDirection.BUY_THE_DIP
+                    val targetHeader = when (limitEval.direction) {
+                        LimitOrderDirection.TAKE_PROFIT_SELL -> "Sell when ${limitEval.pricedAssetSymbol} reaches (USD)"
+                        LimitOrderDirection.BUY_THE_DIP -> "Buy ${limitEval.pricedAssetSymbol} when price drops to (USD)"
+                        LimitOrderDirection.TOKEN_PAIR_LIMIT -> "Target rate (1 ${pay.symbol.uppercase()} in ${receive.symbol.uppercase()})"
+                    }
+                    val targetBorder = when {
+                        limitEval.isImmediateFillTrap -> BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.75f))
+                        keypadTargetIsLimitPrice -> BorderStroke(1.dp, VigilPalette.Volt.copy(alpha = 0.65f))
+                        else -> BorderStroke(0.75.dp, VigilPalette.Hairline)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = VigilPalette.SurfaceLow,
+                        border = targetBorder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { keypadTargetIsLimitPrice = true },
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = targetHeader,
+                                    color = if (keypadTargetIsLimitPrice) VigilPalette.Volt else VigilPalette.InkMuted,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (limitEval.livePricePerUnit > 0.0) {
+                                    val liveStr = if (limitEval.quoteUnitLabel == "USD") {
+                                        "Now ${PriceFormatter.formatUsdPrice(limitEval.livePricePerUnit)}"
+                                    } else {
+                                        "Now ${PriceFormatter.formatTokenQty(limitEval.livePricePerUnit)}"
+                                    }
+                                    Text(
+                                        text = liveStr,
+                                        color = VigilPalette.InkSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontFamily = VigilFonts.Mono,
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        if (limitEval.quoteUnitLabel == "USD") append("$")
+                                        append(state.limitTargetPriceInput.ifEmpty { "0" })
+                                    },
+                                    color = if (state.limitTargetPriceInput.isEmpty()) VigilPalette.InkMuted else VigilPalette.InkPrimary,
+                                    fontFamily = VigilFonts.Display,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 26.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (limitEval.livePricePerUnit > 0.0 && limitEval.targetPricePerUnit > 0.0) {
+                                    val badgeColor = when {
+                                        limitEval.isImmediateFillTrap -> VigilPalette.Danger
+                                        isBuyDip -> VigilPalette.Safe
+                                        else -> VigilPalette.Safe
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = badgeColor.copy(alpha = 0.14f),
+                                    ) {
+                                        Text(
+                                            text = PriceFormatter.formatSignedPct(limitEval.deltaFromMarketPct),
+                                            color = badgeColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            val pctPresets = if (isBuyDip) {
+                                listOf("-5%" to -5.0, "-10%" to -10.0, "-20%" to -20.0, "-35%" to -35.0)
+                            } else {
+                                listOf("+10%" to 10.0, "+25%" to 25.0, "+50%" to 50.0, "+100%" to 100.0)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                pctPresets.forEach { (label, pct) ->
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(30.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(VigilPalette.SurfaceMid)
+                                            .clickable {
+                                                keypadTargetIsLimitPrice = true
+                                                onApplyLimitPresetPct(pct)
+                                            },
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = VigilPalette.InkPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Expiry selector strip
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Expires", color = VigilPalette.InkMuted, fontSize = 11.5.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    LimitOrderExpiry.entries.forEach { exp ->
+                                        val sel = state.limitOrderExpiry == exp
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (sel) VigilPalette.VoltContainer else VigilPalette.SurfaceMid)
+                                                .clickable { onSelectLimitExpiry(exp) }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(
+                                                text = exp.label,
+                                                color = if (sel) VigilPalette.Volt else VigilPalette.InkSecondary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Collapsible Transparent Quote Ledger (Market mode only)
+                if (!isLimitMode && quote != null) {
                     val impactColor = when {
                         quote.priceImpactPct >= 5.0 -> VigilPalette.Danger
                         quote.priceImpactPct >= 1.5 -> VigilPalette.Caution
@@ -727,14 +1072,79 @@ fun BuyTokenSheet(
                     onBackspace = ::backspaceDigit,
                 )
 
-                if (isHighExitDanger) {
+                if (isLimitMode) {
+                    val limErr = limitEval?.validationError
+                    if (limErr != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (limitEval.isImmediateFillTrap) VigilPalette.DangerDiffTint else VigilPalette.CautionSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (limitEval.isImmediateFillTrap) VigilPalette.Danger.copy(alpha = 0.55f) else VigilPalette.Caution.copy(alpha = 0.38f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = limErr,
+                                color = if (limitEval.isImmediateFillTrap) VigilPalette.Danger else VigilPalette.Caution,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    val limitReady = !state.txInFlight &&
+                        (state.walletAddress == null || limitEval?.canSubmit == true)
                     Button(
-                        onClick = onDismiss,
+                        onClick = onConfirmCreateLimitOrder,
+                        enabled = limitReady,
                         modifier = Modifier.fillMaxWidth().height(54.dp),
                         shape = RoundedCornerShape(VigilRadius.sm),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = VigilPalette.Danger,
-                            contentColor = Color.White,
+                            containerColor = VigilPalette.Volt,
+                            contentColor = VigilPalette.OnVolt,
+                            disabledContainerColor = VigilPalette.SurfaceHigh,
+                            disabledContentColor = VigilPalette.InkMuted,
+                        ),
+                    ) {
+                        if (state.txInFlight) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = VigilPalette.OnVolt,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = state.swapProgressLabel ?: "Placing limit order...",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                            )
+                        } else {
+                            val label = when {
+                                state.walletAddress == null -> "Connect wallet for limit order"
+                                limitEval?.direction == LimitOrderDirection.BUY_THE_DIP ->
+                                    "Place Buy-the-Dip (${receive.symbol.uppercase()})"
+                                else -> "Place Limit Sell (${pay.symbol.uppercase()})"
+                            }
+                            Text(
+                                text = label,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else if (isHighExitDanger) {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f)),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VigilPalette.DangerSurface,
+                            contentColor = VigilPalette.Danger,
                         ),
                     ) {
                         Text("Block & cancel", fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -743,7 +1153,7 @@ fun BuyTokenSheet(
                         onClick = onConfirmBuy,
                         enabled = !state.txInFlight && quote != null && !state.isFetchingQuote && !hasBalanceError,
                         modifier = Modifier.fillMaxWidth().height(46.dp),
-                        shape = RoundedCornerShape(VigilRadius.sm),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.45f)),
                     ) {
                         Text("Continue anyway (high risk)", color = VigilPalette.Danger, fontSize = 13.sp)
@@ -754,8 +1164,8 @@ fun BuyTokenSheet(
                     Button(
                         onClick = onConfirmBuy,
                         enabled = ctaEnabled,
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = RoundedCornerShape(VigilRadius.sm),
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = VigilPalette.Volt,
                             contentColor = VigilPalette.OnVolt,
@@ -790,6 +1200,7 @@ fun BuyTokenSheet(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -979,10 +1390,12 @@ private fun SwapTokenPickerView(
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        VigilSubScreenHeader(
-            title = if (side == SwapPickerSide.PAY) "Select token to pay" else "Select token to receive",
-            onBack = onBack,
-        )
+        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            VigilSubScreenHeader(
+                title = if (side == SwapPickerSide.PAY) "Select token to pay" else "Select token to receive",
+                onBack = onBack,
+            )
+        }
 
         // Search input bar
         Surface(
@@ -1177,6 +1590,7 @@ private fun SwapTokenPickerView(
                             text = "Try a ticker like USDC, JUP, BONK, or paste a Solana mint address.",
                             color = VigilPalette.InkSecondary,
                             fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -1312,43 +1726,87 @@ private fun PostSwapReceiptView(
     onDone: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val isFailed = receipt.status.contains("Fail", ignoreCase = true)
+    val statusTint = when {
+        isFailed -> VigilPalette.Danger
+        receipt.isConfirmed -> VigilPalette.Safe
+        else -> VigilPalette.Volt
+    }
+    val formattedCluster = when {
+        receipt.cluster.contains("devnet", ignoreCase = true) -> "Solana Devnet"
+        receipt.cluster.contains("mainnet", ignoreCase = true) -> "Solana Mainnet"
+        else -> receipt.cluster.ifBlank { "Solana Mainnet" }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 16.dp),
     ) {
-        Spacer(Modifier.height(16.dp))
-
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             VexMascot(
-                mood = if (receipt.isConfirmed) VexMood.SAFE else VexMood.SCAN,
+                mood = when {
+                    isFailed -> VexMood.ALERT
+                    receipt.isConfirmed -> VexMood.SAFE
+                    else -> VexMood.SCAN
+                },
                 size = 92.dp,
             )
 
-            Text(
-                text = receipt.status,
-                color = if (receipt.isConfirmed) VigilPalette.Safe else VigilPalette.InkPrimary,
-                fontFamily = VigilFonts.Display,
-                fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
-            )
-
-            Text(
-                text = "${receipt.inputLabel}  →  ${receipt.outputLabel}",
-                color = VigilPalette.InkPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            Spacer(Modifier.height(6.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = receipt.outputLabel,
+                    color = VigilPalette.InkPrimary,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 30.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "Paid ${receipt.inputLabel}",
+                    color = VigilPalette.InkSecondary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = statusTint.copy(alpha = 0.14f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (!receipt.isConfirmed && !isFailed) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(11.dp),
+                                color = statusTint,
+                                strokeWidth = 1.6.dp,
+                            )
+                        }
+                        Text(
+                            text = receipt.status,
+                            color = statusTint,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
 
             Surface(
                 shape = RoundedCornerShape(VigilRadius.md),
@@ -1356,14 +1814,18 @@ private fun PostSwapReceiptView(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     SwapLedgerRow("Paid", receipt.inputLabel)
-                    SwapLedgerRow("Estimated output", receipt.outputLabel)
-                    SwapLedgerRow("Execution", receipt.rateSummary)
+                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    SwapLedgerRow("Output", receipt.outputLabel)
+                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    SwapLedgerRow("Route", receipt.rateSummary)
+                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                     SwapLedgerRow("Network fee", receipt.feeSummary)
-                    SwapLedgerRow("Network", receipt.cluster)
+                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    SwapLedgerRow("Network", formattedCluster)
                     HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
                     Row(
                         modifier = Modifier
@@ -1374,7 +1836,7 @@ private fun PostSwapReceiptView(
                                 HapticEngine.pulseTick(ctx)
                                 onCopyTx(receipt.signatureBase58)
                             }
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1384,26 +1846,21 @@ private fun PostSwapReceiptView(
                                 text = PriceFormatter.shortAddress(receipt.signatureBase58, 6, 6),
                                 color = VigilPalette.InkPrimary,
                                 fontFamily = VigilFonts.Mono,
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
                             )
                             Icon(
                                 painter = painterResource(R.drawable.ic_copy),
                                 contentDescription = "Copy signature",
-                                tint = VigilPalette.InkSecondary,
-                                modifier = Modifier.size(14.dp),
+                                tint = VigilPalette.InkMuted,
+                                modifier = Modifier.size(13.dp),
                             )
                         }
                     }
                 }
             }
-        }
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
             val boughtMint = receipt.tokenAddress
-            if (receipt.isBuy && !boughtMint.isNullOrBlank() && boughtMint !in VigilViewModel.SAFE_SETTLEMENT_MINTS) {
+            if (!isFailed && receipt.isBuy && !boughtMint.isNullOrBlank() && boughtMint !in VigilViewModel.SAFE_SETTLEMENT_MINTS) {
                 Surface(
                     onClick = {
                         HapticEngine.pulseTick(ctx)
@@ -1419,7 +1876,7 @@ private fun PostSwapReceiptView(
                             ),
                         )
                     },
-                    shape = RoundedCornerShape(VigilRadius.sm),
+                    shape = RoundedCornerShape(14.dp),
                     color = VigilPalette.VoltContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1451,7 +1908,7 @@ private fun PostSwapReceiptView(
                                 Text(
                                     text = "Set TP, SL & rug guard with 1-tap exit",
                                     color = VigilPalette.InkSecondary,
-                                    fontSize = 11.sp,
+                                    fontSize = 11.5.sp,
                                 )
                             }
                         }
@@ -1464,42 +1921,85 @@ private fun PostSwapReceiptView(
                     }
                 }
             }
-            Surface(
-                shape = RoundedCornerShape(VigilRadius.sm),
-                color = VigilPalette.SurfaceLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(VigilRadius.sm))
-                    .clickable {
-                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(receipt.explorerUrl))) }
-                    },
+
+            // Share & Solscan Action Row (matches SendReceiptStep & ReceivePaymentReceiptView)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = VigilPalette.SurfaceMid,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .vigilPressable(scaleDown = 0.97f) {
+                            val summary = "Swapped ${receipt.inputLabel} for ${receipt.outputLabel} on $formattedCluster\nSolscan: ${receipt.explorerUrl}"
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, summary)
+                            }
+                            runCatching { ctx.startActivity(Intent.createChooser(share, "Share swap receipt")) }
+                        },
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_v_external),
-                        contentDescription = null,
-                        tint = VigilPalette.InkPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("View on Solscan", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_v_share),
+                            contentDescription = null,
+                            tint = VigilPalette.InkPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text("Share receipt", color = VigilPalette.InkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = VigilPalette.SurfaceMid,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .vigilPressable(scaleDown = 0.97f) {
+                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(receipt.explorerUrl))) }
+                        },
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_v_external),
+                            contentDescription = null,
+                            tint = VigilPalette.InkPrimary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text("Solscan", color = VigilPalette.InkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
-            Button(
-                onClick = onDone,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = RoundedCornerShape(VigilRadius.sm),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = VigilPalette.Volt,
-                    contentColor = VigilPalette.OnVolt,
-                ),
-            ) {
-                Text("Done", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            }
+
+            Spacer(Modifier.height(8.dp))
+        }
+
+        Button(
+            onClick = onDone,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp)
+                .height(52.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = VigilPalette.Volt,
+                contentColor = VigilPalette.OnVolt,
+            ),
+        ) {
+            Text("Done", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
         }
     }
 }
@@ -1516,13 +2016,16 @@ private fun SwapLedgerRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = label, color = VigilPalette.InkMuted, fontSize = 13.sp)
+        Spacer(Modifier.width(12.dp))
         Text(
             text = value,
             color = valueColor,
             fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f, fill = false),
         )
     }
 }

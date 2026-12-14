@@ -33,7 +33,11 @@ import com.vigilseeker.app.util.NotificationHelper
 import com.vigilseeker.app.util.PriceFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -51,9 +55,11 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        widgetScope.launch {
             try {
-                syncAndRenderAll(context.applicationContext, forceNetwork = true)
+                withTimeoutOrNull(8_500L) {
+                    syncAndRenderAll(context.applicationContext, forceNetwork = true)
+                }
             } finally {
                 pending.finish()
             }
@@ -68,9 +74,11 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        widgetScope.launch {
             try {
-                syncAndRenderAll(context.applicationContext, forceNetwork = false)
+                withTimeoutOrNull(8_500L) {
+                    syncAndRenderAll(context.applicationContext, forceNetwork = false)
+                }
             } finally {
                 pending.finish()
             }
@@ -78,38 +86,29 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        // Custom widget actions (ACTION_REFRESH / ACTION_WIDGET_PINNED) are exclusively handled
+        // by non-exported VigilWidgetActionReceiver so external apps cannot spoof refresh broadcasts.
         super.onReceive(context, intent)
-        when (intent.action) {
-            ACTION_REFRESH -> {
-                val pending = goAsync()
-                CoroutineScope(Dispatchers.IO).launch {
-                    try {
-                        syncAndRenderAll(context.applicationContext, forceNetwork = true)
-                    } finally {
-                        pending.finish()
-                    }
-                }
-            }
-            ACTION_WIDGET_PINNED -> {
-                Toast.makeText(context, "VIGIL widget added to home screen", Toast.LENGTH_SHORT).show()
-                CoroutineScope(Dispatchers.IO).launch {
-                    syncAndRenderAll(context.applicationContext, forceNetwork = true)
-                }
-            }
-        }
     }
 
     companion object {
         const val ACTION_REFRESH = "com.vigilseeker.app.widget.ACTION_REFRESH"
         const val ACTION_WIDGET_PINNED = "com.vigilseeker.app.widget.ACTION_WIDGET_PINNED"
         private const val NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112"
-        private const val ICON_PX = 64
+        private const val ICON_PX = 84
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val syncMutex = Mutex()
 
         private val ROW_CONTAINER_IDS = intArrayOf(
             R.id.widget_row_1,
             R.id.widget_row_2,
             R.id.widget_row_3,
             R.id.widget_row_4,
+        )
+        private val ROW_DIVIDER_IDS = intArrayOf(
+            R.id.widget_div_1,
+            R.id.widget_div_2,
+            R.id.widget_div_3,
         )
         private val ROW_ICON_IDS = intArrayOf(
             R.id.widget_row_1_icon,
@@ -180,7 +179,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             if (catalogEntries.isNotEmpty()) {
                 store.saveWidgetTokenCatalog(catalogEntries)
             }
-            CoroutineScope(Dispatchers.IO).launch {
+            widgetScope.launch {
                 syncAndRenderAll(appCtx, forceNetwork = false)
             }
         }
@@ -221,24 +220,29 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 updatedAtMs = System.currentTimeMillis(),
             )
             store.saveCachedWalletWidgetSnapshot(snap)
-            CoroutineScope(Dispatchers.IO).launch {
+            widgetScope.launch {
                 syncAndRenderAll(appCtx, forceNetwork = false)
             }
         }
 
         fun triggerImmediateSync(context: Context, forceNetwork: Boolean = true) {
             val appCtx = context.applicationContext
-            CoroutineScope(Dispatchers.IO).launch {
+            widgetScope.launch {
                 syncAndRenderAll(appCtx, forceNetwork = forceNetwork)
             }
         }
 
-        suspend fun syncAndRenderAll(context: Context, forceNetwork: Boolean) {
+        suspend fun syncAndRenderAll(context: Context, forceNetwork: Boolean) = syncMutex.withLock {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, VigilHomeWidgetProvider::class.java))
-            if (ids.isEmpty()) return
+            if (ids.isEmpty()) return@withLock
 
             val store = GuardAlertStore(context)
+            val secStore = AppSecurityStore(context)
+            val currency = secStore.loadDisplayCurrency()
+            val hideBalances = secStore.isHideBalances()
+            val fxRate = store.loadUsdToFiatRates()[currency.code]
+                ?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
             val api = VigilApiClient()
             val proxyUrl = store.loadProxyUrl()
             val connectedAddr = store.loadConnectedWalletAddress()
@@ -294,6 +298,11 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                     emptyList()
                 }
 
+                val preloadedRows = (snapshot?.holdings.orEmpty().take(3) + fallbackWatched.take(2)).distinctBy { it.mint }
+                val iconCache = preloadedRows.associate { row ->
+                    row.mint to resolveCircularTokenBitmap(context, row.mint, row.symbol, row.imageUrl)
+                }
+
                 ids.forEach { widgetId ->
                     val maxH = mgr.getAppWidgetOptions(widgetId)
                         ?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 220) ?: 220
@@ -305,15 +314,22 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                         snapshot = snapshot,
                         fallbackWatched = fallbackWatched,
                         maxRows = maxRows,
+                        currency = currency,
+                        fxRate = fxRate,
+                        hideBalances = hideBalances,
+                        iconCache = iconCache,
                     )
                     mgr.updateAppWidget(widgetId, views)
                 }
-                return
+                return@withLock
             }
 
             // Watchlist mode (or PORTFOLIO mode when wallet is currently disconnected)
             val watchedEntries = loadLiveWatchedEntries(store, api, proxyUrl, forceNetwork)
             val disconnectedPortfolioPrompt = mode == WidgetDisplayMode.PORTFOLIO && connectedAddr == null
+            val iconCache = watchedEntries.take(4).associate { row ->
+                row.mint to resolveCircularTokenBitmap(context, row.mint, row.symbol, row.imageUrl)
+            }
 
             ids.forEach { widgetId ->
                 val maxH = mgr.getAppWidgetOptions(widgetId)
@@ -324,6 +340,9 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                     entries = watchedEntries,
                     disconnectedPortfolioPrompt = disconnectedPortfolioPrompt,
                     maxRows = maxRows,
+                    currency = currency,
+                    fxRate = fxRate,
+                    iconCache = iconCache,
                 )
                 mgr.updateAppWidget(widgetId, views)
             }
@@ -383,20 +402,21 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             snapshot: CachedWalletWidgetSnapshot?,
             fallbackWatched: List<WidgetTokenEntry>,
             maxRows: Int,
+            currency: DisplayCurrency,
+            fxRate: Double,
+            hideBalances: Boolean,
+            iconCache: Map<String, Bitmap>,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_vigil_home)
             val identityLabel = snapshot?.skrDomain?.takeIf { it.isNotBlank() }
                 ?: PriceFormatter.shortAddress(address, 4, 4)
-            val headerTitle = if (cluster == "devnet") "$identityLabel (Devnet)" else identityLabel
 
-            views.setTextViewText(R.id.widget_title, headerTitle)
+            views.setTextViewText(R.id.widget_title, identityLabel)
+            views.setViewVisibility(
+                R.id.widget_devnet_badge,
+                if (cluster == "devnet") View.VISIBLE else View.GONE,
+            )
             views.setViewVisibility(R.id.widget_portfolio_hero, View.VISIBLE)
-
-            val secStore = AppSecurityStore(context)
-            val currency = secStore.loadDisplayCurrency()
-            val hideBalances = secStore.isHideBalances()
-            val fxRate = GuardAlertStore(context).loadUsdToFiatRates()[currency.code]
-                ?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
 
             val totalVal = snapshot?.totalValueUsd ?: 0.0
             val deltaPct = snapshot?.change24hPct ?: 0.0
@@ -423,7 +443,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             views.setInt(
                 R.id.widget_total_delta,
                 "setBackgroundResource",
-                if (isUp) R.drawable.widget_delta_up_bg else R.drawable.widget_alert_bg,
+                if (isUp) R.drawable.widget_delta_up_bg else R.drawable.widget_delta_down_bg,
             )
 
             val holdings = snapshot?.holdings.orEmpty()
@@ -436,12 +456,14 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
 
             if (displayRows.isEmpty()) {
                 views.setViewVisibility(R.id.widget_empty_state, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_rows_container, View.GONE)
                 views.setTextViewText(
                     R.id.widget_empty_state,
                     "No tokens held on ${if (cluster == "devnet") "Devnet" else "Mainnet"} yet.",
                 )
             } else {
                 views.setViewVisibility(R.id.widget_empty_state, View.GONE)
+                views.setViewVisibility(R.id.widget_rows_container, View.VISIBLE)
             }
 
             bindTokenRows(
@@ -452,6 +474,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 currency = currency,
                 fxRate = fxRate,
                 hideBalances = hideBalances,
+                iconCache = iconCache,
             )
 
             val extraHoldings = ((snapshot?.totalHoldingCount ?: holdings.size) - displayRows.size).coerceAtLeast(0)
@@ -475,29 +498,30 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             entries: List<WidgetTokenEntry>,
             disconnectedPortfolioPrompt: Boolean,
             maxRows: Int,
+            currency: DisplayCurrency,
+            fxRate: Double,
+            iconCache: Map<String, Bitmap>,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_vigil_home)
             views.setTextViewText(
                 R.id.widget_title,
                 if (disconnectedPortfolioPrompt) "Connect wallet" else "Watched tokens",
             )
+            views.setViewVisibility(R.id.widget_devnet_badge, View.GONE)
             views.setViewVisibility(R.id.widget_portfolio_hero, View.GONE)
 
             val visible = entries.take(maxRows)
             if (visible.isEmpty()) {
                 views.setViewVisibility(R.id.widget_empty_state, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_rows_container, View.GONE)
                 views.setTextViewText(
                     R.id.widget_empty_state,
                     "Tap Edit to pick Solana tokens to monitor on your home screen.",
                 )
             } else {
                 views.setViewVisibility(R.id.widget_empty_state, View.GONE)
+                views.setViewVisibility(R.id.widget_rows_container, View.VISIBLE)
             }
-
-            val secStore = AppSecurityStore(context)
-            val currency = secStore.loadDisplayCurrency()
-            val fxRate = GuardAlertStore(context).loadUsdToFiatRates()[currency.code]
-                ?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
 
             bindTokenRows(
                 context = context,
@@ -507,6 +531,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 currency = currency,
                 fxRate = fxRate,
                 hideBalances = false,
+                iconCache = iconCache,
             )
 
             views.setTextViewText(
@@ -534,6 +559,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             currency: DisplayCurrency,
             fxRate: Double,
             hideBalances: Boolean,
+            iconCache: Map<String, Bitmap>,
         ) {
             for (idx in 0 until 4) {
                 val containerId = ROW_CONTAINER_IDS[idx]
@@ -543,7 +569,7 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                     continue
                 }
                 views.setViewVisibility(containerId, View.VISIBLE)
-                val iconBmp = resolveCircularTokenBitmap(context, row.mint, row.symbol, row.imageUrl)
+                val iconBmp = iconCache[row.mint] ?: resolveCircularTokenBitmap(context, row.mint, row.symbol, row.imageUrl)
                 views.setImageViewBitmap(ROW_ICON_IDS[idx], iconBmp)
                 views.setTextViewText(ROW_TITLE_IDS[idx], row.symbol)
 
@@ -586,6 +612,13 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 )
                 views.setOnClickPendingIntent(containerId, tokenPi)
             }
+            for (divIdx in ROW_DIVIDER_IDS.indices) {
+                val showDivider = rows.size > divIdx + 1
+                views.setViewVisibility(
+                    ROW_DIVIDER_IDS[divIdx],
+                    if (showDivider) View.VISIBLE else View.GONE,
+                )
+            }
         }
 
         private fun wireHeaderAndRootIntents(
@@ -615,9 +648,20 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
+            val refreshIntent = Intent(context, VigilWidgetActionReceiver::class.java).apply {
+                action = ACTION_REFRESH
+            }
+            val refreshPi = PendingIntent.getBroadcast(
+                context,
+                103,
+                refreshIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
             views.setOnClickPendingIntent(R.id.widget_root, mainPi)
             views.setOnClickPendingIntent(R.id.widget_header_tap, mainPi)
             views.setOnClickPendingIntent(R.id.widget_portfolio_hero, mainPi)
+            views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPi)
             views.setOnClickPendingIntent(R.id.widget_edit_btn, editPi)
         }
 
@@ -654,7 +698,13 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
         ): Bitmap {
             bundledDrawableForSymbol(symbol)?.let { resId ->
                 val raw = runCatching { BitmapFactory.decodeResource(context.resources, resId) }.getOrNull()
-                if (raw != null) return cropCircleBitmap(raw)
+                if (raw != null) {
+                    return try {
+                        cropCircleBitmap(raw)
+                    } finally {
+                        if (!raw.isRecycled) raw.recycle()
+                    }
+                }
             }
 
             val safeKey = mint.replace(Regex("[^A-Za-z0-9]"), "").take(36).ifBlank { symbol.take(8) }
@@ -672,10 +722,18 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
                         readTimeout = 3_500
                         setRequestProperty("User-Agent", "VIGIL-Widget/1.0")
                     }
-                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    try {
+                        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    } finally {
+                        conn.disconnect()
+                    }
                 }.getOrNull()
                 if (downloaded != null) {
-                    val circular = cropCircleBitmap(downloaded)
+                    val circular = try {
+                        cropCircleBitmap(downloaded)
+                    } finally {
+                        if (!downloaded.isRecycled) downloaded.recycle()
+                    }
                     runCatching {
                         FileOutputStream(cachedFile).use { out ->
                             circular.compress(Bitmap.CompressFormat.PNG, 95, out)
@@ -691,12 +749,16 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
         private fun cropCircleBitmap(source: Bitmap): Bitmap {
             val scaled = Bitmap.createScaledBitmap(source, ICON_PX, ICON_PX, true)
             val output = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(output)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            try {
+                val canvas = Canvas(output)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                val r = ICON_PX / 2f
+                canvas.drawCircle(r, r, r, paint)
+            } finally {
+                if (scaled !== source && !scaled.isRecycled) scaled.recycle()
             }
-            val r = ICON_PX / 2f
-            canvas.drawCircle(r, r, r, paint)
             return output
         }
 
