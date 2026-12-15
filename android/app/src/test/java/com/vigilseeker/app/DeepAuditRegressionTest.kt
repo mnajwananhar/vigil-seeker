@@ -501,4 +501,54 @@ class DeepAuditRegressionTest {
         assertFalse(manifest.contains("READ_SMS"))
         assertFalse(manifest.contains("RECEIVE_SMS"))
     }
+
+    @Test
+    fun telegramMultilineWrappingWhatsAppInvisibleCharsAndTileExitContract() {
+        // 1. Exact 5-line wrapped Telegram Solana Pay bubble must unwrap intact (not cut off at '?')
+        val telegramPayBlock = """
+            Dinner (VIGIL Split)
+            Friend 1: Rp 33.333 (1.81 USDC)
+            Pay via Solana Pay:
+            solana:C2XxYCNWBxdJS7SarF6pJz7aCAHTJSDZGEd56oLnSPhB?
+            amount=1.81&spl-
+            token=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&re
+            ference=DN2ukrDjXuypAU3QB8QrQDnvk12J2nqv69esDSAtmiNq&la
+            bel=Dinner&message=Dinner%20%28Friend%201%29
+        """.trimIndent()
+        val payTargets = com.vigilseeker.app.assist.AssistScreenScanner.extractTargetsFromStrings(listOf(telegramPayBlock))
+        assertTrue(
+            "Expected full unwrapped Solana Pay URI first, got $payTargets",
+            payTargets.firstOrNull()?.contains("amount=1.81&spl-token=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v") == true,
+        )
+
+        // 2. 3-line wrapped Telegram OCR CA + prefixed line ("CA:...") stitches cleanly
+        val threeLineOcr = listOf(
+            "CA:DezXAZ8z7PnrnR",
+            "Jjz3wXBoRgixCa6x",
+            "jnB7YaB1pPB263 gas",
+        )
+        assertEquals(
+            listOf("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"),
+            com.vigilseeker.app.assist.AssistScreenScanner.extractTargetsFromStrings(threeLineOcr),
+        )
+
+        // 3. WhatsApp invisible BiDi/zero-width chars, markdown bold, and scheme-less pump.fun URL
+        val waText = "\u200E[23:05] Alpha: *pump.fun/coin/JUPyiwrYJFsk\u200BUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN*\u200F"
+        assertEquals(
+            listOf("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"),
+            com.vigilseeker.app.assist.AssistScreenScanner.extractTargetsFromStrings(listOf(waText)),
+        )
+
+        // 4. Quick Settings Tile collapses control panel cleanly (BAL opt-in + unlockAndRun) & restores scan wave
+        val tileSrc = File(appMainDir(), "java/com/vigilseeker/app/assist/VigilQuickTileService.kt").readText()
+        assertTrue(tileSrc.contains("unlockAndRun"))
+        assertTrue(tileSrc.contains("MODE_BACKGROUND_ACTIVITY_START_ALLOWED"))
+        assertTrue(tileSrc.contains("EXTRA_SHOW_SCAN_SWEEP"))
+        assertTrue(tileSrc.contains("EXTRA_TILE_BRIDGE_SCAN"))
+
+        // 5. VoiceInteractionService pre-warms ML Kit OCR/QR and keeps ZXing off the main thread
+        val assistSrc = File(appMainDir(), "java/com/vigilseeker/app/assist/VigilVoiceInteractionService.kt").readText()
+        assertTrue(assistSrc.contains("warmUpMlKitModelsAsync"))
+        assertTrue(assistSrc.contains("bgExecutor"))
+    }
 }

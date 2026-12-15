@@ -38,7 +38,13 @@ object AssistScreenScanner {
     private val URL_RE =
         Regex("(https?://[^\\s<>\"'\\)]+|solana-action:[^\\s<>\"']+|solana:[^\\s<>\"']+)", RegexOption.IGNORE_CASE)
     private val WRAPPED_BASE58_LINEBREAK_RE =
-        Regex("([1-9A-HJ-NP-Za-km-z]{8,40})\\s*[\\r\\n]+\\s*([1-9A-HJ-NP-Za-km-z]{4,36})")
+        Regex("([1-9A-HJ-NP-Za-km-z]{6,40})\\s*[\\r\\n]+\\s*([1-9A-HJ-NP-Za-km-z]{4,38})(?:\\s*[\\r\\n]+\\s*([1-9A-HJ-NP-Za-km-z]{2,30}))?")
+    private val INVISIBLE_FORMAT_CHARS_RE =
+        Regex("[\\u200B\\u200C\\u200D\\u200E\\u200F\\uFEFF\\u00AD]")
+    private val BARE_SOLANA_HOST_URL_RE = Regex(
+        "(?<![a-zA-Z0-9:/.-])((?:pump\\.fun|dexscreener\\.com|birdeye\\.so|solscan\\.io|geckoterminal\\.com|jup\\.ag|dial\\.to)/[^\\s<>\"'\\)]+)",
+        RegexOption.IGNORE_CASE,
+    )
 
     // Generic OS / social chrome domains that should never crowd out real crypto targets
     private val GENERIC_CHROME_HOSTS = setOf(
@@ -127,9 +133,10 @@ object AssistScreenScanner {
 
     fun extractRawStringsFromStructure(structure: AssistStructure?): List<String> {
         if (structure == null) return emptyList()
-        val texts = ArrayList<String>(64)
+        val texts = ArrayList<String>(128)
         val visited = intArrayOf(0)
-        val maxNodes = 800
+        // WhatsApp chat RecyclerViews routinely hold 1,000-2,000 ViewNodes; keep headroom so bottom messages aren't truncated
+        val maxNodes = 2500
         for (w in 0 until structure.windowNodeCount) {
             val root = structure.getWindowNodeAt(w)?.rootViewNode ?: continue
             collectViewNodeTexts(root, texts, visited, maxNodes)
@@ -208,32 +215,86 @@ object AssistScreenScanner {
         return merged.take(maxTargets)
     }
 
+    fun sanitizeInvisibleChars(input: String): String {
+        return INVISIBLE_FORMAT_CHARS_RE.replace(input, "").replace('\u00A0', ' ')
+    }
+
+    private fun unwrapMultilineUrls(text: String): List<String> {
+        if (!text.contains('\n') && !text.contains('\r')) return emptyList()
+        val lines = text.split(Regex("[\\r\\n]+")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.size < 2) return emptyList()
+        val rebuilt = ArrayList<String>()
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
+            val startMatch = URL_RE.find(line)
+            if (startMatch != null && startMatch.range.last >= line.length - 2) {
+                val sb = StringBuilder(startMatch.groupValues[1])
+                var j = i + 1
+                while (j < lines.size && j <= i + 6) {
+                    val next = lines[j]
+                    // Stop if the continuation line clearly starts a new sentence with spaces
+                    if (next.contains(' ') && !next.startsWith("=") && !next.startsWith("&")) {
+                        val firstToken = next.substringBefore(' ')
+                        if (firstToken.length >= 4 && (firstToken.contains('=') || firstToken.contains('&') || firstToken.all { it in BASE58_ALPHABET })) {
+                            sb.append(firstToken)
+                        }
+                        break
+                    }
+                    sb.append(next)
+                    j++
+                }
+                if (sb.length > startMatch.groupValues[1].length) {
+                    rebuilt += sb.toString()
+                }
+                i = j
+            } else {
+                i++
+            }
+        }
+        return rebuilt
+    }
+
     fun extractTargetsFromStrings(texts: Iterable<String>, maxTargets: Int = 6): List<String> {
         val payUris = LinkedHashSet<String>()
         val addresses = LinkedHashSet<String>()
         val skrDomains = LinkedHashSet<String>()
         val externalUrls = LinkedHashSet<String>()
 
-        // Normalize wrapped Base58 CAs across both intra-string newlines and adjacent OCR lines
-        val rawList = texts.map { it.trim() }.filter { it.length >= 4 }
-        val expandedTexts = ArrayList<String>(rawList.size * 2)
+        // Clean WhatsApp/Telegram invisible BiDi/zero-width chars & unwrap 2-3 line wrapped CAs and URLs
+        val rawList = texts.map { sanitizeInvisibleChars(it).trim() }.filter { it.length >= 4 }
+        val expandedTexts = ArrayList<String>(rawList.size * 3)
         for (i in rawList.indices) {
             val t = rawList[i]
             val normalized = if (t.contains('\n') || t.contains('\r')) {
                 WRAPPED_BASE58_LINEBREAK_RE.replace(t) { m ->
-                    val merged = m.groupValues[1] + m.groupValues[2]
-                    if (isStrictSolanaPubkey(merged)) merged else m.value
+                    val merged3 = m.groupValues[1] + m.groupValues[2] + m.groupValues[3]
+                    val merged2 = m.groupValues[1] + m.groupValues[2]
+                    when {
+                        m.groupValues[3].isNotEmpty() && isStrictSolanaPubkey(merged3) -> merged3
+                        isStrictSolanaPubkey(merged2) -> merged2
+                        else -> m.value
+                    }
                 }
             } else {
                 t
             }
             expandedTexts += normalized
+            expandedTexts.addAll(unwrapMultilineUrls(t))
+
+            // Stitch adjacent OCR lines (2-line and 3-line wrapped CAs, even after prefixes like "CA:" or "coin/")
             if (i + 1 < rawList.size) {
-                val tail = t.substringAfterLast(' ').trim()
-                val head = rawList[i + 1].substringBefore(' ').trim()
-                val stitched = tail + head
-                if (tail.length in 8..40 && head.length in 4..36 && isStrictSolanaPubkey(stitched)) {
-                    expandedTexts += stitched
+                val tail = t.takeLastWhile { it in BASE58_ALPHABET }
+                val head1 = rawList[i + 1].takeWhile { it in BASE58_ALPHABET }
+                val stitched2 = tail + head1
+                if (tail.length in 6..40 && head1.length in 4..38 && isStrictSolanaPubkey(stitched2)) {
+                    expandedTexts += stitched2
+                } else if (i + 2 < rawList.size && tail.length >= 6 && head1.length == rawList[i + 1].length) {
+                    val head2 = rawList[i + 2].takeWhile { it in BASE58_ALPHABET }
+                    val stitched3 = tail + head1 + head2
+                    if (head2.length in 2..30 && isStrictSolanaPubkey(stitched3)) {
+                        expandedTexts += stitched3
+                    }
                 }
             }
         }
@@ -241,7 +302,7 @@ object AssistScreenScanner {
         for (text in expandedTexts) {
             // 1. Check URLs / Solana schemes inside text
             for (m in URL_RE.findAll(text)) {
-                val url = m.groupValues[1].trimEnd('.', ',', ';', ')', ']', '>', '"', '\'')
+                val url = m.groupValues[1].trimEnd('.', ',', ';', ')', ']', '>', '"', '\'', '*', '_', '`')
                 val parsed = SolanaInputParser.parse(url)
                 when (parsed) {
                     is ParsedSolanaTarget.SolanaPayUri -> payUris += parsed.rawUri
@@ -255,6 +316,17 @@ object AssistScreenScanner {
                         }
                     }
                     else -> Unit
+                }
+            }
+
+            // 1b. Check scheme-less Solana DEX / launchpad links (e.g. "pump.fun/coin/<CA>" in WA/Telegram chat)
+            for (m in BARE_SOLANA_HOST_URL_RE.findAll(text)) {
+                val bare = "https://" + m.groupValues[1].trimEnd('.', ',', ';', ')', ']', '>', '"', '\'', '*', '_', '`')
+                val embeddedCa = extractEmbeddedBase58FromUrl(bare)
+                if (embeddedCa != null) {
+                    addresses += embeddedCa
+                } else if (!isGenericChromeHost(bare) && !isBareGenericHomepage(bare)) {
+                    externalUrls += bare
                 }
             }
 
@@ -272,12 +344,15 @@ object AssistScreenScanner {
             }
         }
 
+        val cleanPayUris = payUris.filterNot { candidate ->
+            payUris.any { fuller -> fuller.length > candidate.length && fuller.startsWith(candidate) }
+        }
         val cleanAddresses = addresses.filterNot { candidate ->
             addresses.any { fuller -> fuller.length > candidate.length && fuller.contains(candidate) }
         }
 
         val ordered = LinkedHashSet<String>()
-        ordered.addAll(payUris)
+        ordered.addAll(cleanPayUris)
         ordered.addAll(cleanAddresses)
         ordered.addAll(skrDomains)
         ordered.addAll(externalUrls)

@@ -1,26 +1,21 @@
 package com.vigilseeker.app
 
-import android.Manifest
 import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
-import android.speech.RecognitionListener
-import android.speech.RecognitionService
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -36,7 +31,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.core.content.ContextCompat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.RGBLuminanceSource
@@ -45,7 +39,6 @@ import com.google.zxing.qrcode.QRCodeReader
 import com.vigilseeker.app.assist.AssistScreenScanner
 import com.vigilseeker.app.assist.VigilFullScreenScanView
 import com.vigilseeker.app.assist.VigilVoiceInteractionService
-import com.vigilseeker.app.assist.VoiceCommandIntent
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
@@ -147,30 +140,24 @@ class QuickAuditActivity : ComponentActivity() {
         const val EXTRA_SHOW_SCAN_SWEEP = "vigil_extra_show_scan_sweep"
         const val EXTRA_ASSIST_CANDIDATES = "vigil_extra_assist_candidates"
         const val EXTRA_AUTO_READ_CLIPBOARD = "vigil_extra_auto_read_clipboard"
+        const val EXTRA_TILE_BRIDGE_SCAN = "vigil_extra_tile_bridge_scan"
+        const val EXTRA_SCREENSHOT_BLOCKED = "vigil_extra_screenshot_blocked"
+        private val CLIPBOARD_RETRY_DELAYS_MS = longArrayOf(0L, 140L, 300L, 500L, 740L)
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val activeRawTextState = mutableStateOf("")
     private val activeSharedImageUriState = mutableStateOf<Uri?>(null)
     private val assistModeState = mutableStateOf(false)
     private val showScanSweepState = mutableStateOf(false)
+    private val tileBridgePendingState = mutableStateOf(false)
+    private val screenshotBlockedState = mutableStateOf(false)
     private val assistCandidatesState = mutableStateOf<List<String>>(emptyList())
     private val requestNonceState = mutableStateOf(0L)
-    private val isVoiceListeningState = mutableStateOf(false)
-    private val voiceTranscriptState = mutableStateOf("")
-    private val voiceStatusErrorState = mutableStateOf<String?>(null)
-    private val pendingVoiceQueryState = mutableStateOf<String?>(null)
     private val pendingAutoClipboardRead = mutableStateOf(false)
-    private var speechRecognizer: SpeechRecognizer? = null
-
-    private val recordAudioPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            startVoiceListeningInternal()
-        } else {
-            voiceStatusErrorState.value = "Microphone permission is needed for voice scan."
-        }
-    }
+    private var tileBridgeDispatched = false
+    private val clipboardRetryRunnables = ArrayList<Runnable>(5)
+    private var tileBridgeFallbackRunnable: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -185,110 +172,105 @@ class QuickAuditActivity : ComponentActivity() {
 
         setContent {
             VigilTheme {
-                QuickAuditOverlayScreen(
-                    rawText = activeRawTextState.value,
-                    sharedImageUri = activeSharedImageUriState.value,
-                    isAssistMode = assistModeState.value,
-                    showScanSweep = showScanSweepState.value,
-                    assistCandidates = assistCandidatesState.value,
-                    isVoiceListening = isVoiceListeningState.value,
-                    voiceTranscript = voiceTranscriptState.value,
-                    voiceError = voiceStatusErrorState.value,
-                    pendingVoiceQuery = pendingVoiceQueryState.value,
-                    requestNonce = requestNonceState.value,
-                    proxyUrl = store.loadProxyUrl(),
-                    connectedWalletAddress = store.loadConnectedWalletAddress(),
-                    apiClient = apiClient,
-                    onManualSubmit = { manual ->
-                        stopVoiceListening()
-                        pendingVoiceQueryState.value = null
-                        voiceStatusErrorState.value = null
-                        activeSharedImageUriState.value = null
-                        activeRawTextState.value = manual.trim()
-                        requestNonceState.value = SystemClock.elapsedRealtime()
-                    },
-                    onSelectCandidate = { candidate ->
-                        stopVoiceListening()
-                        pendingVoiceQueryState.value = null
-                        activeSharedImageUriState.value = null
-                        activeRawTextState.value = candidate
-                        requestNonceState.value = SystemClock.elapsedRealtime()
-                    },
-                    onToggleVoice = {
-                        if (isVoiceListeningState.value) {
-                            stopVoiceListening()
-                        } else {
-                            requestAndStartVoiceListening()
-                        }
-                    },
-                    onRescanScreen = {
-                        stopVoiceListening()
-                        val appCtx = applicationContext
-                        finish()
-                        window.decorView.postDelayed(
-                            { VigilVoiceInteractionService.triggerFullScreenScan(appCtx, "overlay_rescan") },
-                            180L,
-                        )
-                    },
-                    onOpenAssistantSettings = {
-                        val settingsIntent = Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        runCatching { startActivity(settingsIntent) }.onFailure {
-                            runCatching {
-                                startActivity(
-                                    Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    },
-                                )
+                if (tileBridgePendingState.value) {
+                    Box(modifier = Modifier.fillMaxSize())
+                } else {
+                    QuickAuditOverlayScreen(
+                        rawText = activeRawTextState.value,
+                        sharedImageUri = activeSharedImageUriState.value,
+                        isAssistMode = assistModeState.value,
+                        showScanSweep = showScanSweepState.value,
+                        screenshotBlocked = screenshotBlockedState.value,
+                        assistCandidates = assistCandidatesState.value,
+                        requestNonce = requestNonceState.value,
+                        proxyUrl = store.loadProxyUrl(),
+                        connectedWalletAddress = store.loadConnectedWalletAddress(),
+                        apiClient = apiClient,
+                        onManualSubmit = { manual ->
+                            cancelClipboardRetries()
+                            pendingAutoClipboardRead.value = false
+                            activeSharedImageUriState.value = null
+                            activeRawTextState.value = AssistScreenScanner.sanitizeInvisibleChars(manual).trim()
+                            requestNonceState.value = SystemClock.elapsedRealtime()
+                        },
+                        onSelectCandidate = { candidate ->
+                            cancelClipboardRetries()
+                            pendingAutoClipboardRead.value = false
+                            activeSharedImageUriState.value = null
+                            activeRawTextState.value = candidate
+                            requestNonceState.value = SystemClock.elapsedRealtime()
+                        },
+                        onRescanScreen = {
+                            cancelClipboardRetries()
+                            val appCtx = applicationContext
+                            finishSilently()
+                            mainHandler.postDelayed(
+                                {
+                                    VigilVoiceInteractionService.triggerFullScreenScan(
+                                        appCtx,
+                                        VigilVoiceInteractionService.SOURCE_HOLD_POWER,
+                                    )
+                                },
+                                180L,
+                            )
+                        },
+                        onOpenAssistantSettings = {
+                            val settingsIntent = Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                        }
-                        finish()
-                    },
-                    onVoiceQueryConsumed = {
-                        pendingVoiceQueryState.value = null
-                    },
-                    onDismiss = {
-                        stopVoiceListening()
-                        finish()
-                    },
-                    onOpenFullDossier = { mint ->
-                        openMainDeepLink(openMint = mint)
-                    },
-                    onQuickSwap = { mint ->
-                        openMainDeepLink(openSwapMint = mint)
-                    },
-                    onOpenWalletXray = { addressOrSkr ->
-                        openMainDeepLink(openWallet = addressOrSkr)
-                    },
-                    onWatchWallet = { address ->
-                        openMainDeepLink(watchWalletAddress = address)
-                    },
-                    onOpenLinkFirewall = { url ->
-                        openMainDeepLink(openLinkUrl = url)
-                    },
-                    onOpenScanner = {
-                        openMainDeepLink(openTab = "SCAN")
-                    },
-                    onOpenAlerts = { auditResult ->
-                        openMainDeepLink(
-                            openAlertMint = auditResult.tokenAddress,
-                            openAlertSymbol = auditResult.symbol,
-                            openAlertPriceUsd = auditResult.priceUsd,
-                            openAlertLiquidityUsd = auditResult.totalLiquidityUsd,
-                            openAlertImageUrl = auditResult.imageUrl,
-                        )
-                    },
-                    onOpenSolanaPayUri = { rawUri ->
-                        val payIntent = Intent(this, MainActivity::class.java).apply {
-                            action = Intent.ACTION_VIEW
-                            data = Uri.parse(rawUri)
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        }
-                        startActivity(payIntent)
-                        finish()
-                    },
-                )
+                            runCatching { startActivity(settingsIntent) }.onFailure {
+                                runCatching {
+                                    startActivity(
+                                        Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        },
+                                    )
+                                }
+                            }
+                            finish()
+                        },
+                        onDismiss = {
+                            cancelClipboardRetries()
+                            finish()
+                        },
+                        onOpenFullDossier = { mint ->
+                            openMainDeepLink(openMint = mint)
+                        },
+                        onQuickSwap = { mint ->
+                            openMainDeepLink(openSwapMint = mint)
+                        },
+                        onOpenWalletXray = { addressOrSkr ->
+                            openMainDeepLink(openWallet = addressOrSkr)
+                        },
+                        onWatchWallet = { address ->
+                            openMainDeepLink(watchWalletAddress = address)
+                        },
+                        onOpenLinkFirewall = { url ->
+                            openMainDeepLink(openLinkUrl = url)
+                        },
+                        onOpenScanner = {
+                            openMainDeepLink(openTab = "SCAN")
+                        },
+                        onOpenAlerts = { auditResult ->
+                            openMainDeepLink(
+                                openAlertMint = auditResult.tokenAddress,
+                                openAlertSymbol = auditResult.symbol,
+                                openAlertPriceUsd = auditResult.priceUsd,
+                                openAlertLiquidityUsd = auditResult.totalLiquidityUsd,
+                                openAlertImageUrl = auditResult.imageUrl,
+                            )
+                        },
+                        onOpenSolanaPayUri = { rawUri ->
+                            val payIntent = Intent(this, MainActivity::class.java).apply {
+                                action = Intent.ACTION_VIEW
+                                data = Uri.parse(rawUri)
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            }
+                            startActivity(payIntent)
+                            finish()
+                        },
+                    )
+                }
             }
         }
     }
@@ -299,31 +281,110 @@ class QuickAuditActivity : ComponentActivity() {
         consumeIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (pendingAutoClipboardRead.value && !tileBridgePendingState.value) {
+            scheduleClipboardReadRetries()
+        }
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && pendingAutoClipboardRead.value) {
-            pendingAutoClipboardRead.value = false
-            tryAutoReadClipboard()
+        if (!hasFocus) return
+        if (tileBridgePendingState.value) {
+            triggerTileBridgeToFrozenScan(delayBeforeFinishMs = 120L)
+            return
+        }
+        if (pendingAutoClipboardRead.value) {
+            scheduleClipboardReadRetries()
         }
     }
 
     override fun onDestroy() {
-        stopVoiceListening()
+        cancelClipboardRetries()
+        cancelTileBridgeFallback()
         super.onDestroy()
     }
 
-    private fun tryAutoReadClipboard() {
-        if (activeRawTextState.value.isNotBlank() || activeSharedImageUriState.value != null) return
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        val clipText = runCatching {
+    private fun finishSilently() {
+        finish()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    private fun cancelTileBridgeFallback() {
+        tileBridgeFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        tileBridgeFallbackRunnable = null
+    }
+
+    private fun triggerTileBridgeToFrozenScan(delayBeforeFinishMs: Long) {
+        if (tileBridgeDispatched) return
+        tileBridgeDispatched = true
+        cancelTileBridgeFallback()
+        cancelClipboardRetries()
+        val appCtx = applicationContext
+        mainHandler.postDelayed(
+            {
+                if (!isFinishing && !isDestroyed) {
+                    finishSilently()
+                }
+                mainHandler.postDelayed(
+                    {
+                        VigilVoiceInteractionService.triggerFullScreenScan(
+                            appCtx,
+                            VigilVoiceInteractionService.SOURCE_QUICK_TILE,
+                        )
+                    },
+                    240L,
+                )
+            },
+            delayBeforeFinishMs,
+        )
+    }
+
+    private fun cancelClipboardRetries() {
+        for (r in clipboardRetryRunnables) {
+            mainHandler.removeCallbacks(r)
+        }
+        clipboardRetryRunnables.clear()
+    }
+
+    private fun scheduleClipboardReadRetries() {
+        if (!pendingAutoClipboardRead.value) return
+        cancelClipboardRetries()
+        for (delayMs in CLIPBOARD_RETRY_DELAYS_MS) {
+            val r = Runnable {
+                if (!pendingAutoClipboardRead.value || isFinishing || isDestroyed) return@Runnable
+                if (tryAutoReadClipboard()) {
+                    pendingAutoClipboardRead.value = false
+                    cancelClipboardRetries()
+                }
+            }
+            clipboardRetryRunnables += r
+            if (delayMs == 0L) {
+                mainHandler.post(r)
+            } else {
+                mainHandler.postDelayed(r, delayMs)
+            }
+        }
+    }
+
+    private fun tryAutoReadClipboard(): Boolean {
+        if (activeRawTextState.value.isNotBlank() || activeSharedImageUriState.value != null) return true
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        val rawClip = runCatching {
             cm.primaryClip
                 ?.takeIf { it.itemCount > 0 }
                 ?.getItemAt(0)
                 ?.coerceToText(this)
                 ?.toString()
-                ?.trim()
         }.getOrNull().orEmpty()
-        if (clipText.isEmpty()) return
+        val clipText = AssistScreenScanner.sanitizeInvisibleChars(rawClip).trim()
+        if (clipText.isEmpty()) return false
 
         // Extract prioritized CAs / .skr / dApp links from messy WA/Telegram/X chat copies
         val extracted = AssistScreenScanner.extractTargetsFromStrings(listOf(clipText))
@@ -333,171 +394,20 @@ class QuickAuditActivity : ComponentActivity() {
             }
             activeRawTextState.value = extracted.first()
             requestNonceState.value = SystemClock.elapsedRealtime()
-        } else if (SolanaInputParser.parse(clipText) != null) {
+            return true
+        }
+        if (SolanaInputParser.parse(clipText) != null) {
             activeRawTextState.value = clipText
             requestNonceState.value = SystemClock.elapsedRealtime()
+            return true
         }
-    }
-
-    private fun resolveExternalRecognitionComponent(): ComponentName? {
-        val services = runCatching {
-            packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
-        }.getOrDefault(emptyList())
-        val external = services
-            .mapNotNull { it.serviceInfo }
-            .filter { it.packageName != packageName }
-        if (external.isEmpty()) return null
-        val preferredOrder = listOf(
-            "com.google.android.tts",
-            "com.google.android.as",
-            "com.google.android.googlequicksearchbox",
-        )
-        val picked = preferredOrder.firstNotNullOfOrNull { pkg ->
-            external.firstOrNull { it.packageName == pkg }
-        } ?: external.first()
-        return ComponentName(picked.packageName, picked.name)
-    }
-
-    private fun requestAndStartVoiceListening() {
-        voiceStatusErrorState.value = null
-        val externalComp = resolveExternalRecognitionComponent()
-        if (externalComp == null && !SpeechRecognizer.isRecognitionAvailable(this)) {
-            voiceStatusErrorState.value = "Speech recognition service is not installed on this phone."
-            return
-        }
-        val hasAudio = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!hasAudio) {
-            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        } else {
-            startVoiceListeningInternal()
-        }
-    }
-
-    private fun startVoiceListeningInternal() {
-        stopVoiceListening()
-        val externalComp = resolveExternalRecognitionComponent()
-        val recognizer = runCatching {
-            if (externalComp != null) {
-                SpeechRecognizer.createSpeechRecognizer(this, externalComp)
-            } else {
-                SpeechRecognizer.createSpeechRecognizer(this)
-            }
-        }.getOrNull()
-        if (recognizer == null) {
-            voiceStatusErrorState.value = "Could not start voice recognition."
-            return
-        }
-        speechRecognizer = recognizer
-        voiceTranscriptState.value = ""
-        voiceStatusErrorState.value = null
-        isVoiceListeningState.value = true
-        HapticEngine.pulseTick(this)
-
-        recognizer.setRecognitionListener(
-            object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                    if (partial.isNotEmpty()) {
-                        voiceTranscriptState.value = partial
-                    }
-                }
-
-                override fun onResults(results: Bundle?) {
-                    isVoiceListeningState.value = false
-                    val spoken = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                    voiceTranscriptState.value = spoken
-                    handleSpokenCommand(spoken)
-                }
-
-                override fun onError(error: Int) {
-                    isVoiceListeningState.value = false
-                    voiceStatusErrorState.value = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that. Try saying: cek BONK or check JUP."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission denied."
-                        SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice needs a network connection."
-                        else -> "Voice input stopped. Tap Mic to try again."
-                    }
-                }
-            },
-        )
-
-        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-        }
-        runCatching { recognizer.startListening(speechIntent) }.onFailure {
-            isVoiceListeningState.value = false
-            voiceStatusErrorState.value = "Could not start microphone listening."
-        }
-    }
-
-    private fun stopVoiceListening() {
-        isVoiceListeningState.value = false
-        speechRecognizer?.let { r ->
-            runCatching { r.stopListening() }
-            runCatching { r.cancel() }
-            runCatching { r.destroy() }
-        }
-        speechRecognizer = null
-    }
-
-    private fun handleSpokenCommand(spoken: String) {
-        val cmd = AssistScreenScanner.parseVoiceCommand(spoken)
-        when (cmd) {
-            is VoiceCommandIntent.Dismiss -> finish()
-            is VoiceCommandIntent.ScanClipboard -> {
-                activeRawTextState.value = ""
-                activeSharedImageUriState.value = null
-                tryAutoReadClipboard()
-                if (activeRawTextState.value.isBlank()) {
-                    voiceStatusErrorState.value = "No Solana CA, link, or wallet found in clipboard."
-                }
-            }
-            is VoiceCommandIntent.AuditMint -> {
-                activeSharedImageUriState.value = null
-                activeRawTextState.value = cmd.mint
-                requestNonceState.value = SystemClock.elapsedRealtime()
-            }
-            is VoiceCommandIntent.InspectSkrDomain -> {
-                activeSharedImageUriState.value = null
-                activeRawTextState.value = cmd.domain
-                requestNonceState.value = SystemClock.elapsedRealtime()
-            }
-            is VoiceCommandIntent.SearchTokenQuery -> {
-                pendingVoiceQueryState.value = cmd.query
-                requestNonceState.value = SystemClock.elapsedRealtime()
-            }
-            null -> {
-                voiceStatusErrorState.value = "Try saying a token name like: cek BONK, audit JUP, or scan clipboard."
-            }
-        }
+        return false
     }
 
     private fun consumeIntent(incoming: Intent?) {
-        stopVoiceListening()
-        pendingVoiceQueryState.value = null
-        voiceStatusErrorState.value = null
-        voiceTranscriptState.value = ""
+        cancelClipboardRetries()
+        cancelTileBridgeFallback()
+        tileBridgeDispatched = false
 
         val isAssist = incoming?.getBooleanExtra(EXTRA_ASSIST_MODE, false) == true ||
             incoming?.action == Intent.ACTION_ASSIST ||
@@ -511,19 +421,41 @@ class QuickAuditActivity : ComponentActivity() {
         val imageUri = extractSharedImageUri(incoming)
         val explicit = extractSharedText(incoming).ifBlank { candidates.firstOrNull().orEmpty() }
         val autoClip = incoming?.getBooleanExtra(EXTRA_AUTO_READ_CLIPBOARD, false) == true
-
-        val showSweep = incoming?.getBooleanExtra(EXTRA_SHOW_SCAN_SWEEP, false) == true
+        val wantsTileBridge = incoming?.getBooleanExtra(EXTRA_TILE_BRIDGE_SCAN, false) == true &&
+            explicit.isBlank() &&
+            imageUri == null &&
+            VigilVoiceInteractionService.isServiceReady()
+        val showSweep = incoming?.getBooleanExtra(EXTRA_SHOW_SCAN_SWEEP, false) == true ||
+            (incoming?.action == ACTION_VIGIL_TILE && !wantsTileBridge && explicit.isBlank())
+        val blocked = incoming?.getBooleanExtra(EXTRA_SCREENSHOT_BLOCKED, false) == true
 
         assistModeState.value = isAssist
         showScanSweepState.value = showSweep
+        tileBridgePendingState.value = wantsTileBridge
+        screenshotBlockedState.value = blocked
         assistCandidatesState.value = candidates
         activeSharedImageUriState.value = imageUri
         activeRawTextState.value = explicit
-        pendingAutoClipboardRead.value = autoClip && explicit.isBlank() && imageUri == null
+        pendingAutoClipboardRead.value = !wantsTileBridge && autoClip && explicit.isBlank() && imageUri == null
         requestNonceState.value = SystemClock.elapsedRealtime()
+
+        if (wantsTileBridge) {
+            if (hasWindowFocus()) {
+                triggerTileBridgeToFrozenScan(delayBeforeFinishMs = 90L)
+            } else {
+                val fallback = Runnable {
+                    if (tileBridgePendingState.value) {
+                        triggerTileBridgeToFrozenScan(delayBeforeFinishMs = 60L)
+                    }
+                }
+                tileBridgeFallbackRunnable = fallback
+                mainHandler.postDelayed(fallback, 450L)
+            }
+            return
+        }
+
         if (pendingAutoClipboardRead.value && hasWindowFocus()) {
-            pendingAutoClipboardRead.value = false
-            tryAutoReadClipboard()
+            scheduleClipboardReadRetries()
         }
     }
 
@@ -603,21 +535,16 @@ private fun QuickAuditOverlayScreen(
     sharedImageUri: Uri?,
     isAssistMode: Boolean,
     showScanSweep: Boolean,
+    screenshotBlocked: Boolean,
     assistCandidates: List<String>,
-    isVoiceListening: Boolean,
-    voiceTranscript: String,
-    voiceError: String?,
-    pendingVoiceQuery: String?,
     requestNonce: Long,
     proxyUrl: String,
     connectedWalletAddress: String?,
     apiClient: VigilApiClient,
     onManualSubmit: (String) -> Unit,
     onSelectCandidate: (String) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleVoice: () -> Unit,
     onRescanScreen: () -> Unit,
     onOpenAssistantSettings: () -> Unit,
-    onVoiceQueryConsumed: () -> Unit,
     onDismiss: () -> Unit,
     onOpenFullDossier: (String) -> Unit,
     onQuickSwap: (String) -> Unit,
@@ -634,26 +561,6 @@ private fun QuickAuditOverlayScreen(
     var decodedQrText by remember(sharedImageUri, requestNonce) { mutableStateOf<String?>(null) }
     var isDecodingImage by remember(sharedImageUri, requestNonce) { mutableStateOf(sharedImageUri != null) }
     var imageDecodeError by remember(sharedImageUri, requestNonce) { mutableStateOf<String?>(null) }
-    var isResolvingVoice by remember(pendingVoiceQuery, requestNonce) { mutableStateOf(!pendingVoiceQuery.isNullOrBlank()) }
-    var voiceLookupError by remember(pendingVoiceQuery, requestNonce) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(pendingVoiceQuery, requestNonce) {
-        val q = pendingVoiceQuery?.trim().orEmpty()
-        if (q.isEmpty()) return@LaunchedEffect
-        isResolvingVoice = true
-        voiceLookupError = null
-        val pools = withContext(Dispatchers.IO) {
-            runCatching { apiClient.searchPools(proxyUrl, q) }.getOrDefault(emptyList())
-        }
-        val top = pools.firstOrNull { it.tokenAddress.length in 32..44 }
-        isResolvingVoice = false
-        onVoiceQueryConsumed()
-        if (top != null) {
-            onManualSubmit(top.tokenAddress)
-        } else {
-            voiceLookupError = "Could not find a Solana token matching \"$q\"."
-        }
-    }
 
     LaunchedEffect(sharedImageUri, requestNonce) {
         val uri = sharedImageUri ?: return@LaunchedEffect
@@ -760,13 +667,13 @@ private fun QuickAuditOverlayScreen(
 
     val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
 
-    val combinedError = errorMsg ?: voiceLookupError ?: voiceError
-    val showGlow = isAssistMode || isVoiceListening || isResolvingVoice
+    val combinedError = errorMsg
+    val showGlow = isAssistMode
     var sweepIntroActive by remember(requestNonce, showScanSweep) { mutableStateOf(showScanSweep) }
     LaunchedEffect(requestNonce, showScanSweep) {
         if (showScanSweep) {
             sweepIntroActive = true
-            delay(760L)
+            delay(620L)
             sweepIntroActive = false
         }
     }
@@ -789,7 +696,7 @@ private fun QuickAuditOverlayScreen(
                             if (targetMint != null || targetLinkUrl != null || targetSkrDomain != null) {
                                 "Found on screen, auditing..."
                             } else {
-                                "VIGIL scanning screen..."
+                                "Scanning screen & clipboard..."
                             },
                         )
                     }
@@ -800,10 +707,10 @@ private fun QuickAuditOverlayScreen(
         }
 
         if (showGlow) {
-            AssistScreenEdgeGlow(isListening = isVoiceListening || isResolvingVoice)
+            AssistScreenEdgeGlow(isListening = false)
         }
 
-        if (isDecodingImage || isResolvingVoice || (isLoading && targetMint != null) || (isInspectingLink && targetLinkUrl != null)) {
+        if (isDecodingImage || (isLoading && targetMint != null) || (isInspectingLink && targetLinkUrl != null)) {
             // Stage 1 (Shazam / Gemini-style pill): Translucent Warm Carbon resolving pill floating over any Android app
             Surface(
                 modifier = Modifier
@@ -829,7 +736,6 @@ private fun QuickAuditOverlayScreen(
                     Text(
                         text = when {
                             isDecodingImage -> "Reading QR from image..."
-                            isResolvingVoice -> "Looking up \"${pendingVoiceQuery.orEmpty()}\"..."
                             targetMint != null -> "Scanning ${PriceFormatter.shortAddress(targetMint, 6, 4)}..."
                             else -> "Inspecting link & dry-running..."
                         },
@@ -1012,7 +918,11 @@ private fun QuickAuditOverlayScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = combinedError ?: "No Solana CA, link, or QR spotted on screen. Paste a chat or scan again.",
+                                text = combinedError ?: if (screenshotBlocked) {
+                                    "This chat blocks screen capture. Copy the message and tap Paste below."
+                                } else {
+                                    "No Solana CA, link, or QR spotted on screen. Paste a chat or scan again."
+                                },
                                 color = VigilPalette.InkSecondary,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,

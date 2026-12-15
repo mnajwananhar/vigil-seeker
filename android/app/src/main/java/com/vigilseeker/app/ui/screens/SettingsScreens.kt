@@ -1362,7 +1362,7 @@ fun WidgetAlertsSettingsScreen(
                     iconRes = R.drawable.ic_action_scan,
                     iconTint = VigilPalette.InkPrimary,
                     title = "Control panel shortcut (Optional)",
-                    subtitle = "Adds a VIGIL Scan button to your swipe-down panel (next to Wi-Fi) to audit copied text",
+                    subtitle = "Adds a VIGIL Scan button to your swipe-down panel (next to Wi-Fi) to scan screen or copied text",
                     badgeText = "Add tile",
                     onClick = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -8,9 +8,11 @@
 -keep class com.vigilseeker.app.nfc.** { *; }
 -keep class com.vigilseeker.app.assist.** { *; }
 
-# Keep CameraX & ML Kit Barcode Scanning reflective factories
+# Keep CameraX & ML Kit Barcode/Text Recognition reflective factories & bundled TFLite wrappers
 -keep class androidx.camera.** { *; }
 -keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.android.libraries.vision.** { *; }
 
 # Keep Seeker Connect / MWA serialization & callbacks + OkHttp WebSocket
 -keep class com.solanamobile.** { *; }
