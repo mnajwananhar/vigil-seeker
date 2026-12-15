@@ -64,6 +64,8 @@ class VigilVoiceWakeService : Service() {
         const val ACTION_STOP = "com.vigilseeker.app.assist.ACTION_STOP_VOICE_WAKE"
         const val ACTION_TEST_WAV = "com.vigilseeker.app.assist.ACTION_TEST_VOICE_WAKE_WAV"
         const val EXTRA_TEST_WAV_PATH = "vigil_test_wav_path"
+        const val EXTRA_PROJECTION_RESULT_CODE = "vigil_projection_result_code"
+        const val EXTRA_PROJECTION_DATA = "vigil_projection_data"
 
         private val _isListening = MutableStateFlow(false)
         val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -74,15 +76,20 @@ class VigilVoiceWakeService : Service() {
         private val _lastError = MutableStateFlow<String?>(null)
         val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
-        fun start(context: Context) {
+        fun start(context: Context, projectionResultCode: Int? = null, projectionData: Intent? = null) {
             val intent = Intent(context, VigilVoiceWakeService::class.java).apply {
                 action = ACTION_START
+                if (projectionResultCode != null && projectionData != null) {
+                    putExtra(EXTRA_PROJECTION_RESULT_CODE, projectionResultCode)
+                    putExtra(EXTRA_PROJECTION_DATA, projectionData)
+                }
             }
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
             GuardAlertStore(context).saveVoiceWakeEnabled(false)
+            VigilMediaScreenScanner.release()
             val intent = Intent(context, VigilVoiceWakeService::class.java).apply {
                 action = ACTION_STOP
             }
@@ -166,13 +173,21 @@ class VigilVoiceWakeService : Service() {
 
         _lastError.value = null
         GuardAlertStore(this).saveVoiceWakeEnabled(true)
-        startForegroundNotification()
+        val projCode = intent?.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        @Suppress("DEPRECATION")
+        val projData = intent?.getParcelableExtra<Intent>(EXTRA_PROJECTION_DATA)
+        val hasProjection = projCode != Int.MIN_VALUE && projData != null
+        startForegroundNotification(includeMediaProjection = hasProjection || VigilMediaScreenScanner.isReady.value)
+        if (hasProjection && projData != null) {
+            VigilMediaScreenScanner.attachProjection(this, projCode, projData)
+        }
         startListeningLoop()
         return START_STICKY
     }
 
     override fun onDestroy() {
         stopListeningLoop()
+        VigilMediaScreenScanner.release()
         runCatching { unregisterReceiver(screenReceiver) }
         runCatching { spotter?.release() }
         spotter = null
@@ -180,7 +195,7 @@ class VigilVoiceWakeService : Service() {
         super.onDestroy()
     }
 
-    private fun startForegroundNotification() {
+    private fun startForegroundNotification(includeMediaProjection: Boolean = false) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
@@ -219,7 +234,12 @@ class VigilVoiceWakeService : Service() {
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            val fgTypes = if (includeMediaProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            startForeground(NOTIFICATION_ID, notif, fgTypes)
         } else {
             startForeground(NOTIFICATION_ID, notif)
         }

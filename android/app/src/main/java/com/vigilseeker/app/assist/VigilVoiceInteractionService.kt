@@ -61,9 +61,8 @@ class VigilVoiceInteractionService : VoiceInteractionService() {
             context: Context,
             triggerSource: String = "manual",
         ): Boolean {
-            // Primary unstoppable path (Android 8-16): on-demand Accessibility screen + screenshot OCR/QR scan.
-            // Never blocked by Android 16's "VIS self trigger not allowed" restriction!
-            if (VigilScreenReaderService.scanCurrentScreenAndFloatAudit(context, triggerSource)) {
+            // Primary Play-Protect-safe path: on-demand MediaProjection single-frame OCR + QR scan
+            if (VigilMediaScreenScanner.scanActiveScreenAndFloatAudit(context, triggerSource)) {
                 return true
             }
 
@@ -161,15 +160,11 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
         scanView?.setStatusLabel("VIGIL scanning screen...")
         scanView?.startScanAnimation()
 
-        // Immediately augment with VigilScreenReaderService if enabled (bypasses Android 16 structureNull)
-        val fromAccessibility = runCatching {
-            VigilScreenReaderService.extractVisibleTextTargetsNow(context)
-        }.getOrDefault(emptyList())
-        if (fromAccessibility.isNotEmpty()) {
-            Log.i(TAG, "onShow instant ScreenReader targets=${fromAccessibility.size}")
-            synchronized(foundTargets) { foundTargets.addAll(fromAccessibility) }
-            scanView?.setStatusLabel("Found on screen, auditing...")
-            scheduleDispatchToQuickAudit()
+        // If MediaProjection Screen Radar is active, capture & OCR immediately!
+        if (VigilMediaScreenScanner.isReady.value &&
+            VigilMediaScreenScanner.scanActiveScreenAndFloatAudit(context, "assistant_hold")
+        ) {
+            runCatching { hide() }
             return
         }
 

@@ -1,6 +1,7 @@
 package com.vigilseeker.app.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.app.StatusBarManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -9,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon as AndroidIcon
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -21,8 +23,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.vigilseeker.app.assist.VigilMediaScreenScanner
 import com.vigilseeker.app.assist.VigilQuickTileService
-import com.vigilseeker.app.assist.VigilScreenReaderService
 import com.vigilseeker.app.assist.VigilVoiceInteractionService
 import com.vigilseeker.app.assist.VigilVoiceWakeService
 import com.vigilseeker.app.data.GuardAlertStore
@@ -1311,10 +1313,38 @@ fun WidgetAlertsSettingsScreen(
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isDefaultAssistant by remember { mutableStateOf(isVigilDefaultAssistant(ctx)) }
-    var hasScreenReader by remember { mutableStateOf(VigilScreenReaderService.isEnabled(ctx)) }
+    val hasScreenCapture by VigilMediaScreenScanner.isReady.collectAsState()
     val voiceWakeListening by VigilVoiceWakeService.isListening.collectAsState()
     var voiceWakePref by remember { mutableStateOf(GuardAlertStore(ctx).loadVoiceWakeEnabled()) }
     val voiceWakeActive = voiceWakeListening || voiceWakePref
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+            voiceWakePref = true
+            VigilVoiceWakeService.start(ctx, res.resultCode, res.data)
+            Toast.makeText(ctx, "Say \"VIGIL\" over any app to scan the screen", Toast.LENGTH_SHORT).show()
+        } else {
+            // Still allow voice wake + clipboard fallback if screen share was cancelled
+            voiceWakePref = true
+            VigilVoiceWakeService.start(ctx)
+            Toast.makeText(ctx, "Voice wake active (grant screen scan anytime for zero-copy OCR)", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun launchScreenCaptureConsent() {
+        val mpm = ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mpm != null) {
+            runCatching { screenCaptureLauncher.launch(mpm.createScreenCaptureIntent()) }.onFailure {
+                voiceWakePref = true
+                VigilVoiceWakeService.start(ctx)
+            }
+        } else {
+            voiceWakePref = true
+            VigilVoiceWakeService.start(ctx)
+        }
+    }
 
     val voiceWakePermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -1322,9 +1352,7 @@ fun WidgetAlertsSettingsScreen(
         val micGranted = grants[Manifest.permission.RECORD_AUDIO] == true ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (micGranted) {
-            voiceWakePref = true
-            VigilVoiceWakeService.start(ctx)
-            Toast.makeText(ctx, "Say \"VIGIL\" over any app to scan the screen", Toast.LENGTH_SHORT).show()
+            launchScreenCaptureConsent()
         } else {
             voiceWakePref = false
             Toast.makeText(ctx, "Microphone permission is required for hands-free \"VIGIL\"", Toast.LENGTH_LONG).show()
@@ -1335,7 +1363,6 @@ fun WidgetAlertsSettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 isDefaultAssistant = isVigilDefaultAssistant(ctx)
-                hasScreenReader = VigilScreenReaderService.isEnabled(ctx)
                 voiceWakePref = GuardAlertStore(ctx).loadVoiceWakeEnabled()
             }
         }
@@ -1384,8 +1411,7 @@ fun WidgetAlertsSettingsScreen(
                                 }
                             }
                             if (needed.isEmpty()) {
-                                voiceWakePref = true
-                                VigilVoiceWakeService.start(ctx)
+                                launchScreenCaptureConsent()
                             } else {
                                 voiceWakePermLauncher.launch(needed.toTypedArray())
                             }
@@ -1398,18 +1424,21 @@ fun WidgetAlertsSettingsScreen(
                 SettingsHairline()
                 SettingsNavRow(
                     iconRes = R.drawable.ic_v_overlay,
-                    iconTint = if (hasScreenReader) VigilPalette.Safe else VigilPalette.Volt,
-                    title = "Screen Reader Access",
-                    subtitle = if (hasScreenReader) {
-                        "Reads WA, Telegram, X, Chrome text, screenshot OCR, and QRs on demand"
+                    iconTint = if (hasScreenCapture) VigilPalette.Safe else VigilPalette.Volt,
+                    title = "Live Screen Scan (OCR & QR)",
+                    subtitle = if (hasScreenCapture) {
+                        "Active: saying \"VIGIL\" reads chat CAs, memes, links, and QRs over any app"
                     } else {
-                        "Turn on VIGIL Screen Radar so saying \"VIGIL\" scans any app without copying"
+                        "Grant 1-tap screen scan consent so saying \"VIGIL\" reads WA, Telegram, and X automatically"
                     },
-                    badgeText = if (hasScreenReader) "Active" else "Enable",
+                    badgeText = if (hasScreenCapture) "Active" else "Enable",
                     onClick = {
-                        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                        runCatching { ctx.startActivity(intent) }.onFailure {
-                            runCatching { ctx.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                        val hasMic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (!hasMic) {
+                            voiceWakePermLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                        } else {
+                            launchScreenCaptureConsent()
                         }
                     },
                 )

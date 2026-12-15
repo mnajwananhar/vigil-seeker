@@ -44,7 +44,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.vigilseeker.app.assist.AssistScreenScanner
 import com.vigilseeker.app.assist.VigilFullScreenScanView
-import com.vigilseeker.app.assist.VigilScreenReaderService
+import com.vigilseeker.app.assist.VigilMediaScreenScanner
 import com.vigilseeker.app.assist.VigilVoiceInteractionService
 import com.vigilseeker.app.assist.VoiceCommandIntent
 import androidx.compose.ui.viewinterop.AndroidView
@@ -232,17 +232,13 @@ class QuickAuditActivity : ComponentActivity() {
                         )
                     },
                     onOpenAssistantSettings = {
-                        val settingsIntent = if (!VigilScreenReaderService.isEnabled(this)) {
-                            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                        } else {
-                            Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)
-                        }.apply {
+                        val settingsIntent = Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         runCatching { startActivity(settingsIntent) }.onFailure {
                             runCatching {
                                 startActivity(
-                                    Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                                    Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     },
                                 )
@@ -1185,10 +1181,10 @@ private fun QuickAuditOverlayScreen(
                                     }
                                 }
                             }
-                            if (isAssistMode && !VigilScreenReaderService.isEnabled(ctx)) {
+                            if (isAssistMode && !VigilMediaScreenScanner.isReady.value && !VigilVoiceInteractionService.isServiceReady()) {
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    text = "Enable VIGIL Screen Radar in Android Accessibility settings",
+                                    text = "Turn on Say \"VIGIL\" hands-free in Settings for automatic screen scan",
                                     color = VigilPalette.Volt,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
