@@ -745,7 +745,7 @@ class VigilApiClient {
         val prioritizedMints = buildList {
             splBalances.keys.filter { it in PRIORITY_SPL_MINTS }.forEach { add(it) }
             splBalances.keys.filter { it !in PRIORITY_SPL_MINTS }.forEach { add(it) }
-        }.take(30)
+        }.take(150)
 
         var market: MarketOverview? = null
         val multiTokens = linkedMapOf<String, JSONObject>()
@@ -758,14 +758,16 @@ class VigilApiClient {
                 }.getOrNull()
             }
             if (prioritizedMints.isNotEmpty() && multiTokens.isEmpty()) {
-                runCatching {
-                    val mintsParam = URLEncoder.encode(prioritizedMints.joinToString(","), "UTF-8")
-                    val raw = httpGet("$proxy/api/v1/tokens/multi?mints=$mintsParam", timeoutMs = timeout)
-                    val arr = JSONObject(raw).optJSONArray("tokens") ?: JSONArray()
-                    for (i in 0 until arr.length()) {
-                        val o = arr.getJSONObject(i)
-                        val m = o.optString("mint")
-                        if (m.isNotBlank()) multiTokens[m] = o
+                for (chunk in prioritizedMints.chunked(30)) {
+                    runCatching {
+                        val mintsParam = URLEncoder.encode(chunk.joinToString(","), "UTF-8")
+                        val raw = httpGet("$proxy/api/v1/tokens/multi?mints=$mintsParam", timeoutMs = timeout)
+                        val arr = JSONObject(raw).optJSONArray("tokens") ?: JSONArray()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            val m = o.optString("mint")
+                            if (m.isNotBlank()) multiTokens[m] = o
+                        }
                     }
                 }
             }
@@ -826,7 +828,7 @@ class VigilApiClient {
             )
         }
 
-        val topHoldings = holdings.sortedByDescending { it.valueUsd }.take(25)
+        val topHoldings = holdings.sortedByDescending { it.valueUsd }.take(150)
         val totalValueUsd = topHoldings.sumOf { it.valueUsd }
         val (change24hUsd, change24hPct) = computePortfolioChange24h(topHoldings, totalValueUsd)
         val weightedHealth = if (totalValueUsd > 0.0) {

@@ -708,7 +708,7 @@ function setPerMintPrice(mint: string, entry: LivePriceEntry | null, ttlMs: numb
 export async function fetchBatchLivePrices(mints: string[]): Promise<BatchPricesResponse> {
   const clean = Array.from(
     new Set(mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)))
-  ).slice(0, 50);
+  ).slice(0, 200);
   const nowIso = new Date().toISOString();
   if (clean.length === 0) {
     return { prices: {}, fetchedAt: nowIso, attribution: ATTRIBUTION };
@@ -728,70 +728,83 @@ export async function fetchBatchLivePrices(mints: string[]): Promise<BatchPrices
   }
 
   if (toFetch.length > 0) {
-    const key = `batch_prices_v7_${toFetch.slice().sort().join(",")}`;
-    const { data } = await withCache<Record<string, LivePriceEntry>>(
-      key,
-      async () => {
-        const fetched: Record<string, LivePriceEntry> = {};
-        // 1. Sub-second Jupiter Price v3 primary (~125ms)
-        const jupMap = await fetchJupiterPricesV3(toFetch);
-        for (const [mint, val] of jupMap.entries()) {
-          const entry: LivePriceEntry = {
-            mint,
-            priceUsd: val.priceUsd,
-            change24h: val.change24h,
-            source: "jupiter",
-          };
-          fetched[mint] = entry;
-          setPerMintPrice(mint, entry, 10_000);
-        }
+    // Chunk into batches of 50 (Jupiter Price v3 limit) and run concurrently
+    const jupChunks: string[][] = [];
+    for (let i = 0; i < toFetch.length; i += 50) {
+      jupChunks.push(toFetch.slice(i, i + 50));
+    }
 
-        // 2. CoinGecko Pro onchain simple token price fallback for any missing mints
-        const missing = toFetch.filter((m) => !fetched[m]).slice(0, 30);
-        if (missing.length > 0) {
-          let cgAttempted = false;
-          try {
-            const req = buildOnchainRequest(
-              `/simple/networks/solana/token_price/${encodeURIComponent(missing.join(","))}?include_24hr_price_change=true`
-            );
-            const json = await fetchJson<{
-              data?: {
-                attributes?: {
-                  token_prices?: Record<string, string>;
-                  h24_price_change_percentage?: Record<string, string>;
-                };
+    const chunkResults = await Promise.all(
+      jupChunks.map(async (chunk) => {
+        const key = `batch_prices_v7_${chunk.slice().sort().join(",")}`;
+        const { data } = await withCache<Record<string, LivePriceEntry>>(
+          key,
+          async () => {
+            const fetched: Record<string, LivePriceEntry> = {};
+            // 1. Sub-second Jupiter Price v3 primary (~125ms per 50-mint chunk)
+            const jupMap = await fetchJupiterPricesV3(chunk);
+            for (const [mint, val] of jupMap.entries()) {
+              const entry: LivePriceEntry = {
+                mint,
+                priceUsd: val.priceUsd,
+                change24h: val.change24h,
+                source: "jupiter",
               };
-            }>(req.url, req.headers);
-            cgAttempted = true;
-            const tp = json.data?.attributes?.token_prices ?? {};
-            const ch = json.data?.attributes?.h24_price_change_percentage ?? {};
-            for (const mint of missing) {
-              const p = Number(tp[mint]);
-              if (Number.isFinite(p) && p > 0) {
-                const c = Number(ch[mint]);
-                const entry: LivePriceEntry = {
-                  mint,
-                  priceUsd: p,
-                  change24h: Number.isFinite(c) ? c : null,
-                  source: "coingecko",
-                };
-                fetched[mint] = entry;
-                setPerMintPrice(mint, entry, 10_000);
-              } else {
-                // Negative-cache unpriced mints for 60s so spam/devnet mints don't hammer CoinGecko
-                setPerMintPrice(mint, null, 60_000);
+              fetched[mint] = entry;
+              setPerMintPrice(mint, entry, 10_000);
+            }
+
+            // 2. CoinGecko Pro onchain simple token price fallback for missing mints (max 30 per chunk)
+            const missing = chunk.filter((m) => !fetched[m]).slice(0, 30);
+            if (missing.length > 0) {
+              let cgAttempted = false;
+              try {
+                const req = buildOnchainRequest(
+                  `/simple/networks/solana/token_price/${encodeURIComponent(missing.join(","))}?include_24hr_price_change=true`
+                );
+                const json = await fetchJson<{
+                  data?: {
+                    attributes?: {
+                      token_prices?: Record<string, string>;
+                      h24_price_change_percentage?: Record<string, string>;
+                    };
+                  };
+                }>(req.url, req.headers);
+                cgAttempted = true;
+                const tp = json.data?.attributes?.token_prices ?? {};
+                const ch = json.data?.attributes?.h24_price_change_percentage ?? {};
+                for (const mint of missing) {
+                  const p = Number(tp[mint]);
+                  if (Number.isFinite(p) && p > 0) {
+                    const c = Number(ch[mint]);
+                    const entry: LivePriceEntry = {
+                      mint,
+                      priceUsd: p,
+                      change24h: Number.isFinite(c) ? c : null,
+                      source: "coingecko",
+                    };
+                    fetched[mint] = entry;
+                    setPerMintPrice(mint, entry, 10_000);
+                  } else {
+                    // Negative-cache unpriced mints for 60s so spam/devnet mints don't hammer CoinGecko
+                    setPerMintPrice(mint, null, 60_000);
+                  }
+                }
+              } catch {
+                // Non-fatal fallback; do not negative-cache on transient network error
+                void cgAttempted;
               }
             }
-          } catch {
-            // Non-fatal fallback; do not negative-cache on transient network error
-            void cgAttempted;
-          }
-        }
-        return fetched;
-      },
-      6_000
+            return fetched;
+          },
+          6_000
+        );
+        return data;
+      })
     );
-    Object.assign(out, data);
+    for (const chunkData of chunkResults) {
+      Object.assign(out, chunkData);
+    }
   }
 
   return {
@@ -1498,7 +1511,7 @@ export async function fetchMultiTokenMetrics(
   const result = new Map<string, MultiTokenMetricEntry>();
   const clean = Array.from(
     new Set(mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)))
-  ).slice(0, 30);
+  ).slice(0, 90);
   if (clean.length === 0) return result;
 
   const now = Date.now();
@@ -1513,48 +1526,64 @@ export async function fetchMultiTokenMetrics(
   }
 
   if (toFetch.length > 0) {
-    const key = `multi_tokens_v2_${toFetch.slice().sort().join(",")}`;
-    const { data } = await withCache<Array<[string, MultiTokenMetricEntry]>>(
-      key,
-      async () => {
-        const req = buildOnchainRequest(
-          `/networks/solana/tokens/multi/${encodeURIComponent(toFetch.join(","))}`
-        );
-        const json = await fetchJson<{ data?: RawGtResource[] }>(req.url, req.headers);
-        const entries: Array<[string, MultiTokenMetricEntry]> = [];
-        const foundMints = new Set<string>();
-        for (const item of json.data ?? []) {
-          const a = item.attributes ?? {};
-          const addr = String(a.address ?? "");
-          if (!addr) continue;
-          const parsedDecimals = Number(a.decimals);
-          const metric: MultiTokenMetricEntry = {
-            symbol: String(a.symbol ?? addr.slice(0, 4)),
-            name: String(a.name ?? a.symbol ?? addr),
-            decimals: Number.isFinite(parsedDecimals) && parsedDecimals >= 0 ? parsedDecimals : 6,
-            imageUrl: resolveLogoUrl(a.image_url, addr),
-            priceUsd: toNum(a.price_usd),
-            liquidityUsd: toNum(a.total_reserve_in_usd),
-            volume24hUsd: toNum(a.volume_usd?.h24),
-            fdvUsd: toNum(a.fdv_usd ?? a.market_cap_usd),
-            coingeckoCoinId: a.coingecko_coin_id ?? null,
-          };
-          foundMints.add(addr);
-          setPerMintMetric(addr, metric, 45_000);
-          entries.push([addr, metric]);
+    // CoinGecko /tokens/multi/ accepts up to 30 mints per request; chunk up to 90 in parallel
+    const chunks: string[][] = [];
+    for (let i = 0; i < toFetch.length; i += 30) {
+      chunks.push(toFetch.slice(i, i + 30));
+    }
+    const chunkEntries = await Promise.all(
+      chunks.map(async (chunk) => {
+        const key = `multi_tokens_v2_${chunk.slice().sort().join(",")}`;
+        try {
+          const { data } = await withCache<Array<[string, MultiTokenMetricEntry]>>(
+            key,
+            async () => {
+              const req = buildOnchainRequest(
+                `/networks/solana/tokens/multi/${encodeURIComponent(chunk.join(","))}`
+              );
+              const json = await fetchJson<{ data?: RawGtResource[] }>(req.url, req.headers);
+              const entries: Array<[string, MultiTokenMetricEntry]> = [];
+              const foundMints = new Set<string>();
+              for (const item of json.data ?? []) {
+                const a = item.attributes ?? {};
+                const addr = String(a.address ?? "");
+                if (!addr) continue;
+                const parsedDecimals = Number(a.decimals);
+                const metric: MultiTokenMetricEntry = {
+                  symbol: String(a.symbol ?? addr.slice(0, 4)),
+                  name: String(a.name ?? a.symbol ?? addr),
+                  decimals: Number.isFinite(parsedDecimals) && parsedDecimals >= 0 ? parsedDecimals : 6,
+                  imageUrl: resolveLogoUrl(a.image_url, addr),
+                  priceUsd: toNum(a.price_usd),
+                  liquidityUsd: toNum(a.total_reserve_in_usd),
+                  volume24hUsd: toNum(a.volume_usd?.h24),
+                  fdvUsd: toNum(a.fdv_usd ?? a.market_cap_usd),
+                  coingeckoCoinId: a.coingecko_coin_id ?? null,
+                };
+                foundMints.add(addr);
+                setPerMintMetric(addr, metric, 45_000);
+                entries.push([addr, metric]);
+              }
+              for (const mint of chunk) {
+                if (!foundMints.has(mint)) {
+                  setPerMintMetric(mint, null, 60_000);
+                }
+              }
+              return entries;
+            },
+            45_000
+          );
+          return data;
+        } catch {
+          return [] as Array<[string, MultiTokenMetricEntry]>;
         }
-        for (const mint of toFetch) {
-          if (!foundMints.has(mint)) {
-            setPerMintMetric(mint, null, 60_000);
-          }
-        }
-        return entries;
-      },
-      45_000
+      })
     );
 
-    for (const [k, v] of data) {
-      result.set(k, v);
+    for (const data of chunkEntries) {
+      for (const [k, v] of data) {
+        result.set(k, v);
+      }
     }
   }
   return result;

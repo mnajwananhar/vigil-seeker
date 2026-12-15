@@ -595,28 +595,44 @@ export async function scanWalletPortfolioXray(
     }
   }
 
-  // Prioritize well-known Solana blue-chips first, then remaining SPL accounts (up to 30)
+  // Stage 1: Price up to 200 held SPL mints first (4 fast 50-mint Jupiter Price v3 chunks)
+  // so valuable tokens sitting past index #30 are NEVER silently dropped before valuation!
   const priorityMints = new Set([
     ...KNOWN_REGULATED_STABLE_MINTS,
     ...KNOWN_VERIFIED_LST_MINTS,
     ...KNOWN_VERIFIED_ECOSYSTEM_MINTS,
   ]);
   const allMints = Array.from(balanceByMint.keys());
-  const prioritized = [
+  const preOrderedMints = [
     ...allMints.filter((m) => priorityMints.has(m)),
     ...allMints.filter((m) => !priorityMints.has(m)),
-  ];
-  const mintList = prioritized.slice(0, 30);
-  const [tokenMetrics, shieldOutcome, liveBatchPrices, jupV2Map] = await Promise.all([
-    fetchMultiTokenMetrics(mintList),
-    fetchJupiterShield(mintList),
-    fetchBatchLivePrices(mintList).catch(() => ({
-      prices: {} as Record<string, { priceUsd: number; change24h: number | null }>,
-    })),
+  ].slice(0, 200);
+
+  const liveBatchPrices = await fetchBatchLivePrices(preOrderedMints).catch(() => ({
+    prices: {} as Record<string, { priceUsd: number; change24h: number | null }>,
+  }));
+  const livePriceMap = liveBatchPrices.prices ?? {};
+
+  // Stage 2: Rank ALL priced mints by true estimated USD value descending (priority bluechips tie-break first)
+  const rankedMints = [...preOrderedMints].sort((a, b) => {
+    const valA = (balanceByMint.get(a) ?? 0) * (livePriceMap[a]?.priceUsd ?? 0);
+    const valB = (balanceByMint.get(b) ?? 0) * (livePriceMap[b]?.priceUsd ?? 0);
+    if (valB !== valA) return valB - valA;
+    const priA = priorityMints.has(a) ? 1 : 0;
+    const priB = priorityMints.has(b) ? 1 : 0;
+    return priB - priA;
+  });
+
+  // Enrich up to 150 holdings with Jupiter v2 icons/names/verified tags, and top 90 by USD value
+  // with full CoinGecko multi-token metrics + Jupiter Ultra Shield safety checks.
+  const mintList = rankedMints.slice(0, 150);
+  const deepEnrichMints = mintList.slice(0, 90);
+  const [tokenMetrics, shieldOutcome, jupV2Map] = await Promise.all([
+    fetchMultiTokenMetrics(deepEnrichMints),
+    fetchJupiterShield(deepEnrichMints),
     fetchJupiterTokensV2Meta(mintList).catch(() => new Map()),
   ]);
   const shieldMap = shieldOutcome.data ?? new Map();
-  const livePriceMap = liveBatchPrices.prices ?? {};
   const regulatedAuthorityShieldTypes = new Set([
     "HAS_MINT_AUTHORITY",
     "HAS_FREEZE_AUTHORITY",
@@ -791,7 +807,7 @@ export async function scanWalletPortfolioXray(
   }
 
   holdings.sort((a, b) => b.valueUsd - a.valueUsd);
-  const topHoldings = holdings.slice(0, 30);
+  const topHoldings = holdings.slice(0, 150);
   const totalValueUsd = topHoldings.reduce((acc, h) => acc + h.valueUsd, 0);
   let prevTotal24hUsd = 0;
   for (const h of topHoldings) {

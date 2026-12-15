@@ -502,6 +502,8 @@ fun WatchedWalletDetailScreen(
 
     var activeTabIndex by remember(address) { mutableIntStateOf(0) } // 0 = Tokens, 1 = Flow Map, 2 = Transactions
     var showDust by remember(address) { mutableStateOf(false) }
+    var detailTokenSearch by remember(address) { mutableStateOf("") }
+    var showAllDetailTokens by remember(address) { mutableStateOf(false) }
     var historyFilter by remember(address) { mutableStateOf(HistoryFilter.ALL) }
     var selectedTxDetail by remember { mutableStateOf<WalletHistoryItem?>(null) }
 
@@ -840,37 +842,115 @@ fun WatchedWalletDetailScreen(
                     }
 
                     else -> {
-                        item(key = "detail_tokens_card") {
-                            Surface(
-                                shape = RoundedCornerShape(VigilRadius.md),
-                                color = VigilPalette.SurfaceLow,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    cleanHoldings.forEachIndexed { idx, holding ->
-                                        if (idx > 0) {
-                                            HorizontalDivider(
-                                                color = VigilPalette.Hairline,
-                                                thickness = 0.5.dp,
-                                                modifier = Modifier.padding(horizontal = 14.dp),
+                        val totalDetailCount = cleanHoldings.size + dustHoldings.size
+                        val cleanQuery = detailTokenSearch.trim().lowercase(Locale.US)
+                        val isSearchingTokens = cleanQuery.isNotEmpty()
+                        val initialDetailLimit = 15
+                        val displayedTokens = if (isSearchingTokens) {
+                            (cleanHoldings + dustHoldings).filter { h ->
+                                h.symbol.lowercase(Locale.US).contains(cleanQuery) ||
+                                    h.name.lowercase(Locale.US).contains(cleanQuery) ||
+                                    h.mint.lowercase(Locale.US).contains(cleanQuery)
+                            }
+                        } else if (showAllDetailTokens || cleanHoldings.size <= initialDetailLimit) {
+                            cleanHoldings
+                        } else {
+                            cleanHoldings.take(initialDetailLimit)
+                        }
+
+                        if (totalDetailCount >= 6 || isSearchingTokens) {
+                            item(key = "detail_tokens_search") {
+                                WalletTokenSearchField(
+                                    query = detailTokenSearch,
+                                    totalTokenCount = totalDetailCount,
+                                    onQueryChange = { detailTokenSearch = it },
+                                )
+                            }
+                        }
+
+                        if (isSearchingTokens && displayedTokens.isEmpty()) {
+                            item(key = "detail_tokens_search_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(VigilRadius.md),
+                                    color = VigilPalette.SurfaceLow,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        VexMascot(mood = VexMood.CALM, size = 64.dp, interactive = false, showShadow = false)
+                                        Text(
+                                            text = "No tokens match \"$detailTokenSearch\"",
+                                            color = VigilPalette.InkMuted,
+                                            fontSize = 13.sp,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Virtualized token rows scale smoothly to 150+ holdings without frame drops
+                            itemsIndexed(
+                                items = displayedTokens,
+                                key = { _, holding -> "detail_tok_${holding.mint}" },
+                            ) { _, holding ->
+                                Surface(
+                                    shape = RoundedCornerShape(VigilRadius.sm),
+                                    color = VigilPalette.SurfaceLow,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    WatchedDetailTokenRow(
+                                        holding = holding,
+                                        currency = state.displayCurrency,
+                                        usdToFiatRate = state.usdToDisplayRate,
+                                        onInspect = {
+                                            if (!holding.isNativeSol) {
+                                                onInspectMint(holding.mint)
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+
+                            if (!isSearchingTokens && cleanHoldings.size > initialDetailLimit) {
+                                val remaining = (cleanHoldings.size - initialDetailLimit).coerceAtLeast(0)
+                                item(key = "detail_tokens_expand_toggle") {
+                                    Surface(
+                                        onClick = {
+                                            HapticEngine.pulseTick(ctx)
+                                            showAllDetailTokens = !showAllDetailTokens
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = VigilPalette.SurfaceMid,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 12.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = if (showAllDetailTokens) {
+                                                    "Show top $initialDetailLimit tokens"
+                                                } else {
+                                                    "Show $remaining more tokens (${cleanHoldings.size} total)"
+                                                },
+                                                color = VigilPalette.Volt,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
                                         }
-                                        WatchedDetailTokenRow(
-                                            holding = holding,
-                                            currency = state.displayCurrency,
-                                            usdToFiatRate = state.usdToDisplayRate,
-                                            onInspect = {
-                                                if (!holding.isNativeSol) {
-                                                    onInspectMint(holding.mint)
-                                                }
-                                            },
-                                        )
                                     }
                                 }
                             }
                         }
 
-                        if (dustHoldings.isNotEmpty()) {
+                        if (!isSearchingTokens && dustHoldings.isNotEmpty()) {
                             item(key = "detail_dust_toggle") {
                                 Surface(
                                     onClick = {
@@ -907,33 +987,25 @@ fun WatchedWalletDetailScreen(
                             }
 
                             if (showDust) {
-                                item(key = "detail_dust_list") {
+                                itemsIndexed(
+                                    items = dustHoldings,
+                                    key = { _, holding -> "detail_dust_${holding.mint}" },
+                                ) { _, holding ->
                                     Surface(
-                                        shape = RoundedCornerShape(VigilRadius.md),
+                                        shape = RoundedCornerShape(VigilRadius.sm),
                                         color = VigilPalette.SurfaceLow,
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            dustHoldings.forEachIndexed { idx, holding ->
-                                                if (idx > 0) {
-                                                    HorizontalDivider(
-                                                        color = VigilPalette.Hairline,
-                                                        thickness = 0.5.dp,
-                                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                                    )
+                                        WatchedDetailTokenRow(
+                                            holding = holding,
+                                            currency = state.displayCurrency,
+                                            usdToFiatRate = state.usdToDisplayRate,
+                                            onInspect = {
+                                                if (!holding.isNativeSol) {
+                                                    onInspectMint(holding.mint)
                                                 }
-                                                WatchedDetailTokenRow(
-                                                    holding = holding,
-                                                    currency = state.displayCurrency,
-                                                    usdToFiatRate = state.usdToDisplayRate,
-                                                    onInspect = {
-                                                        if (!holding.isNativeSol) {
-                                                            onInspectMint(holding.mint)
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
+                                            },
+                                        )
                                     }
                                 }
                             }

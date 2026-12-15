@@ -59,7 +59,7 @@ export async function fetchJupiterTokensV2Meta(
   const out = new Map<string, JupiterTokenV2Meta>();
   const unique = Array.from(new Set(mints.map((m) => m.trim()).filter((m) => BASE58_MINT_RE.test(m)))).slice(
     0,
-    100
+    180
   );
   if (unique.length === 0) return out;
 
@@ -74,88 +74,93 @@ export async function fetchJupiterTokensV2Meta(
     }
   }
 
+  const batches: string[][] = [];
   for (let offset = 0; offset < missing.length; offset += 45) {
-    const batch = missing.slice(offset, offset + 45);
-    try {
-      const res = await fetch(
-        `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(batch.join(","))}`,
-        {
-          headers: { Accept: "application/json", "User-Agent": UA },
-          signal: AbortSignal.timeout(4_500),
-        }
-      );
-      if (!res.ok) continue;
-      const rows = (await res.json()) as Array<Record<string, any>>;
-      if (!Array.isArray(rows)) continue;
-
-      const foundInBatch = new Set<string>();
-      for (const row of rows) {
-        const id = typeof row?.id === "string" ? row.id.trim() : "";
-        if (!id || !batch.includes(id)) continue;
-        const tags: string[] = Array.isArray(row.tags)
-          ? row.tags.map((t: unknown) => String(t).toLowerCase())
-          : [];
-        const isVerified =
-          Boolean(row.isVerified) || tags.includes("verified") || tags.includes("strict");
-        const isStrict = tags.includes("strict");
-        const isStable = tags.includes("stable");
-        const isLst = tags.includes("lst") || tags.includes("original-lst");
-        const isMajor = tags.includes("major");
-        const orgRaw = Number(row.organicScore);
-        const organicScore = Number.isFinite(orgRaw) ? Math.max(0, orgRaw) : 0;
-        const orgLabelRaw = String(row.organicScoreLabel ?? "").toLowerCase();
-        const organicScoreLabel: "high" | "medium" | "low" =
-          orgLabelRaw === "high" ? "high" : orgLabelRaw === "medium" ? "medium" : "low";
-        const liqNum = Number(row.liquidity);
-        const mcapNum = Number(row.mcap ?? row.fdv);
-        const holdersNum = Number(row.holderCount);
-        const audit = row.audit && typeof row.audit === "object" ? row.audit : null;
-        const topHoldersNum = Number(audit?.topHoldersPercentage);
-        const devBalNum = Number(audit?.devBalancePercentage);
-        const devMintsNum = Number(audit?.devMints);
-
-        const parsed: JupiterTokenV2Meta = {
-          mint: id,
-          symbol: String(row.symbol ?? id.slice(0, 4)),
-          name: String(row.name ?? row.symbol ?? id),
-          iconUrl: typeof row.icon === "string" && row.icon.startsWith("http") ? row.icon : null,
-          isVerified,
-          isStrict,
-          isStable,
-          isLst,
-          isMajor,
-          tags,
-          organicScore,
-          organicScoreLabel,
-          jupLiquidityUsd: Number.isFinite(liqNum) && liqNum >= 0 ? liqNum : null,
-          jupMcapUsd: Number.isFinite(mcapNum) && mcapNum >= 0 ? mcapNum : null,
-          holderCount: Number.isFinite(holdersNum) && holdersNum >= 0 ? Math.round(holdersNum) : null,
-          isSus: Boolean(audit?.isSus),
-          topHoldersPct:
-            Number.isFinite(topHoldersNum) && topHoldersNum >= 0 ? topHoldersNum : null,
-          devBalancePct: Number.isFinite(devBalNum) && devBalNum >= 0 ? devBalNum : null,
-          devMints: Number.isFinite(devMintsNum) && devMintsNum >= 0 ? Math.round(devMintsNum) : null,
-          mintAuthorityDisabled:
-            typeof audit?.mintAuthorityDisabled === "boolean" ? audit.mintAuthorityDisabled : null,
-          freezeAuthorityDisabled:
-            typeof audit?.freezeAuthorityDisabled === "boolean"
-              ? audit.freezeAuthorityDisabled
-              : null,
-        };
-        foundInBatch.add(id);
-        jupTokenV2Cache.set(id, { expiresAt: now + JUP_V2_CACHE_TTL_MS, value: parsed });
-        out.set(id, parsed);
-      }
-
-      for (const mint of batch) {
-        if (!foundInBatch.has(mint)) {
-          jupTokenV2Cache.set(mint, { expiresAt: now + 60_000, value: null });
-        }
-      }
-    } catch {
-      // Non-fatal: downstream risk engine falls back cleanly to CoinGecko + RugCheck + Shield
-    }
+    batches.push(missing.slice(offset, offset + 45));
   }
+  await Promise.all(
+    batches.map(async (batch) => {
+      try {
+        const res = await fetch(
+          `https://lite-api.jup.ag/tokens/v2/search?query=${encodeURIComponent(batch.join(","))}`,
+          {
+            headers: { Accept: "application/json", "User-Agent": UA },
+            signal: AbortSignal.timeout(4_500),
+          }
+        );
+        if (!res.ok) return;
+        const rows = (await res.json()) as Array<Record<string, any>>;
+        if (!Array.isArray(rows)) return;
+
+        const foundInBatch = new Set<string>();
+        for (const row of rows) {
+          const id = typeof row?.id === "string" ? row.id.trim() : "";
+          if (!id || !batch.includes(id)) continue;
+          const tags: string[] = Array.isArray(row.tags)
+            ? row.tags.map((t: unknown) => String(t).toLowerCase())
+            : [];
+          const isVerified =
+            Boolean(row.isVerified) || tags.includes("verified") || tags.includes("strict");
+          const isStrict = tags.includes("strict");
+          const isStable = tags.includes("stable");
+          const isLst = tags.includes("lst") || tags.includes("original-lst");
+          const isMajor = tags.includes("major");
+          const orgRaw = Number(row.organicScore);
+          const organicScore = Number.isFinite(orgRaw) ? Math.max(0, orgRaw) : 0;
+          const orgLabelRaw = String(row.organicScoreLabel ?? "").toLowerCase();
+          const organicScoreLabel: "high" | "medium" | "low" =
+            orgLabelRaw === "high" ? "high" : orgLabelRaw === "medium" ? "medium" : "low";
+          const liqNum = Number(row.liquidity);
+          const mcapNum = Number(row.mcap ?? row.fdv);
+          const holdersNum = Number(row.holderCount);
+          const audit = row.audit && typeof row.audit === "object" ? row.audit : null;
+          const topHoldersNum = Number(audit?.topHoldersPercentage);
+          const devBalNum = Number(audit?.devBalancePercentage);
+          const devMintsNum = Number(audit?.devMints);
+
+          const parsed: JupiterTokenV2Meta = {
+            mint: id,
+            symbol: String(row.symbol ?? id.slice(0, 4)),
+            name: String(row.name ?? row.symbol ?? id),
+            iconUrl: typeof row.icon === "string" && row.icon.startsWith("http") ? row.icon : null,
+            isVerified,
+            isStrict,
+            isStable,
+            isLst,
+            isMajor,
+            tags,
+            organicScore,
+            organicScoreLabel,
+            jupLiquidityUsd: Number.isFinite(liqNum) && liqNum >= 0 ? liqNum : null,
+            jupMcapUsd: Number.isFinite(mcapNum) && mcapNum >= 0 ? mcapNum : null,
+            holderCount: Number.isFinite(holdersNum) && holdersNum >= 0 ? Math.round(holdersNum) : null,
+            isSus: Boolean(audit?.isSus),
+            topHoldersPct:
+              Number.isFinite(topHoldersNum) && topHoldersNum >= 0 ? topHoldersNum : null,
+            devBalancePct: Number.isFinite(devBalNum) && devBalNum >= 0 ? devBalNum : null,
+            devMints: Number.isFinite(devMintsNum) && devMintsNum >= 0 ? Math.round(devMintsNum) : null,
+            mintAuthorityDisabled:
+              typeof audit?.mintAuthorityDisabled === "boolean" ? audit.mintAuthorityDisabled : null,
+            freezeAuthorityDisabled:
+              typeof audit?.freezeAuthorityDisabled === "boolean"
+                ? audit.freezeAuthorityDisabled
+                : null,
+          };
+          foundInBatch.add(id);
+          jupTokenV2Cache.set(id, { expiresAt: now + JUP_V2_CACHE_TTL_MS, value: parsed });
+          out.set(id, parsed);
+        }
+
+        for (const mint of batch) {
+          if (!foundInBatch.has(mint)) {
+            jupTokenV2Cache.set(mint, { expiresAt: now + 60_000, value: null });
+          }
+        }
+      } catch {
+        // Non-fatal: downstream risk engine falls back cleanly to CoinGecko + RugCheck + Shield
+      }
+    })
+  );
 
   return out;
 }
@@ -262,55 +267,71 @@ export async function fetchRugCheckSummary(mint: string): Promise<FetchOutcome<R
 }
 
 /**
- * Batch Jupiter Ultra Shield warnings (1 HTTP call for 1..30 mints, ~120ms).
+ * Batch Jupiter Ultra Shield warnings (chunks up to 90 mints in parallel 30-mint calls).
  */
 export async function fetchJupiterShield(
   mints: string[]
 ): Promise<FetchOutcome<Map<string, ShieldWarningItem[]>>> {
-  const clean = mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)).slice(0, 30);
+  const clean = Array.from(
+    new Set(mints.filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)))
+  ).slice(0, 90);
   if (clean.length === 0) {
     return { status: "ok", data: new Map() };
   }
-  try {
-    const res = await fetch(
-      `https://lite-api.jup.ag/ultra/v1/shield?mints=${encodeURIComponent(clean.join(","))}`,
-      {
-        headers: { Accept: "application/json", "User-Agent": UA },
-        signal: AbortSignal.timeout(4_500),
-      }
-    );
-    if (!res.ok) {
-      return { status: "unavailable", data: null };
-    }
-    const json = (await res.json()) as {
-      warnings?: Record<string, Array<{ type?: string; message?: string; severity?: string }>>;
-    };
-    const out = new Map<string, ShieldWarningItem[]>();
-    const warningsObj = json.warnings ?? {};
-    for (const mint of clean) {
-      const list = Array.isArray(warningsObj[mint]) ? warningsObj[mint] : [];
-      out.set(
-        mint,
-        list.map((w) => {
-          const sevRaw = String(w.severity ?? "warning").toLowerCase();
-          const severity: "info" | "warning" | "critical" =
-            sevRaw === "critical" || sevRaw === "danger"
-              ? "critical"
-              : sevRaw === "info"
-                ? "info"
-                : "warning";
-          return {
-            type: String(w.type ?? "WARNING"),
-            message: String(w.message ?? w.type ?? "Token caution flagged by Jupiter Shield"),
-            severity,
-          };
-        })
-      );
-    }
-    return { status: "ok", data: out };
-  } catch (err) {
-    return { status: classifyError(err), data: null };
+  const chunks: string[][] = [];
+  for (let i = 0; i < clean.length; i += 30) {
+    chunks.push(clean.slice(i, i + 30));
   }
+  const out = new Map<string, ShieldWarningItem[]>();
+  let anySuccess = false;
+  let lastErr: unknown = null;
+
+  await Promise.all(
+    chunks.map(async (chunk) => {
+      try {
+        const res = await fetch(
+          `https://lite-api.jup.ag/ultra/v1/shield?mints=${encodeURIComponent(chunk.join(","))}`,
+          {
+            headers: { Accept: "application/json", "User-Agent": UA },
+            signal: AbortSignal.timeout(4_500),
+          }
+        );
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          warnings?: Record<string, Array<{ type?: string; message?: string; severity?: string }>>;
+        };
+        anySuccess = true;
+        const warningsObj = json.warnings ?? {};
+        for (const mint of chunk) {
+          const list = Array.isArray(warningsObj[mint]) ? warningsObj[mint] : [];
+          out.set(
+            mint,
+            list.map((w) => {
+              const sevRaw = String(w.severity ?? "warning").toLowerCase();
+              const severity: "info" | "warning" | "critical" =
+                sevRaw === "critical" || sevRaw === "danger"
+                  ? "critical"
+                  : sevRaw === "info"
+                    ? "info"
+                    : "warning";
+              return {
+                type: String(w.type ?? "WARNING"),
+                message: String(w.message ?? w.type ?? "Token caution flagged by Jupiter Shield"),
+                severity,
+              };
+            })
+          );
+        }
+      } catch (err) {
+        lastErr = err;
+      }
+    })
+  );
+
+  if (!anySuccess) {
+    return { status: lastErr ? classifyError(lastErr) : "unavailable", data: null };
+  }
+  return { status: "ok", data: out };
 }
 
 /**
