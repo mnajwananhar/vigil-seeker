@@ -732,8 +732,13 @@ class MainActivity : FragmentActivity() {
                                         wallets = state.watchedWallets,
                                         selectedAddress = state.selectedWatchFilterAddress,
                                         onSelectFilterAddress = { addr ->
-                                            viewModel.selectWatchFilter(addr)
+                                            val matched = addr?.let { a ->
+                                                state.watchedWallets.firstOrNull { it.address.equals(a, ignoreCase = true) }
+                                            }
                                             viewModel.popSubScreen()
+                                            if (matched != null) {
+                                                viewModel.openWatchedWalletDetail(matched)
+                                            }
                                         },
                                         onOpenAddWallet = { viewModel.openAddWatchedWalletSheet() },
                                         onEditWallet = viewModel::openEditWatchedWalletSheet,
@@ -1343,14 +1348,16 @@ class MainActivity : FragmentActivity() {
         val hasDeepLinkExtras = openTab != null || openMint != null || openSwapMint != null ||
             openSellMint != null || openWallet != null || openLinkUrl != null
         val dataUri = intent.dataString
-        val hasPayUri = !dataUri.isNullOrBlank() && run {
-            val lower = dataUri.lowercase()
-            lower.startsWith("solana:") ||
-                lower.startsWith("solana-action:") ||
-                (lower.startsWith("https://") && lower.contains("/pay?"))
+        val payUri = dataUri?.takeIf { uri ->
+            uri.isNotBlank() && run {
+                val lower = uri.lowercase()
+                lower.startsWith("solana:") ||
+                    lower.startsWith("solana-action:") ||
+                    (lower.startsWith("https://") && lower.contains("/pay?"))
+            }
         }
         val isNfcNdef = intent.action == NfcAdapter.ACTION_NDEF_DISCOVERED
-        if (!hasDeepLinkExtras && !hasPayUri && !isNfcNdef) return
+        if (!hasDeepLinkExtras && payUri == null && !isNfcNdef) return
 
         // Security: never mutate navigation / open Send or Swap behind the App Lock curtain
         if (viewModel.uiState.value.isAppLocked) {
@@ -1364,9 +1371,9 @@ class MainActivity : FragmentActivity() {
             viewModel.handleDeepLink(openTab, openMint, openSwapMint, openWallet, openSellMint, sellPercent, openLinkUrl)
             return
         }
-        if (hasPayUri) {
+        if (payUri != null) {
             consumeHandledIntent(intent)
-            viewModel.handleScannedInput(dataUri!!)
+            viewModel.handleScannedInput(payUri)
             return
         }
         if (isNfcNdef) {

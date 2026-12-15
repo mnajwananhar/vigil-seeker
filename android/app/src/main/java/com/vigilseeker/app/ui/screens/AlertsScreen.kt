@@ -142,6 +142,8 @@ fun AlertsScreen(
 
     var activeFilter by remember { mutableStateOf(AlertFilterTab.ALL) }
     var searchQuery by remember { mutableStateOf("") }
+    var watchSearchQuery by remember { mutableStateOf("") }
+    var watchFilterTab by remember { mutableStateOf(0) }
 
     val activeCount = remember(state.alerts) { state.alerts.count { it.active && !it.triggered } }
     val triggeredCount = remember(state.alerts) { state.alerts.count { it.triggered } }
@@ -317,24 +319,6 @@ fun AlertsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (isWalletWatchTab && state.watchedWallets.isNotEmpty()) {
-                            Surface(
-                                onClick = {
-                                    HapticEngine.pulseTick(ctx)
-                                    onOpenWatchedWalletsDirectory()
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                color = VigilPalette.SurfaceMid,
-                            ) {
-                                Text(
-                                    text = "Manage",
-                                    color = VigilPalette.InkSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
                         if (showCreateButton) {
                             Surface(
                                 onClick = {
@@ -386,12 +370,14 @@ fun AlertsScreen(
             if (isWalletWatchTab) {
                 walletWatchLazyItems(
                     state = state,
-                    onSelectWatchFilter = onSelectWatchFilter,
+                    watchSearchQuery = watchSearchQuery,
+                    watchFilterTab = watchFilterTab,
+                    onWatchSearchChange = { watchSearchQuery = it },
+                    onWatchFilterTabChange = { watchFilterTab = it },
                     onOpenWalletDetail = onOpenWatchedWalletDetail,
-                    onEnsurePortfolioLoaded = onEnsureWatchedPortfolioLoaded,
+                    onToggleNotify = onToggleWatchedWalletNotify,
+                    onEditWallet = onEditWatchedWallet,
                     onOpenAddWallet = onOpenAddWatchWallet,
-                    onInspectMint = onInspectMint,
-                    onCopyBuyMint = onQuickSwapMint,
                 )
             } else if (isExitPlansTab) {
                 val walletSplUnprotected = walletSplHoldings.filter { h ->

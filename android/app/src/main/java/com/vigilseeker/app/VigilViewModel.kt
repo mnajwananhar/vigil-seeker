@@ -8263,7 +8263,8 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        refreshWatchedWalletPortfolios(force = showSpinner)
+        // Portfolios load on-demand when the user selects a specific wallet (scales cleanly to 100+ wallets
+        // without spamming bulk portfolio scans). Still refresh background watch events for push alerts.
         walletWatchJob?.cancel()
         walletWatchJob = viewModelScope.launch {
             if (showSpinner) {

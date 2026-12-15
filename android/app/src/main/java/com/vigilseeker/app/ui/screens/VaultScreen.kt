@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -1490,28 +1493,73 @@ private fun ConnectedSeekerPassHero(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = VigilPalette.SurfaceLow,
+            color = Color(0xFF141210),
+            border = BorderStroke(
+                width = 0.9.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0x52FF6A2B),
+                        Color(0x26F5F2EB),
+                        Color(0x10FFFFFF),
+                        Color(0x2AFF6A2B),
+                    ),
+                ),
+            ),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp)),
+            ) {
+                // Machined dark carbon base texture (kept breathing, not crushed to flat black)
                 Image(
                     painter = painterResource(R.drawable.card_seeker_pass_carbon),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alpha = 0.72f,
+                    alpha = 0.44f,
                     modifier = Modifier.matchParentSize(),
+                )
+                // Warm obsidian metallic sheen + subtle top-right ember specular glow
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0x52241C16),
+                                    Color(0x7A12100E),
+                                    Color(0xC00B0A09),
+                                ),
+                            ),
+                        ),
                 )
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0x660B0A09),
-                                    Color(0xB80B0A09),
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0x29FF6A2B),
+                                    Color(0x0AFF6A2B),
+                                    Color.Transparent,
                                 ),
+                                center = Offset(920f, 60f),
+                                radius = 720f,
                             ),
                         ),
+                )
+                // Subtle embossed VIGIL logo watermark anchored cleanly in the bottom-right corner
+                Image(
+                    painter = painterResource(R.drawable.ic_vigil_logo),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    alpha = 0.13f,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 22.dp, y = 26.dp)
+                        .size(164.dp)
+                        .rotate(-10f),
                 )
 
                 Column(
@@ -1529,17 +1577,24 @@ private fun ConnectedSeekerPassHero(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
-                            Icon(
-                                painter = painterResource(
-                                    if (state.sgt.hasOnChainSgt) R.drawable.ic_risk_verified else R.drawable.ic_wallet_connected,
-                                ),
-                                contentDescription = null,
-                                tint = if (state.sgt.hasOnChainSgt) VigilPalette.Safe else VigilPalette.Volt,
-                                modifier = Modifier.size(16.dp),
-                            )
+                            if (state.sgt.hasOnChainSgt) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_risk_verified),
+                                    contentDescription = null,
+                                    tint = VigilPalette.Safe,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_vigil_logo),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             VigilSectionOverline(
-                                text = if (state.sgt.hasOnChainSgt) "Seeker Genesis" else "Solana wallet",
-                                color = if (state.sgt.hasOnChainSgt) VigilPalette.Safe else VigilPalette.InkMuted,
+                                text = if (state.sgt.hasOnChainSgt) "Seeker Genesis" else "VIGIL Wallet",
+                                color = if (state.sgt.hasOnChainSgt) VigilPalette.Safe else VigilPalette.InkSecondary,
                             )
                         }
 
