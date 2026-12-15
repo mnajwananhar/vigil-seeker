@@ -12,12 +12,12 @@ android {
     defaultConfig {
         applicationId = "com.vigilseeker.app"
         minSdk = 26
-        targetSdk = 37
-        versionCode = 25
+        targetSdk = 35
+        versionCode = 26
         versionName = "1.0.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -97,7 +97,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.mlkit.barcode.scanning)
     implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation(files("libs/sherpa-onnx-64.aar"))
+    implementation(files("libs/sherpa-onnx-universal.aar"))
     implementation(libs.multimult)
     implementation(libs.okhttp)
     implementation("com.solanamobile:mobile-wallet-adapter-clientlib:2.1.1")
