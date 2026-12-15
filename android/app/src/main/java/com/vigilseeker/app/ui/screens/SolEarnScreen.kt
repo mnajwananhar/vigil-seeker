@@ -94,7 +94,7 @@ fun SolEarnScreen(
     val options = state.lstEarnBundle?.options.orEmpty()
     val solPriceUsd = state.lstEarnBundle?.solPriceUsd?.takeIf { it > 0.0 }
         ?: state.market.solPriceUsd.takeIf { it > 0.0 }
-        ?: 140.0
+        ?: 0.0
     val bestOption = options.maxByOrNull { it.apyPct }
 
     val heldByMint = remember(state.ownWalletXray) {
@@ -209,9 +209,13 @@ fun SolEarnScreen(
                                 )
 
                                 Text(
-                                    text = "≈ ${PriceFormatter.formatDisplayPrice(yearlyUsdGain, state.displayCurrency, state.usdToDisplayRate)} per year (${
-                                        PriceFormatter.formatDisplayPrice(monthlyUsdGain, state.displayCurrency, state.usdToDisplayRate)
-                                    } / mo) at ${String.format(Locale.US, "%.2f%%", bestApy)} APY",
+                                    text = if (solPriceUsd > 0.0) {
+                                        "≈ ${PriceFormatter.formatDisplayPrice(yearlyUsdGain, state.displayCurrency, state.usdToDisplayRate)} per year (${
+                                            PriceFormatter.formatDisplayPrice(monthlyUsdGain, state.displayCurrency, state.usdToDisplayRate)
+                                        } / mo) at ${String.format(Locale.US, "%.2f%%", bestApy)} APY"
+                                    } else {
+                                        "Estimated at ${String.format(Locale.US, "%.2f%%", bestApy)} APY"
+                                    },
                                     color = VigilPalette.InkSecondary,
                                     fontSize = 12.5.sp,
                                 )
@@ -414,20 +418,14 @@ private fun LstOptionCard(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = VigilPalette.SafeSurface,
-                ) {
-                    Text(
-                        text = "${String.format(Locale.US, "%.2f%%", option.apyPct)} APY",
-                        color = VigilPalette.Safe,
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp,
-                        letterSpacing = (-0.2).sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
+                Text(
+                    text = "${String.format(Locale.US, "%.2f%%", option.apyPct)} APY",
+                    color = VigilPalette.Safe,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp,
+                    letterSpacing = (-0.3).sp,
+                )
             }
 
             Text(

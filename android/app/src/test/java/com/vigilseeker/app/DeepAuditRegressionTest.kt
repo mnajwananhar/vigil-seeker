@@ -6,6 +6,8 @@ import com.vigilseeker.app.data.OnChainRecipientAccountProbe
 import com.vigilseeker.app.data.SendFirewallEvaluator
 import com.vigilseeker.app.data.SendFirewallStatus
 import com.vigilseeker.app.data.SolanaRpcClient
+import com.vigilseeker.app.data.WalletHistoryItem
+import com.vigilseeker.app.data.WalletTxKind
 import com.vigilseeker.app.util.ParsedSolanaTarget
 import com.vigilseeker.app.util.SolanaInputParser
 import org.junit.Assert.assertEquals
@@ -228,5 +230,144 @@ class DeepAuditRegressionTest {
             "VigilViewModel must not use host.lifecycleScope.launch (prevents rotation cancellation & Activity leaks)",
             content.contains("lifecycleScope.launch"),
         )
+    }
+
+    @Test
+    fun sendFirewallRejectsZeroDollarSpamTokensAndUnresolvedLongSkrDomains() {
+        val ownWallet = deterministicPubkey(40)
+        val spamCounterparty = deterministicPubkey(41)
+        val legitSolSender = deterministicPubkey(42)
+        val legitUsdcSender = deterministicPubkey(43)
+        val longUnresolvedSkr = "thisisaverylongunverifieddomainname.skr" // 39 chars, NOT valid Base58!
+
+        val trusted = SendFirewallEvaluator.buildTrustedReferences(
+            ownWallet = ownWallet,
+            contacts = listOf(
+                AddressBookContact(
+                    id = "c_skr",
+                    name = "Long Domain",
+                    addressOrDomain = longUnresolvedSkr,
+                    resolvedAddress = null,
+                ),
+            ),
+            watchedWallets = emptyList(),
+            ownHistory = listOf(
+                // Worthless $0 spam airdrop with huge token quantity MUST NOT pollute trusted list
+                WalletHistoryItem(
+                    signature = "sig_spam_spl",
+                    blockTimeMs = 1_700_000_000_000L,
+                    status = "Confirmed",
+                    kind = WalletTxKind.RECEIVE,
+                    title = "Received SCAM",
+                    subtitle = "From spammer",
+                    primarySymbol = "SCAM",
+                    primaryMint = deterministicPubkey(50),
+                    primaryImageUrl = null,
+                    primaryDelta = 10_000.0,
+                    primaryUsdValue = 0.0,
+                    secondarySymbol = null,
+                    secondaryMint = null,
+                    secondaryDelta = null,
+                    counterparty = spamCounterparty,
+                    protocol = null,
+                    feeSol = 0.000005,
+                    memo = null,
+                    network = "mainnet",
+                    explorerUrl = "https://solscan.io/tx/sig_spam_spl",
+                ),
+                // Genuine >= 0.005 SOL receive even when USD valuation is unavailable IS trusted
+                WalletHistoryItem(
+                    signature = "sig_real_sol",
+                    blockTimeMs = 1_700_000_001_000L,
+                    status = "Confirmed",
+                    kind = WalletTxKind.RECEIVE,
+                    title = "Received SOL",
+                    subtitle = "From friend",
+                    primarySymbol = "SOL",
+                    primaryMint = "So11111111111111111111111111111111111111112",
+                    primaryImageUrl = null,
+                    primaryDelta = 0.05,
+                    primaryUsdValue = null,
+                    secondarySymbol = null,
+                    secondaryMint = null,
+                    secondaryDelta = null,
+                    counterparty = legitSolSender,
+                    protocol = null,
+                    feeSol = 0.000005,
+                    memo = null,
+                    network = "mainnet",
+                    explorerUrl = "https://solscan.io/tx/sig_real_sol",
+                ),
+                // Genuine >= $1 USDC receive IS trusted
+                WalletHistoryItem(
+                    signature = "sig_real_usdc",
+                    blockTimeMs = 1_700_000_002_000L,
+                    status = "Confirmed",
+                    kind = WalletTxKind.RECEIVE,
+                    title = "Received USDC",
+                    subtitle = "From friend",
+                    primarySymbol = "USDC",
+                    primaryMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                    primaryImageUrl = null,
+                    primaryDelta = 5.0,
+                    primaryUsdValue = 5.0,
+                    secondarySymbol = null,
+                    secondaryMint = null,
+                    secondaryDelta = null,
+                    counterparty = legitUsdcSender,
+                    protocol = null,
+                    feeSol = 0.000005,
+                    memo = null,
+                    network = "mainnet",
+                    explorerUrl = "https://solscan.io/tx/sig_real_usdc",
+                ),
+            ),
+        )
+
+        assertFalse("Unresolved .skr domain must never enter Base58 trusted refs", trusted.any { it.address == longUnresolvedSkr })
+        assertFalse("Worthless $0 spam token airdrop must never enter trusted refs", trusted.any { it.address == spamCounterparty })
+        assertTrue("Meaningful >= 0.005 SOL receive should be trusted", trusted.any { it.address == legitSolSender })
+        assertTrue("Meaningful >= $1 SPL receive should be trusted", trusted.any { it.address == legitUsdcSender })
+    }
+
+    @Test
+    fun allClipboardReadsGuardEmptyClipItemCount() {
+        val ktFiles = File(appMainDir(), "java").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        val unsafeHits = mutableListOf<String>()
+        for (file in ktFiles) {
+            file.readLines().forEachIndexed { idx, line ->
+                if (line.contains("primaryClip?.getItemAt(0)") || line.contains("primaryClip!!.getItemAt(0)")) {
+                    unsafeHits.add("${file.name}:${idx + 1}")
+                }
+            }
+        }
+        assertTrue("Unsafe primaryClip?.getItemAt(0) without itemCount check found: $unsafeHits", unsafeHits.isEmpty())
+    }
+
+    @Test
+    fun solanaRpcClientDetectsPublicNodeIndexedBlockAndTranslatesBurnSimErrors() {
+        assertTrue(SolanaRpcClient.isProviderRejectError(-32602, "Request blocked"))
+        assertTrue(
+            SolanaRpcClient.isProviderRejectError(
+                -32602,
+                "Indexed requests require a personal token. Get one at: https://www.allnodes.com/publicnode",
+            ),
+        )
+        assertFalse(
+            SolanaRpcClient.isProviderRejectError(
+                -32002,
+                "Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1",
+            ),
+        )
+
+        assertTrue(
+            SolanaRpcClient.formatSimulationError("{\"InstructionError\":[0,{\"Custom\":17}]}", listOf("Error: Account is frozen"))
+                .contains("frozen", ignoreCase = true),
+        )
+        assertTrue(
+            SolanaRpcClient.formatSimulationError("{\"InstructionError\":[1,{\"Custom\":11}]}", listOf("Non-native account can only be closed if its balance is zero"))
+                .contains("balance changed", ignoreCase = true),
+        )
+        assertTrue(SolanaRpcClient.DEVNET_USDC_MINT in SolanaRpcClient.PROTECTED_NEVER_BURN_MINTS)
     }
 }

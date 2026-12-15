@@ -112,7 +112,8 @@ fun SetAlertSheet(
     }
 
     var condition by remember(editTarget?.id) {
-        mutableStateOf(editTarget?.condition ?: GuardCondition.PRICE_BELOW)
+        val initial = editTarget?.condition ?: GuardCondition.PRICE_BELOW
+        mutableStateOf(if (initial == GuardCondition.RISK_ABOVE) GuardCondition.PRICE_BELOW else initial)
     }
     fun defaultThresholdFor(cond: GuardCondition, token: AlertTokenPreset): String = when {
         editTarget != null && editTarget.condition == cond -> formatEditableNumber(editTarget.threshold)
@@ -248,6 +249,24 @@ fun SetAlertSheet(
                                     strokeWidth = 2.dp,
                                     color = VigilPalette.Volt,
                                 )
+                            } else if (searchQuery.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            searchQuery = ""
+                                            onSearchTokens("")
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = "Clear search",
+                                        tint = VigilPalette.InkMuted,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -279,6 +298,8 @@ fun SetAlertSheet(
                                                     imageUrl = pool.imageUrl,
                                                     sparkline = pool.sparkline,
                                                 )
+                                                searchQuery = ""
+                                                onSearchTokens("")
                                                 showTokenPicker = false
                                                 validationError = null
                                             }
@@ -325,6 +346,13 @@ fun SetAlertSheet(
                                 }
                             }
                         }
+                    } else if (searchQuery.trim().length >= 2 && !state.isSearchingAlertTokens) {
+                        Text(
+                            text = "No Solana tokens found. Try another ticker or paste the mint address.",
+                            color = VigilPalette.InkMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
                     }
                 }
             }
@@ -553,6 +581,10 @@ fun SetAlertSheet(
                     val v = parsedThreshold
                     if (v == null || v <= 0.0) {
                         validationError = "Enter a number greater than 0"
+                        return@Button
+                    }
+                    if (condition == GuardCondition.PCT_MOVE_24H && (v < 1.0 || v > 1000.0)) {
+                        validationError = "Enter a 24h move between 1% and 1000%"
                         return@Button
                     }
                     if ((condition == GuardCondition.LIQUIDITY_DROP || condition == GuardCondition.WHALE_SELL_SPIKE) &&

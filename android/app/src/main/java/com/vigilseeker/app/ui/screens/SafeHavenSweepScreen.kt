@@ -163,7 +163,65 @@ fun SafeHavenSweepScreen(
                 }
             }
 
-            if (candidates.isEmpty()) {
+            if (state.walletAddress == null) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    VexMascot(mood = VexMood.CALM, size = 84.dp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Connect your wallet first",
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Connect a Solana wallet to load your holdings and batch sell into ${target.symbol}.",
+                        color = VigilPalette.InkSecondary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else if (state.ownWalletXray == null && state.isScanningOwnWallet) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(30.dp),
+                        color = VigilPalette.Volt,
+                        strokeWidth = 2.5.dp,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "Loading your wallet tokens...",
+                        color = VigilPalette.InkPrimary,
+                        fontFamily = VigilFonts.Display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Scanning SPL balances and live swap quotes.",
+                        color = VigilPalette.InkSecondary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else if (candidates.isEmpty()) {
                 Column(
                     modifier = Modifier
                         .weight(1f)

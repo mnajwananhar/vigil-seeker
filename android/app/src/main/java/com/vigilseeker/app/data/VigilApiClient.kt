@@ -2081,6 +2081,187 @@ class VigilApiClient {
         )
     }
 
+    suspend fun fetchWalletFlowMap(
+        proxyBaseUrl: String,
+        address: String,
+        network: String = "mainnet",
+        depth: Int = 2,
+    ): WalletFlowMapResult = withContext(Dispatchers.IO) {
+        val clean = address.trim()
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        val net = if (network.equals("devnet", ignoreCase = true)) "devnet" else "mainnet"
+        val safeDepth = if (depth == 1) 1 else 2
+        var lastErr: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            val res = runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 10_000 else 22_000
+                val raw = httpGet("$proxy/api/v1/wallet/$encoded/flow-map?network=$net&depth=$safeDepth", timeoutMs = timeout)
+                val j = JSONObject(raw)
+                val nodesArr = j.optJSONArray("nodes") ?: JSONArray()
+                val nodes = buildList {
+                    for (i in 0 until nodesArr.length()) {
+                        val n = nodesArr.optJSONObject(i) ?: continue
+                        val dir = FlowDirectionKind.fromRaw(n.optString("direction"))
+                        add(
+                            WalletFlowNode(
+                                id = n.optString("id"),
+                                address = n.optString("address"),
+                                label = n.optString("label"),
+                                entityType = BubbleEntityType.fromRaw(n.optString("entityType")),
+                                direction = dir,
+                                inflowUsd = n.optDouble("inflowUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                outflowUsd = n.optDouble("outflowUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                inflowSol = n.optDouble("inflowSol", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                outflowSol = n.optDouble("outflowSol", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                txCount = n.optInt("txCount", 0),
+                                weight = n.optDouble("weight", 0.5).toFloat().coerceIn(0.18f, 1.0f),
+                                isPrimaryFunder = n.optBoolean("isPrimaryFunder", false),
+                                isCircular = n.optBoolean("isCircular", false),
+                                lastTxMs = n.optLong("lastTxMs", 0L),
+                                sampleSignature = n.optString("sampleSignature").takeIf { it.isNotBlank() && it != "null" },
+                                canTrace = n.optBoolean("canTrace", false),
+                                hop = n.optInt("hop", if (dir == FlowDirectionKind.TARGET) 0 else 1),
+                                parentId = n.optString("parentId").takeIf { it.isNotBlank() && it != "null" },
+                            ),
+                        )
+                    }
+                }
+                val edgesArr = j.optJSONArray("edges") ?: JSONArray()
+                val edges = buildList {
+                    for (i in 0 until edgesArr.length()) {
+                        val e = edgesArr.optJSONObject(i) ?: continue
+                        add(
+                            WalletFlowEdge(
+                                fromId = e.optString("fromId"),
+                                toId = e.optString("toId"),
+                                direction = e.optString("direction", "OUTFLOW"),
+                                usdValue = e.optDouble("usdValue", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                solAmount = e.optDouble("solAmount", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                txCount = e.optInt("txCount", 1),
+                                primarySymbol = e.optString("primarySymbol", "SOL"),
+                                sampleSignature = e.optString("sampleSignature").takeIf { it.isNotBlank() && it != "null" },
+                                hop = e.optInt("hop", 1),
+                                weight = e.optDouble("weight", 0.45).toFloat().coerceIn(0.15f, 1.0f),
+                            ),
+                        )
+                    }
+                }
+                WalletFlowMapResult(
+                    address = j.optString("address", clean),
+                    network = j.optString("network", net),
+                    headline = j.optString("headline", ""),
+                    fundingSourceAddress = j.optString("fundingSourceAddress").takeIf { it.isNotBlank() && it != "null" },
+                    fundingSourceLabel = j.optString("fundingSourceLabel").takeIf { it.isNotBlank() && it != "null" },
+                    totalInflowUsd = j.optDouble("totalInflowUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    totalOutflowUsd = j.optDouble("totalOutflowUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    netFlowUsd = j.optDouble("netFlowUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    circularWalletCount = j.optInt("circularWalletCount", 0),
+                    filteredDustCount = j.optInt("filteredDustCount", 0),
+                    txAnalyzed = j.optInt("txAnalyzed", 0),
+                    nodes = nodes,
+                    edges = edges,
+                    depth = j.optInt("depth", 1),
+                    hop2NodeCount = j.optInt("hop2NodeCount", 0),
+                )
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastErr = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastErr)) break
+        }
+        throw lastErr ?: IllegalStateException("Could not build wallet flow map right now")
+    }
+
+    suspend fun fetchTokenClusterMap(
+        proxyBaseUrl: String,
+        tokenAddress: String,
+    ): TokenClusterMapResult = withContext(Dispatchers.IO) {
+        val clean = tokenAddress.trim()
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        var lastErr: Throwable? = null
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            val res = runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 8_000 else 16_000
+                val raw = httpGet("$proxy/api/v1/token/$encoded/cluster-map", timeoutMs = timeout)
+                val j = JSONObject(raw)
+                val nodesArr = j.optJSONArray("nodes") ?: JSONArray()
+                val nodes = buildList {
+                    for (i in 0 until nodesArr.length()) {
+                        val n = nodesArr.optJSONObject(i) ?: continue
+                        add(
+                            TokenClusterNode(
+                                id = n.optString("id"),
+                                rank = n.optInt("rank", i + 1),
+                                address = n.optString("address"),
+                                tokenAccountAddress = n.optString("tokenAccountAddress").takeIf { it.isNotBlank() && it != "null" },
+                                label = n.optString("label"),
+                                entityType = BubbleEntityType.fromRaw(n.optString("entityType")),
+                                percentage = n.optDouble("percentage", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                valueUsd = n.optDouble("valueUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                weight = n.optDouble("weight", 0.5).toFloat().coerceIn(0.2f, 1.0f),
+                                clusterId = if (n.isNull("clusterId")) null else n.optInt("clusterId"),
+                                clusterLabel = n.optString("clusterLabel").takeIf { it.isNotBlank() && it != "null" },
+                                funderAddress = n.optString("funderAddress").takeIf { it.isNotBlank() && it != "null" },
+                                funderLabel = n.optString("funderLabel").takeIf { it.isNotBlank() && it != "null" },
+                                excludedFromRisk = n.optBoolean("excludedFromRisk", false),
+                            ),
+                        )
+                    }
+                }
+                val edgesArr = j.optJSONArray("edges") ?: JSONArray()
+                val edges = buildList {
+                    for (i in 0 until edgesArr.length()) {
+                        val e = edgesArr.optJSONObject(i) ?: continue
+                        add(
+                            TokenClusterEdge(
+                                fromId = e.optString("fromId"),
+                                toId = e.optString("toId"),
+                                kind = HolderLinkKind.fromRaw(e.optString("kind")),
+                                evidence = e.optString("evidence"),
+                                sharedFunderAddress = e.optString("sharedFunderAddress").takeIf { it.isNotBlank() && it != "null" },
+                                sampleSignature = e.optString("sampleSignature").takeIf { it.isNotBlank() && it != "null" },
+                            ),
+                        )
+                    }
+                }
+                val clustersArr = j.optJSONArray("clusters") ?: JSONArray()
+                val clusters = buildList {
+                    for (i in 0 until clustersArr.length()) {
+                        val c = clustersArr.optJSONObject(i) ?: continue
+                        add(
+                            TokenHolderClusterSummary(
+                                clusterId = c.optInt("clusterId", i + 1),
+                                label = c.optString("label", "Cluster ${i + 1}"),
+                                walletCount = c.optInt("walletCount", 0),
+                                combinedPct = c.optDouble("combinedPct", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                combinedUsd = c.optDouble("combinedUsd", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                                primaryReason = c.optString("primaryReason"),
+                                sharedFunderAddress = c.optString("sharedFunderAddress").takeIf { it.isNotBlank() && it != "null" },
+                            ),
+                        )
+                    }
+                }
+                TokenClusterMapResult(
+                    tokenAddress = j.optString("tokenAddress", clean),
+                    clusterRiskLevel = parseRiskLevel(j.optString("clusterRiskLevel", "LOW")),
+                    verdictHeadline = j.optString("verdictHeadline", ""),
+                    topHoldersSupplyPct = j.optDouble("topHoldersSupplyPct", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    walletHoldersAnalyzed = j.optInt("walletHoldersAnalyzed", 0),
+                    linkedClusterCount = j.optInt("linkedClusterCount", 0),
+                    largestClusterPct = j.optDouble("largestClusterPct", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    largestClusterWallets = j.optInt("largestClusterWallets", 0),
+                    totalLinkedSupplyPct = j.optDouble("totalLinkedSupplyPct", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    nodes = nodes,
+                    edges = edges,
+                    clusters = clusters,
+                )
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            lastErr = res.exceptionOrNull()
+            if (isNonRetryableClientError(lastErr)) break
+        }
+        throw lastErr ?: IllegalStateException("Could not analyze holder clusters right now")
+    }
+
     private fun extractFriendlyJsonError(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         val jsonStart = raw.indexOf('{')

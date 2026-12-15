@@ -3,6 +3,7 @@ package com.vigilseeker.app.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -30,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -151,9 +154,31 @@ fun LinkInspectionScreen(
                         report = report,
                         onBlockAndClose = onBack,
                         onOpenExternal = { url ->
-                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            val clean = url.trim()
+                            if (clean.startsWith("https://", ignoreCase = true) || clean.startsWith("http://", ignoreCase = true)) {
+                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(clean))) }
+                            }
                         },
                     )
+                }
+
+                else -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            VexMascot(mood = VexMood.SCAN, size = 84.dp)
+                            Text(
+                                text = "Preparing link check...",
+                                color = VigilPalette.InkSecondary,
+                                fontSize = 14.sp,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -207,23 +232,19 @@ internal fun LinkInspectionReportBody(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     VexMascot(mood = mood, size = 82.dp)
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = accentColor.copy(alpha = 0.16f),
-                    ) {
-                        Text(
-                            text = when (report.domainStatus) {
-                                DomainTrustStatus.VERIFIED_OFFICIAL -> "Official ${report.matchedOfficialBrand ?: "Solana"} Domain"
-                                DomainTrustStatus.LOOKALIKE_PHISHING -> "Phishing Clone Detected"
-                                DomainTrustStatus.INSECURE -> "Insecure Host Blocked"
-                                DomainTrustStatus.UNVERIFIED_EXTERNAL -> "Unverified External Domain"
-                            },
-                            color = accentColor,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        )
-                    }
+                    Text(
+                        text = when (report.domainStatus) {
+                            DomainTrustStatus.VERIFIED_OFFICIAL -> "OFFICIAL ${(report.matchedOfficialBrand ?: "SOLANA").uppercase()} DOMAIN"
+                            DomainTrustStatus.LOOKALIKE_PHISHING -> "PHISHING CLONE DETECTED"
+                            DomainTrustStatus.INSECURE -> "INSECURE HOST BLOCKED"
+                            DomainTrustStatus.UNVERIFIED_EXTERNAL -> "UNVERIFIED EXTERNAL DOMAIN"
+                        },
+                        color = accentColor,
+                        fontFamily = VigilFonts.Mono,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.0.sp,
+                    )
                     Text(
                         text = report.verdictTitle,
                         color = VigilPalette.InkPrimary,

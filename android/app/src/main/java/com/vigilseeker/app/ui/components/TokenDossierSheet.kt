@@ -80,6 +80,7 @@ import com.vigilseeker.app.data.SecurityCheckItem
 import com.vigilseeker.app.data.SecurityCheckStatus
 import com.vigilseeker.app.data.SourcesHealth
 import com.vigilseeker.app.data.TokenAuditResult
+import com.vigilseeker.app.data.TokenClusterMapResult
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
@@ -141,6 +142,12 @@ fun TokenDossierSheet(
     onCheckAsWallet: (String) -> Unit,
     onSendSolToAddress: (String) -> Unit,
     onOpenOfficialMint: (String) -> Unit = {},
+    clusterMap: TokenClusterMapResult? = null,
+    isLoadingClusterMap: Boolean = false,
+    clusterMapError: String? = null,
+    onLoadClusterMap: (Boolean) -> Unit = {},
+    onTraceHolderFlow: (String) -> Unit = {},
+    onOpenFullScreenClusterMap: (mint: String, symbol: String, name: String) -> Unit = { _, _, _ -> },
 ) {
     val ctx = LocalContext.current
     val mint = audit?.tokenAddress ?: pool?.tokenAddress ?: activeAddress.orEmpty()
@@ -627,26 +634,18 @@ fun TokenDossierSheet(
                                     )
                                     val isUp = change24h >= 0.0
                                     val deltaTone = if (isUp) VigilPalette.Safe else VigilPalette.Danger
-                                    val deltaBg = if (isUp) VigilPalette.SafeSurface else VigilPalette.DangerSurface
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(deltaBg)
-                                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                                        ) {
-                                            val arrow = if (isUp) "↑" else "↓"
-                                            Text(
-                                                text = String.format(Locale.US, "%s %.2f%%", arrow, abs(change24h)),
-                                                color = deltaTone,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
-                                        }
+                                        val arrow = if (isUp) "↑" else "↓"
+                                        Text(
+                                            text = String.format(Locale.US, "%s %.2f%%", arrow, abs(change24h)),
+                                            color = deltaTone,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
                                         Text(
                                             text = "24h",
                                             color = VigilPalette.InkMuted,
@@ -992,6 +991,23 @@ fun TokenDossierSheet(
                             }
 
                             DossierSubTab.HOLDERS -> {
+                                if (mint.isNotBlank() && !mint.equals(VigilViewModel.SOL_MINT, ignoreCase = true)) {
+                                    TokenClusterBubbleSection(
+                                        tokenMint = mint,
+                                        tokenSymbol = symbol,
+                                        tokenName = cleanName,
+                                        clusterMap = clusterMap,
+                                        isLoading = isLoadingClusterMap,
+                                        errorMessage = clusterMapError,
+                                        displayCurrency = displayCurrency,
+                                        usdToDisplayRate = usdToFiatRate,
+                                        isAddressWatched = { addr -> addr.lowercase(Locale.US) in watchedAddressesLower },
+                                        onLoadClusterMap = onLoadClusterMap,
+                                        onTraceWalletFlow = onTraceHolderFlow,
+                                        onWatchWallet = onWatchWalletAddress,
+                                        onOpenFullScreen = onOpenFullScreenClusterMap,
+                                    )
+                                }
                                 audit?.holderDistribution?.let { dist ->
                                     VigilHolderDistributionBar(distribution = dist)
                                 }

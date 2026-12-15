@@ -1,3 +1,4 @@
+import { fetchTokenClusterMap, fetchWalletFlowMap } from "./bubbleGraph.js";
 import {
   fetchBatchLivePrices,
   fetchCryptoNews,
@@ -552,6 +553,16 @@ export default {
         return jsonResponse(news, 200, 45);
       }
 
+      const tokenClusterMatch = path.match(/^\/api\/v1\/token\/([^/]+)\/cluster-map$/);
+      if (tokenClusterMatch) {
+        const address = decodeURIComponent(tokenClusterMatch[1]);
+        if (!BASE58_ADDR.test(address)) {
+          return jsonResponse({ error: "Invalid Solana base58 mint address" }, 400);
+        }
+        const clusterMap = await fetchTokenClusterMap(address);
+        return jsonResponse(clusterMap, 200, 90);
+      }
+
       const tokenMatch = path.match(/^\/api\/v1\/token\/([^/]+)$/);
       if (tokenMatch) {
         const address = decodeURIComponent(tokenMatch[1]);
@@ -596,6 +607,19 @@ export default {
         const network = url.searchParams.get("network") === "devnet" ? "devnet" : "mainnet";
         const pnl = await fetchWalletPnl(address, network);
         return jsonResponse(pnl, 200, 45);
+      }
+
+      const flowMapMatch = path.match(/^\/api\/v1\/wallet\/([^/]+)\/flow-map$/);
+      if (flowMapMatch) {
+        const address = decodeURIComponent(flowMapMatch[1]);
+        if (!BASE58_ADDR.test(address)) {
+          return jsonResponse({ error: "Invalid Solana wallet address" }, 400);
+        }
+        const network = url.searchParams.get("network") === "devnet" ? "devnet" : "mainnet";
+        const rawDepth = Number(url.searchParams.get("depth") ?? 2);
+        const depth = rawDepth === 1 ? 1 : 2;
+        const flowMap = await fetchWalletFlowMap(address, network, depth);
+        return jsonResponse(flowMap, 200, 60);
       }
 
       const historyMatch = path.match(/^\/api\/v1\/wallet\/([^/]+)\/history$/);

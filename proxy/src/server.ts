@@ -1,6 +1,7 @@
 import "dotenv/config";
 import cors from "cors";
 import express from "express";
+import { fetchTokenClusterMap, fetchWalletFlowMap } from "./bubbleGraph.js";
 import {
   fetchMarketOverview,
   fetchMultiFiatFx,
@@ -326,6 +327,41 @@ app.get("/api/v1/search", async (req, res) => {
   } catch (err) {
     res.status(502).json({
       error: "Failed to search Solana pools",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+app.get("/api/v1/token/:address/cluster-map", async (req, res) => {
+  const address = req.params.address;
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
+    res.status(400).json({ error: "Invalid Solana base58 mint address" });
+    return;
+  }
+  try {
+    res.json(await fetchTokenClusterMap(address));
+  } catch (err) {
+    res.status(502).json({
+      error: "Failed to build token holder cluster map",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+app.get("/api/v1/wallet/:address/flow-map", async (req, res) => {
+  const address = req.params.address;
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
+    res.status(400).json({ error: "Invalid Solana wallet address" });
+    return;
+  }
+  const network = req.query.network === "devnet" ? "devnet" : "mainnet";
+  const rawDepth = Number(req.query.depth ?? 2);
+  const depth = rawDepth === 1 ? 1 : 2;
+  try {
+    res.json(await fetchWalletFlowMap(address, network, depth));
+  } catch (err) {
+    res.status(502).json({
+      error: "Failed to build wallet flow map",
       detail: err instanceof Error ? err.message : String(err),
     });
   }

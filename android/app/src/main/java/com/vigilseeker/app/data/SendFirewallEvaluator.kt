@@ -1,6 +1,7 @@
 package com.vigilseeker.app.data
 
 import androidx.compose.runtime.Immutable
+import com.vigilseeker.app.util.SolanaMath
 import kotlin.math.abs
 
 enum class SendFirewallStatus {
@@ -75,8 +76,8 @@ object SendFirewallEvaluator {
         val byAddr = LinkedHashMap<String, TrustedAddressRef>()
 
         for (c in contacts) {
-            val addr = c.resolvedAddress?.trim()?.takeIf { it.length in 32..44 }
-                ?: c.addressOrDomain.trim().takeIf { it.length in 32..44 }
+            val addr = c.resolvedAddress?.trim()?.takeIf { SolanaMath.isValidBase58Address(it) }
+                ?: c.addressOrDomain.trim().takeIf { SolanaMath.isValidBase58Address(it) }
                 ?: continue
             byAddr[addr] = TrustedAddressRef(
                 address = addr,
@@ -105,13 +106,14 @@ object SendFirewallEvaluator {
         }
 
         // Only trust counterparties from outgoing SENDs or meaningful incoming transfers
-        // so incoming dust-poisoning spam (< 0.005 SOL / < $1) NEVER pollutes the trusted reference list!
+        // so incoming dust-poisoning spam (< 0.005 SOL / < $1) or $0 spam tokens NEVER pollute the trusted list!
         for (tx in ownHistory) {
             val cp = tx.counterparty?.trim() ?: continue
-            if (cp.length !in 32..44 || cp == ownWallet) continue
+            if (!SolanaMath.isValidBase58Address(cp) || cp == ownWallet) continue
             val isOutgoing = tx.kind == WalletTxKind.SEND
+            val isSolReceive = tx.primarySymbol.equals("SOL", ignoreCase = true)
             val isMeaningfulReceive = tx.kind == WalletTxKind.RECEIVE &&
-                ((tx.primaryUsdValue ?: 0.0) >= 1.0 || abs(tx.primaryDelta) >= 0.005)
+                ((tx.primaryUsdValue ?: 0.0) >= 1.0 || (isSolReceive && abs(tx.primaryDelta) >= 0.005))
             if (!isOutgoing && !isMeaningfulReceive) continue
 
             val existing = byAddr[cp]

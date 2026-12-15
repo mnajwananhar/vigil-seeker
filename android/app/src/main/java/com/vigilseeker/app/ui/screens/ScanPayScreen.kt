@@ -487,8 +487,8 @@ fun ScanPayScreen(
                             .size(40.dp)
                             .clip(CircleShape)
                             .clickable {
-                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
                                 if (clip.isNotBlank()) {
                                     HapticEngine.pulseTick(ctx)
                                     manualInput = clip

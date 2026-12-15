@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,11 +60,16 @@ import com.vigilseeker.app.ui.screens.TransactionDetailSheet
 import com.vigilseeker.app.ui.screens.WalletHistoryFeedSection
 import com.vigilseeker.app.ui.screens.WalletLoadingSkeletonCard
 import com.vigilseeker.app.ui.screens.WalletProtectionResultCard
-import com.vigilseeker.app.ui.screens.WalletSectionTab
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
+
+private enum class InspectorSectionTab {
+    TOKENS,
+    FLOW_MAP,
+    HISTORY,
+}
 
 /**
  * Full-Screen External Wallet Inspector (launched from Scan -> Check wallet,
@@ -83,13 +89,33 @@ fun WalletInspectorSheet(
     onWatchWallet: (String) -> Unit,
     onSendToWallet: (String) -> Unit,
     onCopyFeedback: (String) -> Unit,
+    onLoadFlowMap: (address: String, network: String, force: Boolean) -> Unit,
+    onExpandFlowNode: (rootAddress: String, nodeAddress: String, network: String) -> Unit = { _, _, _ -> },
+    onOpenFullScreenFlow: (address: String, network: String, title: String?) -> Unit = { _, _, _ -> },
+    onConsumeInitialTab: () -> Unit,
+    isAddressWatched: (String) -> Boolean,
+    onWatchWalletWithLabel: (address: String, label: String?) -> Unit = { addr, _ -> onWatchWallet(addr) },
 ) {
     val ctx = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
 
-    var activeSectionTab by remember(state.walletXray?.address) { mutableStateOf(WalletSectionTab.TOKENS) }
+    var activeSectionTab by remember(state.walletXray?.address) {
+        mutableStateOf(
+            if (state.inspectorInitialTab == 1) InspectorSectionTab.FLOW_MAP else InspectorSectionTab.TOKENS,
+        )
+    }
     var historyFilter by remember(state.walletXray?.address) { mutableStateOf(HistoryFilter.ALL) }
     var selectedTxDetail by remember { mutableStateOf<WalletHistoryItem?>(null) }
+
+    LaunchedEffect(state.inspectorInitialTab, state.walletXray?.address) {
+        if (state.inspectorInitialTab == 1 &&
+            state.walletXray != null &&
+            state.walletXray.address.equals(state.xrayInputAddress.trim(), ignoreCase = true)
+        ) {
+            activeSectionTab = InspectorSectionTab.FLOW_MAP
+            onConsumeInitialTab()
+        }
+    }
 
     VigilAmbientSurface {
         LazyColumn(
@@ -145,7 +171,7 @@ fun WalletInspectorSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Holdings and history",
+                            text = "Holdings, flow map, and history",
                             color = VigilPalette.InkMuted,
                             fontSize = 13.sp,
                         )
@@ -197,8 +223,8 @@ fun WalletInspectorSheet(
                                     .size(38.dp)
                                     .clip(CircleShape)
                                     .clickable {
-                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
                                         if (clip.isNotBlank()) {
                                             HapticEngine.pulseTick(ctx)
                                             onAddressChange(clip)
@@ -300,8 +326,8 @@ fun WalletInspectorSheet(
                                 Spacer(Modifier.height(2.dp))
                                 Surface(
                                     onClick = {
-                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
                                         HapticEngine.pulseTick(ctx)
                                         keyboard?.hide()
                                         if (clip.isNotBlank()) {
@@ -448,7 +474,7 @@ fun WalletInspectorSheet(
                                 }
                             }
 
-                            // Segmented Switcher: Holdings | History
+                            // Segmented Switcher: Holdings | Flow Map | History
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = VigilPalette.SurfaceLow,
@@ -461,8 +487,9 @@ fun WalletInspectorSheet(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     listOf(
-                                        WalletSectionTab.TOKENS to "Holdings (${xray.tokenCount})",
-                                        WalletSectionTab.HISTORY to if (state.externalWalletHistory.isNotEmpty()) {
+                                        InspectorSectionTab.TOKENS to "Holdings (${xray.tokenCount})",
+                                        InspectorSectionTab.FLOW_MAP to "Flow Map",
+                                        InspectorSectionTab.HISTORY to if (state.externalWalletHistory.isNotEmpty()) {
                                             "History (${state.externalWalletHistory.size})"
                                         } else {
                                             "History"
@@ -473,7 +500,7 @@ fun WalletInspectorSheet(
                                             onClick = {
                                                 HapticEngine.pulseTick(ctx)
                                                 activeSectionTab = tab
-                                                if (tab == WalletSectionTab.HISTORY &&
+                                                if (tab == InspectorSectionTab.HISTORY &&
                                                     state.externalWalletHistory.isEmpty() &&
                                                     !state.isLoadingExternalHistory
                                                 ) {
@@ -486,12 +513,17 @@ fun WalletInspectorSheet(
                                                 .weight(1f)
                                                 .height(38.dp),
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 4.dp),
+                                            ) {
                                                 Text(
                                                     text = label,
                                                     color = if (selected) VigilPalette.InkPrimary else VigilPalette.InkMuted,
-                                                    fontSize = 13.sp,
+                                                    fontSize = 12.5.sp,
                                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
                                         }
@@ -499,37 +531,59 @@ fun WalletInspectorSheet(
                                 }
                             }
 
-                            if (activeSectionTab == WalletSectionTab.TOKENS) {
-                                WalletProtectionResultCard(
-                                    xray = xray,
-                                    isOwnWallet = false,
-                                    currency = state.displayCurrency,
-                                    usdToFiatRate = state.usdToDisplayRate,
-                                    onInspectHoldingMint = onInspectHoldingMint,
-                                    onOpenSettings = onOpenSettings,
-                                )
-                            } else {
-                                WalletHistoryFeedSection(
-                                    items = state.externalWalletHistory,
-                                    activeFilter = historyFilter,
-                                    onSelectFilter = {
-                                        HapticEngine.pulseTick(ctx)
-                                        historyFilter = it
-                                    },
-                                    isLoading = state.isLoadingExternalHistory && state.externalWalletHistory.isEmpty(),
-                                    isLoadingMore = state.isLoadingMoreExternalHistory,
-                                    hasMore = state.externalHistoryHasMore,
-                                    error = state.externalHistoryError,
-                                    emptyBody = "No recent Mainnet transactions were returned for this wallet.",
-                                    onRefresh = onRefreshHistory,
-                                    onLoadMore = onLoadMoreHistory,
-                                    onSelectItem = { tx ->
-                                        HapticEngine.pulseTick(ctx)
-                                        selectedTxDetail = tx
-                                    },
-                                    currency = state.displayCurrency,
-                                    usdToFiatRate = state.usdToDisplayRate,
-                                )
+                            when (activeSectionTab) {
+                                InspectorSectionTab.TOKENS -> {
+                                    WalletProtectionResultCard(
+                                        xray = xray,
+                                        isOwnWallet = false,
+                                        currency = state.displayCurrency,
+                                        usdToFiatRate = state.usdToDisplayRate,
+                                        onInspectHoldingMint = onInspectHoldingMint,
+                                        onOpenSettings = onOpenSettings,
+                                    )
+                                }
+
+                                InspectorSectionTab.FLOW_MAP -> {
+                                    WalletFlowBubbleSection(
+                                        rootAddress = xray.address,
+                                        network = "mainnet",
+                                        flowMaps = state.walletFlowMaps,
+                                        loadingKeys = state.loadingWalletFlowKeys,
+                                        expandingNodeKeys = state.expandingWalletFlowNodes,
+                                        errors = state.walletFlowErrors,
+                                        displayCurrency = state.displayCurrency,
+                                        usdToDisplayRate = state.usdToDisplayRate,
+                                        isAddressWatched = isAddressWatched,
+                                        onLoadFlowMap = onLoadFlowMap,
+                                        onExpandFlowNode = onExpandFlowNode,
+                                        onWatchWallet = onWatchWalletWithLabel,
+                                        onOpenFullScreen = onOpenFullScreenFlow,
+                                    )
+                                }
+
+                                InspectorSectionTab.HISTORY -> {
+                                    WalletHistoryFeedSection(
+                                        items = state.externalWalletHistory,
+                                        activeFilter = historyFilter,
+                                        onSelectFilter = {
+                                            HapticEngine.pulseTick(ctx)
+                                            historyFilter = it
+                                        },
+                                        isLoading = state.isLoadingExternalHistory && state.externalWalletHistory.isEmpty(),
+                                        isLoadingMore = state.isLoadingMoreExternalHistory,
+                                        hasMore = state.externalHistoryHasMore,
+                                        error = state.externalHistoryError,
+                                        emptyBody = "No recent Mainnet transactions were returned for this wallet.",
+                                        onRefresh = onRefreshHistory,
+                                        onLoadMore = onLoadMoreHistory,
+                                        onSelectItem = { tx ->
+                                            HapticEngine.pulseTick(ctx)
+                                            selectedTxDetail = tx
+                                        },
+                                        currency = state.displayCurrency,
+                                        usdToFiatRate = state.usdToDisplayRate,
+                                    )
+                                }
                             }
                         }
                     }

@@ -77,6 +77,7 @@ import com.vigilseeker.app.ui.components.VigilActionSnackbar
 import com.vigilseeker.app.ui.components.VigilBottomDock
 import com.vigilseeker.app.ui.components.VigilCanvasBackdrop
 import com.vigilseeker.app.ui.components.VigilConfirmDialog
+import com.vigilseeker.app.ui.components.VigilFullScreenGraphStudio
 import com.vigilseeker.app.ui.components.VigilMotion
 import com.vigilseeker.app.ui.components.VigilReceiveSheet
 import com.vigilseeker.app.ui.components.VigilSplashOverlay
@@ -195,6 +196,7 @@ class MainActivity : FragmentActivity() {
                     state.confirmRevokeAllApprovals
 
                 val anyFullOverlayOpen = hasSubScreen ||
+                    state.activeFullScreenGraph != null ||
                     showDossier ||
                     state.showBuySheet ||
                     state.showWalletInspectorSheet ||
@@ -209,6 +211,7 @@ class MainActivity : FragmentActivity() {
 
                 PredictiveBackHandler(
                     enabled = hasSubScreen &&
+                        (state.activeFullScreenGraph == null || currentSubScreen == VigilSubScreen.ADD_WATCHED_WALLET) &&
                         !anyDialogOpen &&
                         !state.showWalletCleanupSheet &&
                         !state.isAppLocked &&
@@ -235,6 +238,7 @@ class MainActivity : FragmentActivity() {
                         !state.showOnboarding &&
                         (
                             anyDialogOpen ||
+                                state.activeFullScreenGraph != null ||
                                 (hasSubScreen && currentSubScreen != VigilSubScreen.SEND_FLOW) ||
                                 state.showWalletCleanupSheet ||
                                 state.showBuySheet ||
@@ -255,6 +259,8 @@ class MainActivity : FragmentActivity() {
                         state.confirmDisconnectWallet -> viewModel.dismissDisconnectWalletDialog()
                         state.confirmSwitchCluster != null -> viewModel.dismissClusterSwitchDialog()
                         state.showWalletCleanupSheet -> viewModel.dismissWalletCleanupSheet()
+                        currentSubScreen == VigilSubScreen.ADD_WATCHED_WALLET -> viewModel.popSubScreen()
+                        state.activeFullScreenGraph != null -> viewModel.popFullScreenGraph()
                         hasSubScreen -> viewModel.popSubScreen()
                         state.showBuySheet && state.swapPickerSide != null -> viewModel.closeSwapTokenPicker()
                         state.showBuySheet -> viewModel.dismissBuySheet()
@@ -431,6 +437,12 @@ class MainActivity : FragmentActivity() {
                         modifier = Modifier.align(Alignment.BottomCenter),
                     ) {
                         val activeWallet = state.walletAddress
+                        val heldMintsLower = remember(state.ownWalletXray) {
+                            state.ownWalletXray?.holdings
+                                ?.filter { it.balance > 0.0 }
+                                ?.map { it.mint.lowercase() }
+                                ?.toSet()
+                        }
                         VigilBottomDock(
                             activeTab = state.activeTab,
                             onSelect = viewModel::selectTab,
@@ -438,7 +450,8 @@ class MainActivity : FragmentActivity() {
                                 state.exitPlans.count { plan ->
                                     (plan.active || plan.isTriggered) &&
                                         plan.cluster.equals(state.solanaCluster, ignoreCase = true) &&
-                                        (plan.walletAddress.isBlank() || (activeWallet != null && plan.walletAddress.equals(activeWallet, ignoreCase = true)))
+                                        (plan.walletAddress.isBlank() || (activeWallet != null && plan.walletAddress.equals(activeWallet, ignoreCase = true))) &&
+                                        (heldMintsLower == null || plan.tokenAddress.lowercase() in heldMintsLower)
                                 } +
                                 state.watchedWallets.count { it.active && it.notifyEnabled },
                         )
@@ -468,6 +481,18 @@ class MainActivity : FragmentActivity() {
                             },
                             onSendToWallet = viewModel::openScannedAddressInPay,
                             onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
+                            onLoadFlowMap = viewModel::loadWalletFlowMap,
+                            onExpandFlowNode = viewModel::expandWalletFlowNode,
+                            onOpenFullScreenFlow = viewModel::openFullScreenWalletFlow,
+                            onConsumeInitialTab = viewModel::consumeInspectorInitialTab,
+                            isAddressWatched = viewModel::isAddressWatched,
+                            onWatchWalletWithLabel = { addr, suggestedLabel ->
+                                val existing = state.watchedWallets.firstOrNull {
+                                    it.address.equals(addr, ignoreCase = true)
+                                }
+                                if (existing != null) viewModel.openEditWatchedWalletSheet(existing)
+                                else viewModel.openAddWatchedWalletSheet(prefillAddress = addr, prefillLabel = suggestedLabel)
+                            },
                         )
                     }
 
@@ -529,6 +554,12 @@ class MainActivity : FragmentActivity() {
                             onCheckAsWallet = viewModel::openScannedAddressInWalletCheck,
                             onSendSolToAddress = viewModel::openScannedAddressInPay,
                             onOpenOfficialMint = viewModel::openTokenAudit,
+                            clusterMap = state.tokenClusterMaps[activeMint],
+                            isLoadingClusterMap = activeMint in state.loadingTokenClusterMints,
+                            clusterMapError = state.tokenClusterErrors[activeMint],
+                            onLoadClusterMap = { force -> viewModel.loadTokenClusterMap(activeMint, force) },
+                            onTraceHolderFlow = viewModel::openWalletFlowInspector,
+                            onOpenFullScreenClusterMap = viewModel::openFullScreenTokenClusters,
                         )
                     }
 
@@ -715,7 +746,18 @@ class MainActivity : FragmentActivity() {
                                         onLoadMoreHistory = { addr -> viewModel.loadWatchedDetailHistory(addr, loadMore = true) },
                                         onInspectMint = viewModel::openTokenAudit,
                                         onCopyBuyMint = { mint -> viewModel.openBuySheet(mint) },
-                                        onCopyAddress = { viewModel.showSnackbar("Wallet address copied") },
+                                        onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },
+                                        onLoadFlowMap = viewModel::loadWalletFlowMap,
+                                        onExpandFlowNode = viewModel::expandWalletFlowNode,
+                                        onOpenFullScreenFlow = viewModel::openFullScreenWalletFlow,
+                                        onWatchAddress = { addr, suggestedLabel ->
+                                            val existing = state.watchedWallets.firstOrNull {
+                                                it.address.equals(addr, ignoreCase = true)
+                                            }
+                                            if (existing != null) viewModel.openEditWatchedWalletSheet(existing)
+                                            else viewModel.openAddWatchedWalletSheet(prefillAddress = addr, prefillLabel = suggestedLabel)
+                                        },
+                                        isAddressWatched = viewModel::isAddressWatched,
                                     )
 
                                     VigilSubScreen.ADD_WATCHED_WALLET -> AddWatchedWalletSheet(
@@ -760,6 +802,7 @@ class MainActivity : FragmentActivity() {
                                             state.solBalanceCluster,
                                             state.ownWalletXray,
                                             state.market.solPriceUsd,
+                                            state.sendPreselectedMint,
                                             sendLivePrices,
                                         ) {
                                             viewModel.availableSendAssets()
@@ -849,6 +892,34 @@ class MainActivity : FragmentActivity() {
                                     null -> Unit
                                 }
                             }
+                        }
+                    }
+
+                    // Edge-to-Edge Responsive Full-Screen Bubble Forensics Studio (9:16, 1:1, 4:3, 16:9)
+                    AnimatedVisibility(
+                        visible = state.activeFullScreenGraph != null && currentSubScreen != VigilSubScreen.ADD_WATCHED_WALLET,
+                        enter = fadeIn(tween(160)),
+                        exit = fadeOut(tween(140)),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        state.activeFullScreenGraph?.let { graphTarget ->
+                            VigilFullScreenGraphStudio(
+                                target = graphTarget,
+                                state = state,
+                                isAddressWatched = viewModel::isAddressWatched,
+                                onDismiss = viewModel::popFullScreenGraph,
+                                onLoadWalletFlow = viewModel::loadWalletFlowMap,
+                                onExpandWalletNode = viewModel::expandWalletFlowNode,
+                                onSwitchToWalletFlow = viewModel::openFullScreenWalletFlow,
+                                onLoadTokenCluster = viewModel::loadTokenClusterMap,
+                                onWatchWallet = { addr, suggestedLabel ->
+                                    val existing = state.watchedWallets.firstOrNull {
+                                        it.address.equals(addr, ignoreCase = true)
+                                    }
+                                    if (existing != null) viewModel.openEditWatchedWalletSheet(existing)
+                                    else viewModel.openAddWatchedWalletSheet(prefillAddress = addr, prefillLabel = suggestedLabel)
+                                },
+                            )
                         }
                     }
 
@@ -1260,7 +1331,7 @@ class MainActivity : FragmentActivity() {
         if (hasFocus && !viewModel.uiState.value.isAppLocked) {
             val clip = runCatching {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+                cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
             }.getOrNull()
             viewModel.checkClipboardText(clip)
         }

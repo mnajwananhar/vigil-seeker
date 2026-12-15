@@ -279,20 +279,15 @@ fun WidgetPreviewSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (effectivePortfolioTab && walletConnected && state.solanaCluster == "devnet") {
-                                    Spacer(Modifier.width(6.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFF2D1B11),
-                                        border = BorderStroke(0.75.dp, Color(0xFF52301C)),
-                                    ) {
-                                        Text(
-                                            text = "DEVNET",
-                                            color = VigilPalette.Volt,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        )
-                                    }
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        text = "DEVNET",
+                                        color = VigilPalette.Caution,
+                                        fontFamily = VigilFonts.Mono,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.0.sp,
+                                    )
                                 }
                             }
                             Row(
@@ -396,20 +391,13 @@ fun WidgetPreviewSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isUp) Color(0xFF112A20) else Color(0xFF291418))
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                                    ) {
-                                        Text(
-                                            text = "${PriceFormatter.formatSignedPct(deltaPct)}$signedFiat",
-                                            color = if (isUp) VigilPalette.Safe else VigilPalette.Danger,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            style = TextStyle(fontFeatureSettings = "tnum"),
-                                        )
-                                    }
+                                    Text(
+                                        text = "${PriceFormatter.formatSignedPct(deltaPct)}$signedFiat",
+                                        color = if (isUp) VigilPalette.Safe else VigilPalette.Danger,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                    )
                                     Text(
                                         text = "24h",
                                         color = Color(0xFF8D867D),
@@ -771,6 +759,7 @@ fun WidgetPreviewSheet(
                                                     pool.priceChange24h,
                                                 )
                                                 searchQuery = ""
+                                                onSearchTokens("")
                                             },
                                         )
                                         if (idx < state.widgetSearchResults.take(6).lastIndex) {
@@ -783,6 +772,13 @@ fun WidgetPreviewSheet(
                                     }
                                 }
                             }
+                        } else if (searchQuery.trim().length >= 2 && !state.isSearchingWidgetTokens) {
+                            Text(
+                                text = "No Solana tokens found. Try another ticker or paste the mint address.",
+                                color = VigilPalette.InkMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
                         } else if (quickAddCandidates.isNotEmpty()) {
                             Text(
                                 text = "Quick add from your wallet & watchlist",

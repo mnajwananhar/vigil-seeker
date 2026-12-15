@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -140,7 +141,7 @@ fun SplitBillExperience(
 
     // ---- Draft State (Step 1 + Step 2) ----
     var billTitle by remember { mutableStateOf("Dinner") }
-    var selectedCurrency by remember(defaultCurrencyCode) { mutableStateOf(defaultCurrencyCode) }
+    val selectedCurrency = "USD"
     var settleInUsdc by remember { mutableStateOf(true) }
     var subtotalInput by remember { mutableStateOf("") }
     var tipPercent by remember { mutableIntStateOf(0) }
@@ -161,18 +162,7 @@ fun SplitBillExperience(
     }
 
     val solPriceUsd = state.market.solPriceUsd.takeIf { it > 0.0 } ?: 140.0
-    val solFx = state.fxRates.tokens.firstOrNull { it.symbol.equals("SOL", ignoreCase = true) }
-    val fiatPerUsd = remember(selectedCurrency, state.usdToFiatRates, solFx, solPriceUsd) {
-        val code = selectedCurrency.uppercase(Locale.US)
-        when {
-            code == "USD" -> 1.0
-            (state.usdToFiatRates[code] ?: 0.0) > 0.0 -> state.usdToFiatRates.getValue(code)
-            else -> {
-                val solInFiat = solFx?.prices?.get(code) ?: 0.0
-                if (solInFiat > 0.0 && solPriceUsd > 0.0) solInFiat / solPriceUsd else 1.0
-            }
-        }
-    }
+    val fiatPerUsd = 1.0
 
     val subtotalBd = remember(subtotalInput) {
         subtotalInput.trim().replace(",", ".").toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
@@ -236,8 +226,11 @@ fun SplitBillExperience(
             return
         }
         val dotIdx = current.indexOf('.')
-        if (dotIdx >= 0 && current.length - dotIdx - 1 >= 2) return
-        if (current.length >= 10) return
+        if (dotIdx >= 0) {
+            if (current.length - dotIdx - 1 >= 2) return
+        } else if (current.length >= 8) {
+            return
+        }
         subtotalInput = current + key
     }
 
@@ -393,16 +386,23 @@ fun SplitBillExperience(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (session.isFullySettled) VigilPalette.SafeSurface else VigilPalette.VoltContainer,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
+                                        if (session.isFullySettled) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_v_check),
+                                                contentDescription = null,
+                                                tint = VigilPalette.Safe,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                        }
                                         Text(
                                             text = if (session.isFullySettled) "Settled" else "${session.paidCount} of ${session.totalCollectableCount} paid",
                                             color = if (session.isFullySettled) VigilPalette.Safe else VigilPalette.Volt,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                         )
                                     }
                                     Surface(
@@ -610,17 +610,30 @@ fun SplitBillExperience(
                             }
                         }
 
-                        FiatCurrencyChipsRow(
-                            selectedCurrency = selectedCurrency,
-                            hasInput = subtotalInput.isNotEmpty(),
-                            onSelectCurrency = { cur ->
-                                selectedCurrency = cur.code
-                                if (cur.zeroDecimal && subtotalInput.contains(".")) {
-                                    subtotalInput = subtotalInput.substringBefore(".")
-                                }
-                            },
-                            onClear = { subtotalInput = "" },
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Amount in USD (\$)",
+                                color = VigilPalette.InkMuted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            if (subtotalInput.isNotEmpty()) {
+                                Text(
+                                    text = "Clear",
+                                    color = VigilPalette.Volt,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { subtotalInput = "" }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
 
                         Text(
                             text = "${curMeta.symbol}${formatReceiveFiatInput(subtotalInput, curMeta.code)}",
@@ -1436,16 +1449,23 @@ fun SplitBillExperience(
                                     fontSize = 12.sp,
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (session.isFullySettled) VigilPalette.SafeSurface else VigilPalette.VoltContainer,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
+                                if (session.isFullySettled) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_v_check),
+                                        contentDescription = null,
+                                        tint = VigilPalette.Safe,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
                                 Text(
                                     text = if (session.isFullySettled) "Settled" else "${session.paidCount} of ${session.totalCollectableCount} paid",
                                     color = if (session.isFullySettled) VigilPalette.Safe else VigilPalette.Volt,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
@@ -1470,40 +1490,37 @@ fun SplitBillExperience(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             if (!session.isFullySettled) {
-                                Surface(
-                                    onClick = {
-                                        HapticEngine.pulseTick(ctx)
-                                        onCheckPaymentsNow(session.id, focusedParticipant?.referencePubkey)
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = VigilPalette.SafeSurface,
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        if (state.isCheckingSplitPayments) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(11.dp),
-                                                strokeWidth = 1.7.dp,
-                                                color = VigilPalette.Safe,
-                                            )
-                                        } else {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_v_shield_check),
-                                                contentDescription = null,
-                                                tint = VigilPalette.Safe,
-                                                modifier = Modifier.size(12.dp),
-                                            )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            HapticEngine.pulseTick(ctx)
+                                            onCheckPaymentsNow(session.id, focusedParticipant?.referencePubkey)
                                         }
-                                        Text(
-                                            text = if (state.isCheckingSplitPayments) "Checking..." else "Auto-detect on",
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    if (state.isCheckingSplitPayments) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(11.dp),
+                                            strokeWidth = 1.7.dp,
                                             color = VigilPalette.Safe,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    } else {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_v_shield_check),
+                                            contentDescription = null,
+                                            tint = VigilPalette.Safe,
+                                            modifier = Modifier.size(12.dp),
                                         )
                                     }
+                                    Text(
+                                        text = if (state.isCheckingSplitPayments) "Checking..." else "Auto-detect on",
+                                        color = VigilPalette.Safe,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
                                 }
                             }
                         }
@@ -1532,29 +1549,22 @@ fun SplitBillExperience(
                                 fontSize = 22.sp,
                                 letterSpacing = (-0.5).sp,
                             )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = VigilPalette.SafeSurface,
-                                border = BorderStroke(0.75.dp, VigilPalette.Safe.copy(alpha = 0.28f)),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_v_check),
-                                        contentDescription = null,
-                                        tint = VigilPalette.Safe,
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                    Text(
-                                        text = "All ${session.totalCollectableCount} shares settled",
-                                        color = VigilPalette.Safe,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_v_check),
+                                    contentDescription = null,
+                                    tint = VigilPalette.Safe,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "All ${session.totalCollectableCount} shares settled",
+                                    color = VigilPalette.Safe,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                             Text(
                                 text = "${session.title} is complete.",
@@ -1815,69 +1825,59 @@ fun SplitBillExperience(
 
                                 when {
                                     p.isHost -> {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = VigilPalette.SurfaceMid,
-                                        ) {
-                                            Text(
-                                                text = "Host",
-                                                color = VigilPalette.InkMuted,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                            )
-                                        }
+                                        Text(
+                                            text = "Host",
+                                            color = VigilPalette.InkMuted,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
                                     }
                                     p.status == SplitPaymentStatus.ON_CHAIN -> {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = VigilPalette.SafeSurface,
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                Text("Solscan", color = VigilPalette.Safe, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                                Icon(
-                                                    painter = painterResource(R.drawable.ic_v_external),
-                                                    contentDescription = "Open Solscan",
-                                                    tint = VigilPalette.Safe,
-                                                    modifier = Modifier.size(12.dp),
-                                                )
-                                            }
+                                            Text("Solscan", color = VigilPalette.Safe, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_v_external),
+                                                contentDescription = "Open Solscan",
+                                                tint = VigilPalette.Safe,
+                                                modifier = Modifier.size(12.dp),
+                                            )
                                         }
                                     }
                                     p.status == SplitPaymentStatus.CASH -> {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = VigilPalette.SafeSurface,
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_v_check),
+                                                    contentDescription = null,
+                                                    tint = VigilPalette.Safe,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
                                                 Text(
                                                     text = "Paid",
                                                     color = VigilPalette.Safe,
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                                )
-                                            }
-                                            Surface(
-                                                onClick = { onToggleCashPaid(session.id, p.referencePubkey) },
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = VigilPalette.SurfaceMid,
-                                            ) {
-                                                Text(
-                                                    text = "Undo",
-                                                    color = VigilPalette.InkMuted,
-                                                    fontSize = 11.sp,
+                                                    fontSize = 12.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                                 )
                                             }
+                                            Text(
+                                                text = "Undo",
+                                                color = VigilPalette.InkMuted,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { onToggleCashPaid(session.id, p.referencePubkey) }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                            )
                                         }
                                     }
                                     else -> {

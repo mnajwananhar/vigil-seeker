@@ -77,8 +77,9 @@ class SolanaRpcClient {
             DEVNET_RPC,
             DEVNET_LEGACY_PROXY_RPC,
         )
-        val MAINNET_RPCS_FAST = listOf(PUBLICNODE_MAINNET_RPC, MAINNET_PROXY_RPC, MAINNET_RPC, MAINNET_LEGACY_PROXY_RPC)
-        val MAINNET_RPCS_ARCHIVAL = listOf(MAINNET_PROXY_RPC, MAINNET_RPC, PUBLICNODE_MAINNET_RPC, MAINNET_LEGACY_PROXY_RPC)
+        val MAINNET_RPCS_FAST = listOf(PUBLICNODE_MAINNET_RPC, MAINNET_RPC, MAINNET_PROXY_RPC, MAINNET_LEGACY_PROXY_RPC)
+        val MAINNET_RPCS_INDEXED = listOf(MAINNET_RPC, MAINNET_PROXY_RPC, PUBLICNODE_MAINNET_RPC, MAINNET_LEGACY_PROXY_RPC)
+        val MAINNET_RPCS_ARCHIVAL = listOf(MAINNET_RPC, MAINNET_PROXY_RPC, PUBLICNODE_MAINNET_RPC, MAINNET_LEGACY_PROXY_RPC)
         const val SYSTEM_PROGRAM_ID = "11111111111111111111111111111111"
         const val MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
         const val SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
@@ -174,6 +175,7 @@ class SolanaRpcClient {
         val PROTECTED_NEVER_BURN_MINTS = setOf(
             NATIVE_SOL_MINT,
             "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+            DEVNET_USDC_MINT, // Devnet USDC
             "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
             "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", // USDG
             "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
@@ -1104,6 +1106,57 @@ class SolanaRpcClient {
             }
             return serialized
         }
+
+        /**
+         * Translates a Solana `simulateTransaction` error + program logs into a clear user-facing message.
+         */
+        internal fun formatSimulationError(errRaw: String?, logs: List<String>): String {
+            val combined = (errRaw.orEmpty() + " " + logs.joinToString(" ")).lowercase()
+            return when {
+                combined.contains("account is frozen") || combined.contains("custom\":17") || combined.contains("0x11") ->
+                    "This token account is frozen by its issuer and cannot be burned or closed."
+                combined.contains("non-native account can only be closed if its balance is zero") ||
+                    combined.contains("custom\":11") || combined.contains("0xb") ->
+                    "Token balance changed while preparing cleanup. Pull to refresh and try again."
+                combined.contains("insufficient funds") || combined.contains("custom\":1") || combined.contains("0x1") ->
+                    "Insufficient SOL for network fees or token balance changed."
+                combined.contains("withheld") || combined.contains("transfer fee") ->
+                    "This Token-2022 account has withheld transfer fees and cannot be closed directly."
+                combined.contains("owner does not match") || combined.contains("custom\":4") || combined.contains("0x4") ->
+                    "Connected wallet does not own this token account."
+                combined.contains("accountnotfound") ->
+                    "This token account is already closed on Solana."
+                combined.contains("nontransferable") || combined.contains("non-transferable") ->
+                    "This soulbound Token-2022 account cannot be burned or closed."
+                else -> "Solana simulation rejected this cleanup transaction (${errRaw?.take(90) ?: "program error"})."
+            }
+        }
+
+        internal fun isProviderRejectError(errObj: JSONObject?): Boolean {
+            if (errObj == null) return false
+            return isProviderRejectError(errObj.optInt("code", 0), errObj.optString("message"))
+        }
+
+        internal fun isProviderRejectError(code: Int, message: String?): Boolean {
+            if (code == 403 || code == 429 || code == -32029 || code == -32005 || code == -16401) {
+                return true
+            }
+            val msg = message.orEmpty().lowercase()
+            return msg.contains("too many requests") ||
+                msg.contains("rate limit") ||
+                msg.contains("request blocked") ||
+                msg.contains("indexed requests require") ||
+                msg.contains("personal token") ||
+                msg.contains("provider is blocked") ||
+                msg.contains("ip or provider is blocked") ||
+                msg.contains("paid plans only") ||
+                msg.contains("upgrade to paid") ||
+                msg.contains("must authenticate") ||
+                msg.contains("access forbidden") ||
+                msg.contains("forbidden") ||
+                msg.contains("not allowed") ||
+                msg.contains("unauthorized")
+        }
     }
 
     data class SenderSplAccount(
@@ -1902,6 +1955,101 @@ class SolanaRpcClient {
         )
     }
 
+    data class LiveTokenAccountState(
+        val address: String,
+        val rawAmount: String,
+        val decimals: Int,
+        val isFrozen: Boolean,
+        val hasNonZeroWithheldFee: Boolean,
+    )
+
+    /**
+     * Fetches live on-chain parsed state for specific SPL/Token-2022 accounts via `getMultipleAccounts`
+     * right before signing Burn & Close so cached dust balances never cause `InsufficientFunds` or `NonNativeHasBalance`.
+     */
+    suspend fun fetchFreshTokenAccountStates(
+        addresses: List<String>,
+        rpcUrl: String = MAINNET_RPC,
+    ): Map<String, LiveTokenAccountState?> = withContext(Dispatchers.IO) {
+        val cleanAddrs = addresses.map { it.trim() }.filter { it.length in 32..44 }.distinct()
+        if (cleanAddrs.isEmpty()) return@withContext emptyMap()
+        val cfg = JSONObject().put("encoding", "jsonParsed").put("commitment", "confirmed")
+        val params = JSONArray().put(JSONArray(cleanAddrs)).put(cfg)
+        val res = rpcPost(rpcUrl, "getMultipleAccounts", params)
+        val values = res.optJSONObject("result")?.optJSONArray("value") ?: return@withContext emptyMap()
+        val out = LinkedHashMap<String, LiveTokenAccountState?>(cleanAddrs.size)
+        for (i in cleanAddrs.indices) {
+            val addr = cleanAddrs[i]
+            val acctObj = if (i < values.length() && !values.isNull(i)) values.optJSONObject(i) else null
+            if (acctObj == null) {
+                out[addr] = null
+                continue
+            }
+            val info = acctObj.optJSONObject("data")?.optJSONObject("parsed")?.optJSONObject("info")
+            val tokenAmt = info?.optJSONObject("tokenAmount")
+            if (info == null || tokenAmt == null) {
+                out[addr] = null
+                continue
+            }
+            val raw = tokenAmt.optString("amount", "0").trim()
+            val dec = tokenAmt.optInt("decimals", 0).coerceIn(0, 18)
+            val frozen = info.optString("state", "initialized").equals("frozen", ignoreCase = true)
+            var withheldFee = false
+            val exts = info.optJSONArray("extensions")
+            if (exts != null) {
+                for (j in 0 until exts.length()) {
+                    val ext = exts.optJSONObject(j) ?: continue
+                    if (ext.optString("extension") == "transferFeeAmount") {
+                        val w = ext.optJSONObject("state")?.optString("withheldAmount", "0")?.trim() ?: "0"
+                        if (w != "0" && (w.toBigIntegerOrNull() ?: BigInteger.ZERO) > BigInteger.ZERO) {
+                            withheldFee = true
+                        }
+                    }
+                }
+            }
+            out[addr] = LiveTokenAccountState(
+                address = addr,
+                rawAmount = raw,
+                decimals = dec,
+                isFrozen = frozen,
+                hasNonZeroWithheldFee = withheldFee,
+            )
+        }
+        out
+    }
+
+    /**
+     * Runs a pre-flight `simulateTransaction` (`sigVerify = false`) against live Solana RPC.
+     * Returns `null` when simulation passes (or if simulation itself cannot be reached),
+     * or a user-friendly error message when Solana's BPF runtime deterministically rejects the transaction.
+     */
+    suspend fun simulateUnsignedTransaction(
+        unsignedTxBytes: ByteArray,
+        rpcUrl: String = MAINNET_RPC,
+    ): String? = withContext(Dispatchers.IO) {
+        val encoded = Base64.getEncoder().encodeToString(unsignedTxBytes)
+        val cfg = JSONObject()
+            .put("encoding", "base64")
+            .put("sigVerify", false)
+            .put("replaceRecentBlockhash", true)
+            .put("commitment", "confirmed")
+        val params = JSONArray().put(encoded).put(cfg)
+        val res = runCatching { rpcPost(rpcUrl, "simulateTransaction", params) }.getOrNull() ?: return@withContext null
+        val value = res.optJSONObject("result")?.optJSONObject("value") ?: return@withContext null
+        if (value.isNull("err") || !value.has("err")) return@withContext null
+        val errRaw = value.opt("err")?.toString()
+        val logsArr = value.optJSONArray("logs")
+        val logs = buildList {
+            if (logsArr != null) {
+                for (i in 0 until logsArr.length()) {
+                    add(logsArr.optString(i))
+                }
+            }
+        }
+        android.util.Log.w("VIGIL_MWA", "Pre-flight simulateTransaction failed err=$errRaw logs=${logs.takeLast(4)}")
+        formatSimulationError(errRaw, logs)
+    }
+
     suspend fun getLatestBlockhash(rpcUrl: String = DEVNET_RPC): String =
         withContext(Dispatchers.IO) {
             val params = JSONArray().put(JSONObject().put("commitment", "confirmed"))
@@ -2659,32 +2807,17 @@ class SolanaRpcClient {
         )
     }
 
-    private fun rpcEndpointsFor(rpcUrl: String, preferArchival: Boolean): List<String> = when {
+    private fun rpcEndpointsFor(rpcUrl: String, preferArchival: Boolean, method: String = ""): List<String> = when {
         // Route Devnet through VIGIL Cloudflare Worker RPC relay + independent Devnet RPCs
         // so carrier DNS blocks on api.devnet.solana.com never fail Swap, Token Accounts, Send, or History.
         rpcUrl == DEVNET_RPC || rpcUrl == DEVNET_PROXY_RPC || rpcUrl == MAGICBLOCK_DEVNET_RPC ->
             DEVNET_RPCS
-        rpcUrl == MAINNET_RPC || rpcUrl == PUBLICNODE_MAINNET_RPC || rpcUrl == MAINNET_PROXY_RPC ->
-            if (preferArchival) MAINNET_RPCS_ARCHIVAL else MAINNET_RPCS_FAST
-        else -> listOf(rpcUrl, MAINNET_PROXY_RPC, PUBLICNODE_MAINNET_RPC, MAINNET_RPC).distinct()
-    }
-
-    private fun isProviderRejectError(errObj: JSONObject?): Boolean {
-        if (errObj == null) return false
-        val code = errObj.optInt("code", 0)
-        if (code == 403 || code == 429 || code == -32029 || code == -32005 || code == -16401) {
-            return true
+        rpcUrl == MAINNET_RPC || rpcUrl == PUBLICNODE_MAINNET_RPC || rpcUrl == MAINNET_PROXY_RPC -> when {
+            method == "getTokenAccountsByOwner" -> MAINNET_RPCS_INDEXED
+            preferArchival -> MAINNET_RPCS_ARCHIVAL
+            else -> MAINNET_RPCS_FAST
         }
-        val msg = errObj.optString("message").lowercase()
-        return msg.contains("too many requests") ||
-            msg.contains("rate limit") ||
-            msg.contains("provider is blocked") ||
-            msg.contains("ip or provider is blocked") ||
-            msg.contains("paid plans only") ||
-            msg.contains("upgrade to paid") ||
-            msg.contains("must authenticate") ||
-            msg.contains("access forbidden") ||
-            msg.contains("unauthorized")
+        else -> listOf(rpcUrl, MAINNET_RPC, MAINNET_PROXY_RPC, PUBLICNODE_MAINNET_RPC).distinct()
     }
 
     private fun rpcBatchPost(
@@ -2738,7 +2871,7 @@ class SolanaRpcClient {
         params: JSONArray,
         preferArchival: Boolean = false,
     ): JSONObject {
-        val endpoints = rpcEndpointsFor(rpcUrl, preferArchival)
+        val endpoints = rpcEndpointsFor(rpcUrl, preferArchival, method)
         var lastError: Throwable? = null
         endpoints.forEachIndexed { idx, endpoint ->
             if (idx > 0 && endpoint == endpoints[idx - 1]) {

@@ -183,6 +183,8 @@ fun SendFlowScreen(
         )
     }
     var stepForward by remember { mutableStateOf(true) }
+    var lockedReviewTokenAmount by remember { mutableStateOf<Double?>(null) }
+    var lockedReviewFiatUsd by remember { mutableStateOf<Double?>(null) }
 
     // Sync SendFlow state whenever a new Solana Pay DeepLink / QR draft arrives while Send is open
     var lastAppliedDraftKey by rememberSaveable {
@@ -214,6 +216,8 @@ fun SendFlowScreen(
                 ""
             }
             memoInput = draft.memo
+            lockedReviewTokenAmount = null
+            lockedReviewFiatUsd = null
             stepForward = true
             stepIndex = if (nextRecipient.isNotBlank()) SendStep.AMOUNT.ordinal else SendStep.RECIPIENT.ordinal
         }
@@ -263,11 +267,13 @@ fun SendFlowScreen(
     val assetFiatPrice = selectedAsset.priceUsd * usdToFiat
 
     val parsedNumeric = amountInput.trim().replace(",", ".").toDoubleOrNull() ?: 0.0
-    val tokenAmount: Double = remember(parsedNumeric, entryInFiat, assetFiatPrice) {
-        if (parsedNumeric <= 0.0) 0.0
+    val rawTokenAmount: Double = remember(parsedNumeric, entryInFiat, assetFiatPrice) {
+        if (!parsedNumeric.isFinite() || parsedNumeric <= 0.0) 0.0
         else if (entryInFiat && assetFiatPrice > 0.0) parsedNumeric / assetFiatPrice
         else parsedNumeric
     }
+    val tokenAmountOverflow = !rawTokenAmount.isFinite() || rawTokenAmount > 1_000_000_000_000.0
+    val tokenAmount: Double = if (tokenAmountOverflow) 0.0 else rawTokenAmount
     val fiatAmountUsd: Double = remember(tokenAmount, selectedAsset.priceUsd) {
         if (tokenAmount.isFinite() && tokenAmount > 0.0 && selectedAsset.priceUsd > 0.0) {
             (tokenAmount * selectedAsset.priceUsd).takeIf { it.isFinite() } ?: 0.0
@@ -292,6 +298,13 @@ fun SendFlowScreen(
     }
 
     fun navigateStep(target: SendStep) {
+        if (target == SendStep.REVIEW) {
+            lockedReviewTokenAmount = tokenAmount
+            lockedReviewFiatUsd = fiatAmountUsd
+        } else {
+            lockedReviewTokenAmount = null
+            lockedReviewFiatUsd = null
+        }
         stepForward = target.ordinal >= stepIndex
         stepIndex = target.ordinal
     }
@@ -365,18 +378,14 @@ fun SendFlowScreen(
                         },
                         trailing = if (state.solanaCluster == "devnet") {
                             {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = VigilPalette.CautionSurface,
-                                ) {
-                                    Text(
-                                        text = "Devnet",
-                                        color = VigilPalette.Caution,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    )
-                                }
+                                Text(
+                                    text = "DEVNET",
+                                    color = VigilPalette.Caution,
+                                    fontFamily = VigilFonts.Mono,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.2.sp,
+                                )
                             }
                         } else {
                             null
@@ -510,13 +519,17 @@ fun SendFlowScreen(
                                 val nextFiat = !entryInFiat
                                 entryInFiat = nextFiat
                                 amountInput = if (nextFiat && fiatAmountUsd > 0.0) {
-                                    val converted = fiatAmountUsd * usdToFiat
+                                    val converted = (fiatAmountUsd * usdToFiat).takeIf { it.isFinite() } ?: 0.0
                                     val scale = if (currency.zeroDecimal) 0 else 2
-                                    BigDecimal.valueOf(converted)
-                                        .setScale(scale, RoundingMode.HALF_UP)
-                                        .stripTrailingZeros()
-                                        .toPlainString()
-                                } else if (!nextFiat && tokenAmount > 0.0) {
+                                    if (converted > 0.0) {
+                                        BigDecimal.valueOf(converted)
+                                            .setScale(scale, RoundingMode.DOWN)
+                                            .stripTrailingZeros()
+                                            .toPlainString()
+                                    } else {
+                                        ""
+                                    }
+                                } else if (!nextFiat && tokenAmount > 0.0 && tokenAmount.isFinite()) {
                                     BigDecimal.valueOf(tokenAmount)
                                         .setScale(6, RoundingMode.DOWN)
                                         .stripTrailingZeros()
@@ -577,23 +590,27 @@ fun SendFlowScreen(
                         },
                     )
 
-                    SendStep.REVIEW -> SendReviewStep(
-                        state = state,
-                        asset = selectedAsset,
-                        recipientRawInput = recipientInput.trim(),
-                        resolvedAddress = resolvedRecipientAddr ?: recipientInput.trim(),
-                        contactName = selectedContactName,
-                        tokenAmount = tokenAmount,
-                        fiatAmountUsd = fiatAmountUsd,
-                        memo = memoInput,
-                        onMemoChange = { if (it.length <= 80) memoInput = it },
-                        onAcknowledgeFirewall = onAcknowledgeFirewall,
-                        onConnectWallet = onConnectWallet,
-                        onSignAndSend = {
-                            keyboard?.hide()
-                            onExecuteTransfer(selectedAsset, recipientInput.trim(), tokenAmount, memoInput)
-                        },
-                    )
+                    SendStep.REVIEW -> {
+                        val finalReviewTokenAmount = lockedReviewTokenAmount ?: tokenAmount
+                        val finalReviewFiatUsd = lockedReviewFiatUsd ?: fiatAmountUsd
+                        SendReviewStep(
+                            state = state,
+                            asset = selectedAsset,
+                            recipientRawInput = recipientInput.trim(),
+                            resolvedAddress = resolvedRecipientAddr ?: recipientInput.trim(),
+                            contactName = selectedContactName,
+                            tokenAmount = finalReviewTokenAmount,
+                            fiatAmountUsd = finalReviewFiatUsd,
+                            memo = memoInput,
+                            onMemoChange = { if (it.length <= 80) memoInput = it },
+                            onAcknowledgeFirewall = onAcknowledgeFirewall,
+                            onConnectWallet = onConnectWallet,
+                            onSignAndSend = {
+                                keyboard?.hide()
+                                onExecuteTransfer(selectedAsset, recipientInput.trim(), finalReviewTokenAmount, memoInput)
+                            },
+                        )
+                    }
 
                     SendStep.RECEIPT -> {
                         val receipt = state.sendTransferReceipt
@@ -744,7 +761,7 @@ private fun SendRecipientStep(
                                 .height(40.dp)
                                 .vigilPressable(scaleDown = 0.96f) {
                                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim()
+                                    val pasted = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim()
                                     if (!pasted.isNullOrBlank()) onInputChange(pasted)
                                 },
                         ) {
@@ -1093,10 +1110,17 @@ private fun SendAmountStep(
     val usdToFiat = state.usdToDisplayRate
     val canFlipFiat = selectedAsset.priceUsd > 0.0
 
-    val minRentFloor = state.sendFirewallReport?.minRentSolRequired
-    val validationError: String? = remember(tokenAmount, selectedAsset, state.solBalanceCluster, minRentFloor) {
-        if (tokenAmount <= 0.0) null
-        else if (selectedAsset.isNativeSol) {
+    val amountFirewall = state.sendFirewallReport?.takeIf {
+        resolvedRecipientAddr != null && it.targetAddress == resolvedRecipientAddr
+    }
+    val minRentFloor = amountFirewall?.minRentSolRequired
+    val validationError: String? = remember(tokenAmount, amountInput, selectedAsset, state.solBalanceCluster, minRentFloor) {
+        val rawNum = amountInput.trim().replace(",", ".").toDoubleOrNull() ?: 0.0
+        if (!tokenAmount.isFinite() || (rawNum > 0.0 && tokenAmount <= 0.0)) {
+            "Amount exceeds supported maximum"
+        } else if (tokenAmount <= 0.0) {
+            null
+        } else if (selectedAsset.isNativeSol) {
             val bd = BigDecimal.valueOf(tokenAmount)
             when {
                 minRentFloor != null && tokenAmount < minRentFloor ->
@@ -1117,9 +1141,6 @@ private fun SendAmountStep(
         }
     }
 
-    val amountFirewall = state.sendFirewallReport?.takeIf {
-        resolvedRecipientAddr != null && it.targetAddress == resolvedRecipientAddr
-    }
     val amountFirewallHardBlocked = amountFirewall?.isHardBlocked == true
     val amountFirewallNeedsAck = amountFirewall?.requiresExplicitAck == true &&
         state.sendFirewallAckAddress != resolvedRecipientAddr
@@ -1595,8 +1616,8 @@ private fun SendReviewStep(
                 }
             }
 
-            if (reviewFirewall != null && reviewFirewall.status != SendFirewallStatus.SAFE_CONTACT &&
-                reviewFirewall.status != SendFirewallStatus.SAFE_KNOWN_WALLET
+            if (state.isCheckingSendFirewall || (reviewFirewall != null && reviewFirewall.status != SendFirewallStatus.SAFE_CONTACT &&
+                reviewFirewall.status != SendFirewallStatus.SAFE_KNOWN_WALLET)
             ) {
                 SendFirewallCard(
                     isChecking = state.isCheckingSendFirewall,
@@ -1742,7 +1763,10 @@ private fun SendReviewStep(
 
         Button(
             onClick = { if (isConnected) onSignAndSend() else onConnectWallet() },
-            enabled = !state.txInFlight && !reviewBlocked && (!isConnected || hasSufficientSolForAta),
+            enabled = !state.txInFlight &&
+                !reviewBlocked &&
+                (asset.isNativeSol || !state.isCheckingRecipientAta) &&
+                (!isConnected || hasSufficientSolForAta),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 12.dp)
@@ -1855,30 +1879,33 @@ private fun SendReceiptStep(
                         fontWeight = FontWeight.Medium,
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = statusTint.copy(alpha = 0.14f),
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (!receipt.isConfirmed && !isFailed) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(11.dp),
-                                color = statusTint,
-                                strokeWidth = 1.6.dp,
-                            )
-                        }
-                        Text(
-                            text = receipt.status,
+                    if (!receipt.isConfirmed && !isFailed) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
                             color = statusTint,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            strokeWidth = 1.6.dp,
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(
+                                if (isFailed) R.drawable.ic_risk_warning else R.drawable.ic_v_check,
+                            ),
+                            contentDescription = null,
+                            tint = statusTint,
+                            modifier = Modifier.size(14.dp),
                         )
                     }
+                    Text(
+                        text = receipt.status,
+                        color = statusTint,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
 
@@ -2156,15 +2183,13 @@ private fun ReviewDetailRow(
     }
 }
 
-private fun formatSendRawInput(raw: String, modeCode: String): String {
+private fun formatSendRawInput(raw: String, @Suppress("UNUSED_PARAMETER") modeCode: String): String {
     if (raw.isEmpty()) return "0"
     val parts = raw.split(".")
     val intPart = parts.firstOrNull().orEmpty()
-    val groupSep = if (modeCode == "IDR" || modeCode == "EUR") "." else ","
-    val grouped = intPart.reversed().chunked(3).joinToString(separator = groupSep).reversed()
+    val grouped = intPart.reversed().chunked(3).joinToString(separator = ",").reversed()
     return if (parts.size > 1) {
-        val decSep = if (modeCode == "EUR") "," else "."
-        "$grouped$decSep${parts[1]}"
+        "$grouped.${parts[1]}"
     } else {
         grouped
     }

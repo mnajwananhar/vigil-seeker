@@ -1150,3 +1150,172 @@ data class SendTransferReceipt(
     val isConfirmed: Boolean,
 )
 
+enum class BubbleEntityType(val displayLabel: String) {
+    TARGET("Target"),
+    WALLET("Wallet"),
+    CEX("Exchange"),
+    DEX("DEX"),
+    LP_POOL("LP Pool"),
+    VAULT("Vault"),
+    BRIDGE("Bridge"),
+    BURN("Burn"),
+    PROGRAM("Program");
+
+    companion object {
+        fun fromRaw(raw: String?): BubbleEntityType =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: WALLET
+    }
+}
+
+enum class FlowDirectionKind {
+    TARGET,
+    SOURCE,
+    DESTINATION,
+    BIDIRECTIONAL;
+
+    companion object {
+        fun fromRaw(raw: String?): FlowDirectionKind =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: DESTINATION
+    }
+}
+
+@Immutable
+data class WalletFlowNode(
+    val id: String,
+    val address: String,
+    val label: String,
+    val entityType: BubbleEntityType,
+    val direction: FlowDirectionKind,
+    val inflowUsd: Double,
+    val outflowUsd: Double,
+    val inflowSol: Double,
+    val outflowSol: Double,
+    val txCount: Int,
+    val weight: Float,
+    val isPrimaryFunder: Boolean,
+    val isCircular: Boolean,
+    val lastTxMs: Long,
+    val sampleSignature: String?,
+    val canTrace: Boolean,
+    val hop: Int = if (direction == FlowDirectionKind.TARGET) 0 else 1,
+    val parentId: String? = null,
+)
+
+@Immutable
+data class WalletFlowEdge(
+    val fromId: String,
+    val toId: String,
+    val direction: String, // INFLOW | OUTFLOW | BIDIRECTIONAL
+    val usdValue: Double,
+    val solAmount: Double,
+    val txCount: Int,
+    val primarySymbol: String,
+    val sampleSignature: String?,
+    val hop: Int = 1,
+    val weight: Float = 0.5f,
+)
+
+@Immutable
+data class WalletFlowMapResult(
+    val address: String,
+    val network: String,
+    val headline: String,
+    val fundingSourceAddress: String?,
+    val fundingSourceLabel: String?,
+    val totalInflowUsd: Double,
+    val totalOutflowUsd: Double,
+    val netFlowUsd: Double,
+    val circularWalletCount: Int,
+    val filteredDustCount: Int,
+    val txAnalyzed: Int,
+    val nodes: List<WalletFlowNode>,
+    val edges: List<WalletFlowEdge>,
+    val fetchedAtMs: Long = System.currentTimeMillis(),
+    val depth: Int = 1,
+    val hop2NodeCount: Int = 0,
+)
+
+@Immutable
+sealed interface FullScreenGraphTarget {
+    @Immutable
+    data class WalletFlow(
+        val address: String,
+        val network: String = "mainnet",
+        val title: String? = null,
+    ) : FullScreenGraphTarget
+
+    @Immutable
+    data class TokenClusters(
+        val mint: String,
+        val symbol: String,
+        val name: String,
+    ) : FullScreenGraphTarget
+}
+
+enum class HolderLinkKind(val label: String) {
+    SAME_TX_BUNDLE("Same-tx bundle"),
+    DIRECT_TRANSFER("Direct transfer"),
+    SHARED_FUNDER("Shared funder");
+
+    companion object {
+        fun fromRaw(raw: String?): HolderLinkKind =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: SHARED_FUNDER
+    }
+}
+
+@Immutable
+data class TokenClusterNode(
+    val id: String,
+    val rank: Int,
+    val address: String,
+    val tokenAccountAddress: String?,
+    val label: String,
+    val entityType: BubbleEntityType,
+    val percentage: Double,
+    val valueUsd: Double,
+    val weight: Float,
+    val clusterId: Int?,
+    val clusterLabel: String?,
+    val funderAddress: String?,
+    val funderLabel: String?,
+    val excludedFromRisk: Boolean,
+)
+
+@Immutable
+data class TokenClusterEdge(
+    val fromId: String,
+    val toId: String,
+    val kind: HolderLinkKind,
+    val evidence: String,
+    val sharedFunderAddress: String?,
+    val sampleSignature: String?,
+)
+
+@Immutable
+data class TokenHolderClusterSummary(
+    val clusterId: Int,
+    val label: String,
+    val walletCount: Int,
+    val combinedPct: Double,
+    val combinedUsd: Double,
+    val primaryReason: String,
+    val sharedFunderAddress: String?,
+)
+
+@Immutable
+data class TokenClusterMapResult(
+    val tokenAddress: String,
+    val clusterRiskLevel: RiskLevel,
+    val verdictHeadline: String,
+    val topHoldersSupplyPct: Double,
+    val walletHoldersAnalyzed: Int,
+    val linkedClusterCount: Int,
+    val largestClusterPct: Double,
+    val largestClusterWallets: Int,
+    val totalLinkedSupplyPct: Double,
+    val nodes: List<TokenClusterNode>,
+    val edges: List<TokenClusterEdge>,
+    val clusters: List<TokenHolderClusterSummary>,
+    val fetchedAtMs: Long = System.currentTimeMillis(),
+)
+

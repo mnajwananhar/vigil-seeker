@@ -144,10 +144,14 @@ export async function relaySolanaJsonRpc(
             lower.includes("too many requests") ||
             lower.includes("-32029") ||
             lower.includes("-16401") ||
+            lower.includes("request blocked") ||
+            lower.includes("indexed requests require") ||
+            lower.includes("personal token") ||
             lower.includes("paid plans only") ||
             lower.includes("upgrade to paid") ||
             lower.includes("provider is blocked") ||
             lower.includes("ip or provider is blocked") ||
+            lower.includes("forbidden") ||
             lower.includes("must authenticate your request");
           if (!isProviderReject) {
             return { status: 200, body: text };

@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -270,6 +271,43 @@ fun SetExitPlanSheet(
                             ) {
                                 Text("Connect wallet", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             }
+                        }
+                    }
+                }
+
+                state.ownWalletXray == null && state.isScanningOwnWallet -> {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = VigilPalette.SurfaceLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                color = VigilPalette.Volt,
+                                strokeWidth = 2.5.dp,
+                            )
+                            Text(
+                                text = "Scanning your wallet holdings...",
+                                color = VigilPalette.InkPrimary,
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = "Checking held SPL tokens so you can set exact Take-Profit and Stop-Loss targets.",
+                                color = VigilPalette.InkSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
                 }

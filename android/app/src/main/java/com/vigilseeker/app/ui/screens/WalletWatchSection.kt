@@ -82,6 +82,7 @@ import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilAmbientSurface
 import com.vigilseeker.app.ui.components.VigilSkeletonBox
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
+import com.vigilseeker.app.ui.components.WalletFlowBubbleSection
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
@@ -592,16 +593,21 @@ private fun WatchedHoldingPreviewRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (isRisky) {
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = VigilPalette.DangerDiffTint,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_risk_warning),
+                                contentDescription = null,
+                                tint = VigilPalette.Danger,
+                                modifier = Modifier.size(11.dp),
+                            )
                             Text(
                                 text = "Risky",
                                 color = VigilPalette.Danger,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
@@ -659,7 +665,12 @@ fun WatchedWalletDetailScreen(
     onLoadMoreHistory: (String) -> Unit,
     onInspectMint: (String) -> Unit,
     onCopyBuyMint: (String) -> Unit,
-    onCopyAddress: (String) -> Unit,
+    onCopyFeedback: (String) -> Unit,
+    onLoadFlowMap: (address: String, network: String, force: Boolean) -> Unit,
+    onExpandFlowNode: (rootAddress: String, nodeAddress: String, network: String) -> Unit = { _, _, _ -> },
+    onOpenFullScreenFlow: (address: String, network: String, title: String?) -> Unit = { _, _, _ -> },
+    onWatchAddress: (address: String, label: String?) -> Unit,
+    isAddressWatched: (String) -> Boolean,
 ) {
     val ctx = LocalContext.current
     val address = state.activeWatchedWalletDetailAddress.orEmpty()
@@ -673,7 +684,7 @@ fun WatchedWalletDetailScreen(
         state.walletWatchEvents.filter { it.walletAddress.equals(address, ignoreCase = true) }
     }
 
-    var activeTabIndex by remember(address) { mutableIntStateOf(0) } // 0 = Tokens, 1 = Transactions
+    var activeTabIndex by remember(address) { mutableIntStateOf(0) } // 0 = Tokens, 1 = Flow Map, 2 = Transactions
     var showDust by remember(address) { mutableStateOf(false) }
     var historyFilter by remember(address) { mutableStateOf(HistoryFilter.ALL) }
     var selectedTxDetail by remember { mutableStateOf<WalletHistoryItem?>(null) }
@@ -781,10 +792,10 @@ fun WatchedWalletDetailScreen(
                             )
                             Surface(
                                 onClick = {
-                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("Solana address", address))
+                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Solana address", address))
                                     HapticEngine.pulseConfirm(ctx)
-                                    onCopyAddress(address)
+                                    onCopyFeedback("Wallet address copied")
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 color = VigilPalette.SurfaceMid,
@@ -813,7 +824,6 @@ fun WatchedWalletDetailScreen(
                         if (portfolio != null) {
                             val pos = portfolio.change24hPct >= 0.0
                             val deltaColor = if (pos) VigilPalette.Safe else VigilPalette.Danger
-                            val deltaBg = if (pos) VigilPalette.SafeDiffTint else VigilPalette.DangerDiffTint
                             Text(
                                 text = PriceFormatter.formatDisplayPrice(
                                     portfolio.totalValueUsd,
@@ -829,49 +839,46 @@ fun WatchedWalletDetailScreen(
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = deltaBg,
-                                ) {
-                                    Text(
-                                        text = "${PriceFormatter.formatSignedPct(portfolio.change24hPct)} (24h)",
-                                        color = deltaColor,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = VigilPalette.SurfaceMid,
-                                ) {
-                                    Text(
-                                        text = "${cleanHoldings.size} tokens",
-                                        color = VigilPalette.InkSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
-                                }
+                                Text(
+                                    text = "${PriceFormatter.formatSignedPct(portfolio.change24hPct)} (24h)",
+                                    color = deltaColor,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                                Text(
+                                    text = "${cleanHoldings.size} tokens",
+                                    color = VigilPalette.InkSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
                                 if (portfolio.highRiskCount > 0) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = VigilPalette.DangerDiffTint,
-                                    ) {
-                                        Text(
-                                            text = "${portfolio.highRiskCount} risky",
-                                            color = VigilPalette.Danger,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        )
-                                    }
+                                    Text(
+                                        text = "${portfolio.highRiskCount} risky",
+                                        color = VigilPalette.Danger,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
                                 }
                             }
+                        } else if (portfolioError != null) {
+                            Text(
+                                text = "Portfolio unavailable",
+                                color = VigilPalette.InkSecondary,
+                                fontFamily = VigilFonts.Display,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                            )
+                            Text(
+                                text = portfolioError,
+                                color = VigilPalette.InkMuted,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         } else {
                             VigilSkeletonBox(modifier = Modifier.width(160.dp).height(32.dp), shape = RoundedCornerShape(8.dp))
                             VigilSkeletonBox(modifier = Modifier.width(120.dp).height(20.dp), shape = RoundedCornerShape(6.dp))
@@ -880,22 +887,23 @@ fun WatchedWalletDetailScreen(
                 }
             }
 
-            // Editorial Tabs: Tokens | Transactions
+            // Editorial Tabs: Tokens | Flow Map | Transactions
             item(key = "watched_detail_tabs") {
                 val txCount = state.watchedDetailHistory.size
                 VigilEditorialTabs(
                     tabs = listOf(
                         if (cleanHoldings.isNotEmpty()) "Tokens (${cleanHoldings.size})" else "Tokens",
+                        "Flow Map",
                         if (txCount > 0) "Transactions ($txCount)" else "Transactions",
                     ),
                     selectedIndex = activeTabIndex,
                     onSelect = { idx ->
                         activeTabIndex = idx
-                        if (idx == 1 && state.watchedDetailHistory.isEmpty() && !state.isLoadingWatchedDetailHistory) {
+                        if (idx == 2 && state.watchedDetailHistory.isEmpty() && !state.isLoadingWatchedDetailHistory) {
                             onRefreshHistory(address)
                         }
                     },
-                    scrollable = false,
+                    scrollable = true,
                 )
             }
 
@@ -1074,6 +1082,26 @@ fun WatchedWalletDetailScreen(
                         }
                     }
                 }
+            } else if (activeTabIndex == 1) {
+                item(key = "detail_flow_map") {
+                    WalletFlowBubbleSection(
+                        rootAddress = address,
+                        network = "mainnet",
+                        flowMaps = state.walletFlowMaps,
+                        loadingKeys = state.loadingWalletFlowKeys,
+                        expandingNodeKeys = state.expandingWalletFlowNodes,
+                        errors = state.walletFlowErrors,
+                        displayCurrency = state.displayCurrency,
+                        usdToDisplayRate = state.usdToDisplayRate,
+                        isAddressWatched = isAddressWatched,
+                        onLoadFlowMap = onLoadFlowMap,
+                        onExpandFlowNode = onExpandFlowNode,
+                        onWatchWallet = onWatchAddress,
+                        onOpenFullScreen = { addr, net, title ->
+                            onOpenFullScreenFlow(addr, net, wallet?.label ?: title)
+                        },
+                    )
+                }
             } else {
                 // Transactions Tab: Enriched DEX swap alerts + Full archival Solana Mainnet history
                 if (walletSwaps.isNotEmpty()) {
@@ -1141,10 +1169,10 @@ fun WatchedWalletDetailScreen(
             currency = state.displayCurrency,
             usdToFiatRate = state.usdToDisplayRate,
             onCopy = { label, value ->
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText(label, value))
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText(label, value))
                 HapticEngine.pulseConfirm(ctx)
-                onCopyAddress(value)
+                onCopyFeedback("$label copied")
             },
             onOpenExplorer = { url ->
                 runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -1164,10 +1192,10 @@ private fun WatchedDetailTokenRow(
     val ctx = LocalContext.current
     val chPos = holding.priceChange24h >= 0.0
     val chColor = if (chPos) VigilPalette.Safe else VigilPalette.Danger
-    val (riskLabel, riskFg, riskBg) = when (holding.riskLevel) {
-        RiskLevel.LOW -> Triple("Clear", VigilPalette.Safe, VigilPalette.SafeDiffTint)
-        RiskLevel.MODERATE -> Triple("Caution", VigilPalette.Caution, VigilPalette.CautionDiffTint)
-        RiskLevel.HIGH, RiskLevel.CRITICAL -> Triple("Risky", VigilPalette.Danger, VigilPalette.DangerDiffTint)
+    val (riskLabel, riskFg) = when (holding.riskLevel) {
+        RiskLevel.LOW -> "Clear" to VigilPalette.Safe
+        RiskLevel.MODERATE -> "Caution" to VigilPalette.Caution
+        RiskLevel.HIGH, RiskLevel.CRITICAL -> "Risky" to VigilPalette.Danger
     }
 
     Row(
@@ -1206,17 +1234,22 @@ private fun WatchedDetailTokenRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (!holding.isNativeSol) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = riskBg,
+                    if (!holding.isNativeSol && holding.riskLevel != RiskLevel.LOW) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_risk_warning),
+                                contentDescription = null,
+                                tint = riskFg,
+                                modifier = Modifier.size(12.dp),
+                            )
                             Text(
                                 text = riskLabel,
                                 color = riskFg,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
@@ -1357,31 +1390,19 @@ private fun SmartMoneyOverlapCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = VigilPalette.VoltContainer,
-                                ) {
-                                    Text(
-                                        text = "$walletCount/${sig.totalWatchedCount} wallets",
-                                        color = VigilPalette.Volt,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                    )
-                                }
+                                Text(
+                                    text = "$walletCount/${sig.totalWatchedCount} wallets",
+                                    color = VigilPalette.Volt,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                                 if (sig.isRecentAccumulation) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = VigilPalette.SafeSurface,
-                                    ) {
-                                        Text(
-                                            text = "Bought",
-                                            color = VigilPalette.Safe,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        )
-                                    }
+                                    Text(
+                                        text = "Bought",
+                                        color = VigilPalette.Safe,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
                                 }
                             }
                             Text(
@@ -1855,11 +1876,11 @@ private fun WatchedWalletEventCard(
         PriceFormatter.shortAddress(event.targetMint, 4, 4)
     }
 
-    val (actionVerb, tagBg, tagFg) = when (event.actionKind) {
-        WatchedActionKind.BUY -> Triple("Bought", VigilPalette.SafeSurface, VigilPalette.Safe)
-        WatchedActionKind.SELL -> Triple("Sold", VigilPalette.DangerSurface, VigilPalette.Danger)
-        WatchedActionKind.OUTFLOW -> Triple("Sent", VigilPalette.CautionSurface, VigilPalette.Caution)
-        WatchedActionKind.INFLOW -> Triple("Received", VigilPalette.SafeSurface, VigilPalette.Safe)
+    val (actionVerb, tagFg) = when (event.actionKind) {
+        WatchedActionKind.BUY -> "Bought" to VigilPalette.Safe
+        WatchedActionKind.SELL -> "Sold" to VigilPalette.Danger
+        WatchedActionKind.OUTFLOW -> "Sent" to VigilPalette.Caution
+        WatchedActionKind.INFLOW -> "Received" to VigilPalette.Safe
     }
 
     val signedQtyText = remember(event.actionKind, event.targetAmount, cleanSymbol) {
@@ -1932,38 +1953,29 @@ private fun WatchedWalletEventCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    Surface(
-                        onClick = {
-                            HapticEngine.pulseTick(ctx)
-                            onToggleWalletFilter(event.walletAddress)
-                        },
-                        shape = RoundedCornerShape(VigilRadius.xs),
-                        color = if (isWalletFiltered) VigilPalette.VoltContainer else VigilPalette.SurfaceMid,
-                        modifier = Modifier.weight(1f, fill = false),
-                    ) {
-                        Text(
-                            text = walletName,
-                            color = if (isWalletFiltered) VigilPalette.Volt else VigilPalette.InkPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = tagBg,
-                    ) {
-                        Text(
-                            text = actionVerb,
-                            color = tagFg,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                        )
-                    }
+                    Text(
+                        text = walletName,
+                        color = if (isWalletFiltered) VigilPalette.Volt else VigilPalette.InkPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                HapticEngine.pulseTick(ctx)
+                                onToggleWalletFilter(event.walletAddress)
+                            }
+                            .padding(vertical = 2.dp),
+                    )
+                    Text(
+                        text = actionVerb,
+                        color = tagFg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
                 }
 
                 Spacer(Modifier.width(8.dp))

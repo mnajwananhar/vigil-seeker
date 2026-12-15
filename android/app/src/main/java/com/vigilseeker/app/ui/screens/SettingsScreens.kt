@@ -132,7 +132,7 @@ fun SettingsHubScreen(
         else -> "Close empty accounts, burn dust, revoke delegates"
     }
     val slippageLabel = String.format(Locale.US, "%.1f%% slippage", state.swapSlippageBps / 100.0)
-    val displaySummary = "${state.displayCurrency.code} (${state.displayCurrency.symbol.trim()}), $slippageLabel"
+    val displaySummary = "$slippageLabel, ${if (state.hapticsEnabled) "haptics on" else "haptics off"}"
     val contactCount = state.addressBookContacts.size
     val contactsSummary = if (contactCount == 0) {
         "Save trusted Solana recipients"
@@ -157,7 +157,7 @@ fun SettingsHubScreen(
         ) {
             VigilSubScreenHeader(
                 title = "Settings",
-                subtitle = "Security, display currency, contacts, and network",
+                subtitle = "Security, trading preferences, contacts, and network",
                 onBack = onBack,
                 trailing = if (state.isPinEnabled) {
                     {
@@ -292,18 +292,14 @@ fun SettingsHubScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         if (state.solanaCluster == "devnet") {
-                                            Surface(
-                                                shape = RoundedCornerShape(7.dp),
-                                                color = VigilPalette.CautionSurface,
-                                            ) {
-                                                Text(
-                                                    text = "Devnet",
-                                                    color = VigilPalette.Caution,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                                )
-                                            }
+                                            Text(
+                                                text = "DEVNET",
+                                                color = VigilPalette.Caution,
+                                                fontFamily = VigilFonts.Mono,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 1.2.sp,
+                                            )
                                         }
                                     }
                                     Text(
@@ -374,9 +370,9 @@ fun SettingsHubScreen(
                 }
                 SettingsHairline()
                 SettingsNavRow(
-                    iconRes = R.drawable.ic_v_globe_currency,
+                    iconRes = R.drawable.ic_v_sliders,
                     iconTint = VigilPalette.Safe,
-                    title = "Display & Trading",
+                    title = "Trading & Haptics",
                     subtitle = displaySummary,
                     onClick = { onNavigateSubScreen(VigilSubScreen.SETTINGS_DISPLAY) },
                 )
@@ -621,18 +617,17 @@ fun SecurityPrivacyScreen(
 }
 
 /**
- * Dedicated Sub-Page 2: Display & Trading Preferences (Global Currency, Slippage, Haptics)
+ * Dedicated Sub-Page 2: Trading & Haptics Preferences (Default Swap Slippage, Tactile Haptics)
  */
 @Composable
 fun DisplayTradingScreen(
     state: VigilUiState,
-    onSelectDisplayCurrency: (DisplayCurrency) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectDisplayCurrency: (DisplayCurrency) -> Unit,
     onSelectDefaultSlippageBps: (Int) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val solUsd = state.market.solPriceUsd.takeIf { it > 0.0 } ?: 0.0
 
     VigilAmbientSurface {
         Column(
@@ -645,73 +640,10 @@ fun DisplayTradingScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             VigilSubScreenHeader(
-                title = "Display & Trading",
-                subtitle = "Global currency, default swap slippage, and haptics",
+                title = "Trading & Haptics",
+                subtitle = "Default swap slippage and tactile feedback",
                 onBack = onBack,
             )
-
-            SettingsSectionLabel("Display Currency")
-            SettingsGroupCard {
-                DisplayCurrency.entries.forEachIndexed { idx, cur ->
-                    val selected = state.displayCurrency == cur
-                    val rate = state.usdToFiatRates[cur.code]?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-                    val solPreview = if (solUsd > 0.0) {
-                        "1 SOL = ${PriceFormatter.formatDisplayPrice(solUsd, cur, rate)}"
-                    } else {
-                        cur.symbol.trim()
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 58.dp)
-                            .clickable {
-                                HapticEngine.pulseTick(ctx)
-                                onSelectDisplayCurrency(cur)
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "${cur.code} (${cur.symbol.trim()})",
-                                color = if (selected) VigilPalette.Volt else VigilPalette.InkPrimary,
-                                fontFamily = VigilFonts.Display,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = cur.fullName,
-                                color = VigilPalette.InkMuted,
-                                fontSize = 12.sp,
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = solPreview,
-                                color = VigilPalette.InkSecondary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                            if (selected) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_check_circle),
-                                    contentDescription = "Selected",
-                                    tint = VigilPalette.Volt,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                    if (idx < DisplayCurrency.entries.lastIndex) {
-                        SettingsHairline()
-                    }
-                }
-            }
 
             SettingsSectionLabel("Default Swap Slippage")
             Surface(
@@ -967,7 +899,7 @@ fun AddressBookScreen(
                                     color = VigilPalette.SurfaceHigh,
                                     modifier = Modifier.vigilPressable(scaleDown = 0.94f) {
                                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                        val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
                                         if (clip.isNotBlank()) {
                                             addressInput = clip
                                             formError = null
@@ -1809,18 +1741,12 @@ private fun SettingsNavRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!badgeText.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = VigilPalette.VoltContainer,
-                ) {
-                    Text(
-                        text = badgeText,
-                        color = VigilPalette.Volt,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
+                Text(
+                    text = badgeText,
+                    color = VigilPalette.Volt,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
             Icon(
                 painter = painterResource(R.drawable.ic_chevron_right),

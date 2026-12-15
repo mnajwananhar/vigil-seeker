@@ -363,7 +363,7 @@ private fun OnboardingPersonalizePage(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "Personalize your workspace",
+                text = "Protect your wallet",
                 color = VigilPalette.InkPrimary,
                 fontFamily = VigilFonts.Display,
                 fontSize = 28.sp,
@@ -372,74 +372,11 @@ private fun OnboardingPersonalizePage(
                 letterSpacing = (-0.6).sp,
             )
             Text(
-                text = "Pick your display currency across markets, portfolio, and home screen widget. Everything can be adjusted anytime in Settings.",
+                text = "Add a 6-digit PIN or biometric lock so only you can view balances and confirm transactions. You can adjust this anytime in Settings.",
                 color = VigilPalette.InkSecondary,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
             )
-        }
-
-        // Display Currency 2x3 Grid
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            VigilSectionOverline(text = "Display currency")
-            DisplayCurrency.entries.chunked(2).forEach { rowCurrencies ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    rowCurrencies.forEach { cur ->
-                        val selected = state.displayCurrency == cur
-                        val rate = state.usdToFiatRates[cur.code]?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) VigilPalette.SurfaceHigh else VigilPalette.SurfaceLow,
-                            modifier = Modifier
-                                .weight(1f)
-                                .vigilPressable(scaleDown = 0.97f) { onSelectCurrency(cur) },
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "${cur.code} (${cur.symbol.trim()})",
-                                        color = if (selected) VigilPalette.Volt else VigilPalette.InkPrimary,
-                                        fontFamily = VigilFonts.Display,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    if (selected) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_check_circle),
-                                            contentDescription = "Selected",
-                                            tint = VigilPalette.Volt,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = cur.fullName,
-                                    color = VigilPalette.InkMuted,
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    text = "1 SOL ≈ ${PriceFormatter.formatDisplayPrice(solPriceUsd, cur, rate)}",
-                                    color = VigilPalette.InkSecondary,
-                                    fontFamily = VigilFonts.Mono,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         // Optional App Lock Setup Card

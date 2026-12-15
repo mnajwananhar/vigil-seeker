@@ -234,37 +234,63 @@ fun PulseScreen(
                 )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(VigilRadius.full),
-                    color = if (state.walletAddress != null) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
-                    modifier = Modifier
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(VigilRadius.full))
-                        .clickable { onOpenVaultTab() },
-                ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (state.walletAddress != null) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenVaultTab() }
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_nav_wallet),
                             contentDescription = "Wallet",
-                            tint = if (state.walletAddress != null) VigilPalette.Volt else VigilPalette.InkSecondary,
-                            modifier = Modifier.size(15.dp),
+                            tint = VigilPalette.Volt,
+                            modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = state.walletSkrDomain
-                                ?: state.walletAddress?.let { PriceFormatter.shortAddress(it, 4, 4) }
-                                ?: "Connect",
-                            color = if (state.walletAddress != null) VigilPalette.Volt else VigilPalette.InkPrimary,
+                                ?: PriceFormatter.shortAddress(state.walletAddress, 4, 4),
+                            color = VigilPalette.InkPrimary,
+                            fontFamily = VigilFonts.Mono,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 132.dp),
                         )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = VigilPalette.SurfaceLow,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenVaultTab() },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_nav_wallet),
+                                contentDescription = "Wallet",
+                                tint = VigilPalette.InkSecondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "Connect",
+                                color = VigilPalette.InkPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = onOpenSettings) {
@@ -346,8 +372,8 @@ fun PulseScreen(
                 } else {
                     IconButton(
                         onClick = {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
                             if (clip.isNotBlank()) {
                                 onSearchChange(clip)
                                 onSearchSubmit(clip)
@@ -720,6 +746,14 @@ fun PulseScreen(
                                     actionLabel = "Explore trending",
                                     onAction = { onSelectFeedTab(FeedTab.TRENDING) },
                                 )
+                            } else if (state.searchResults != null && state.riskFilter == RiskFilter.ALL) {
+                                EmptyMarketState(
+                                    mood = VexMood.SCAN,
+                                    title = "No matching tokens",
+                                    subtitle = "No Solana pools matched \"${state.searchQuery.trim()}\". Try another ticker or mint address.",
+                                    actionLabel = "Clear search",
+                                    onAction = { onSearchChange("") },
+                                )
                             } else {
                                 EmptyMarketState(
                                     mood = VexMood.SCAN,
@@ -848,7 +882,6 @@ private fun MarketPoolRow(
     val changePct = liveTick?.change24h ?: pool.priceChange24h
     val isUp = changePct >= 0.0
     val trendColor = if (isUp) VigilPalette.Safe else VigilPalette.Danger
-    val trendBg = if (isUp) VigilPalette.SafeSurface else VigilPalette.DangerSurface
     val displayTitle = remember(pool.name, pool.symbol) { cleanTokenTitle(pool) }
     val ticker = remember(pool.symbol) { pool.symbol.replace("$", "").trim().uppercase() }
     val hasMcap = pool.fdvUsd > 0.0
@@ -964,25 +997,17 @@ private fun MarketPoolRow(
                     }
                 }
 
-                // Crisp compact directional pill (pump.fun s02 rhythm)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(trendBg)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    val arrow = if (isUp) "↑" else "↓"
-                    val formattedPct = String.format(Locale.US, "%s %.1f%%", arrow, abs(changePct))
-                    Text(
-                        text = formattedPct,
-                        color = trendColor,
-                        fontFamily = VigilFonts.Body,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                    )
-                }
+                val arrow = if (isUp) "↑" else "↓"
+                val formattedPct = String.format(Locale.US, "%s %.1f%%", arrow, abs(changePct))
+                Text(
+                    text = formattedPct,
+                    color = trendColor,
+                    fontFamily = VigilFonts.Body,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -999,7 +1024,6 @@ private fun TokenizedStockRow(
 ) {
     val isUp = stock.priceChange24h >= 0.0
     val trendColor = if (isUp) VigilPalette.Safe else VigilPalette.Danger
-    val trendBg = if (isUp) VigilPalette.SafeSurface else VigilPalette.DangerSurface
     val hasMcap = stock.marketCapUsd > 0.0
 
     Box(
@@ -1109,22 +1133,15 @@ private fun TokenizedStockRow(
                     ),
                     maxLines = 1,
                 )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(trendBg)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    val arrow = if (isUp) "↑" else "↓"
-                    Text(
-                        text = String.format(Locale.US, "%s %.1f%%", arrow, abs(stock.priceChange24h)),
-                        color = trendColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                    )
-                }
+                val arrow = if (isUp) "↑" else "↓"
+                Text(
+                    text = String.format(Locale.US, "%s %.1f%%", arrow, abs(stock.priceChange24h)),
+                    color = trendColor,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
             }
         }
     }

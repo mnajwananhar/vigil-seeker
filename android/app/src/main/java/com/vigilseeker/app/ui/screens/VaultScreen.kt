@@ -1544,18 +1544,14 @@ private fun ConnectedSeekerPassHero(
                         }
 
                         if (state.solanaCluster == "devnet") {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = VigilPalette.CautionSurface,
-                            ) {
-                                Text(
-                                    text = "Devnet",
-                                    color = VigilPalette.Caution,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
+                            Text(
+                                text = "DEVNET",
+                                color = VigilPalette.Caution,
+                                fontFamily = VigilFonts.Mono,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.4.sp,
+                            )
                         }
                     }
 
@@ -1676,30 +1672,27 @@ private fun ConnectedSeekerPassHero(
                         )
                     }
 
-                    Surface(
-                        onClick = { onCopyAddress(wallet) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = VigilPalette.Canvas.copy(alpha = 0.68f),
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onCopyAddress(wallet) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Text(
-                                text = state.walletSkrDomain ?: PriceFormatter.shortAddress(wallet, 6, 6),
-                                color = VigilPalette.InkPrimary,
-                                fontFamily = VigilFonts.Mono,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Icon(
-                                painter = painterResource(R.drawable.ic_copy),
-                                contentDescription = "Copy address",
-                                tint = VigilPalette.InkMuted,
-                                modifier = Modifier.size(13.dp),
-                            )
-                        }
+                        Text(
+                            text = state.walletSkrDomain ?: PriceFormatter.shortAddress(wallet, 6, 6),
+                            color = VigilPalette.InkSecondary,
+                            fontFamily = VigilFonts.Mono,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Icon(
+                            painter = painterResource(R.drawable.ic_copy),
+                            contentDescription = "Copy address",
+                            tint = VigilPalette.InkMuted,
+                            modifier = Modifier.size(13.dp),
+                        )
                     }
                 }
             }
@@ -1816,14 +1809,9 @@ private fun Wallet24hChangeRow(
         isNeg -> VigilPalette.Danger
         else -> VigilPalette.InkSecondary
     }
-    val pillBg = when {
-        isPos -> VigilPalette.SafeSurface
-        isNeg -> VigilPalette.DangerSurface
-        else -> VigilPalette.SurfaceMid
-    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (!masked) {
             val sign = if (changeUsd > 0.005) "+" else if (changeUsd < -0.005) "-" else ""
@@ -1836,18 +1824,12 @@ private fun Wallet24hChangeRow(
                 style = MaterialTheme.typography.labelLarge,
             )
         }
-        Surface(
-            shape = RoundedCornerShape(7.dp),
-            color = pillBg,
-        ) {
-            Text(
-                text = PriceFormatter.formatSignedPct(changePct),
-                color = toneColor,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-        }
+        Text(
+            text = "(${PriceFormatter.formatSignedPct(changePct)})",
+            color = toneColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
         Text(
             text = "24h",
             color = VigilPalette.InkMuted,
@@ -2062,16 +2044,21 @@ private fun HoldingRow(
                     maxLines = 1,
                 )
                 if (isProtected) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = VigilPalette.SafeSurface,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_v_shield_check),
+                            contentDescription = null,
+                            tint = VigilPalette.Safe,
+                            modifier = Modifier.size(12.dp),
+                        )
                         Text(
                             text = "Guarded",
                             color = VigilPalette.Safe,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }

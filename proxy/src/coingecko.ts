@@ -963,22 +963,33 @@ async function fetchTokenSecurityBundle(tokenAddress: string): Promise<RawTokenS
   }
 }
 
-async function fetchTokenTopHolders(tokenAddress: string): Promise<TopWhaleHolder[]> {
+export async function fetchTokenTopHolders(
+  tokenAddress: string,
+  limit = 10
+): Promise<TopWhaleHolder[]> {
+  const safeLimit = Math.min(40, Math.max(5, Math.floor(limit)));
   try {
-    const req = buildOnchainRequest(
-      `/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/top_holders`
+    const { data } = await withCache<TopWhaleHolder[]>(
+      `cg_top_holders_v3_${tokenAddress.trim()}_${safeLimit}`,
+      async () => {
+        const req = buildOnchainRequest(
+          `/networks/solana/tokens/${encodeURIComponent(tokenAddress.trim())}/top_holders?holders=${safeLimit}`
+        );
+        const json = await fetchJson<{
+          data?: { attributes?: { holders?: Array<Record<string, any>> } };
+        }>(req.url, req.headers);
+        const raw = json.data?.attributes?.holders ?? [];
+        return raw.slice(0, safeLimit).map((h, idx) => ({
+          rank: toNum(h.rank, idx + 1),
+          address: String(h.address ?? ""),
+          label: typeof h.label === "string" && h.label.trim() ? h.label.trim() : null,
+          percentage: toNum(h.percentage),
+          valueUsd: toNum(h.value),
+        }));
+      },
+      60_000
     );
-    const json = await fetchJson<{
-      data?: { attributes?: { holders?: Array<Record<string, any>> } };
-    }>(req.url, req.headers);
-    const raw = json.data?.attributes?.holders ?? [];
-    return raw.slice(0, 10).map((h, idx) => ({
-      rank: toNum(h.rank, idx + 1),
-      address: String(h.address ?? ""),
-      label: typeof h.label === "string" && h.label.trim() ? h.label.trim() : null,
-      percentage: toNum(h.percentage),
-      valueUsd: toNum(h.value),
-    }));
+    return data;
   } catch {
     return [];
   }

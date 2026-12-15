@@ -810,6 +810,7 @@ fun BuyTokenSheet(
                                 .background(VigilPalette.SurfaceLow.copy(alpha = if (presetsEnabled) 1f else 0.50f))
                                 .clickable(enabled = presetsEnabled) {
                                     HapticEngine.pulseTick(ctx)
+                                    keypadTargetIsLimitPrice = false
                                     onApplyPreset(frac)
                                 },
                         ) {
@@ -899,18 +900,12 @@ fun BuyTokenSheet(
                                         isBuyDip -> VigilPalette.Safe
                                         else -> VigilPalette.Safe
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = badgeColor.copy(alpha = 0.14f),
-                                    ) {
-                                        Text(
-                                            text = PriceFormatter.formatSignedPct(limitEval.deltaFromMarketPct),
-                                            color = badgeColor,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        )
-                                    }
+                                    Text(
+                                        text = PriceFormatter.formatSignedPct(limitEval.deltaFromMarketPct),
+                                        color = badgeColor,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
                                 }
                             }
 
@@ -1781,30 +1776,33 @@ private fun PostSwapReceiptView(
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = statusTint.copy(alpha = 0.14f),
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (!receipt.isConfirmed && !isFailed) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(11.dp),
-                                color = statusTint,
-                                strokeWidth = 1.6.dp,
-                            )
-                        }
-                        Text(
-                            text = receipt.status,
+                    if (!receipt.isConfirmed && !isFailed) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
                             color = statusTint,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            strokeWidth = 1.6.dp,
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(
+                                if (isFailed) R.drawable.ic_risk_warning else R.drawable.ic_v_check,
+                            ),
+                            contentDescription = null,
+                            tint = statusTint,
+                            modifier = Modifier.size(14.dp),
                         )
                     }
+                    Text(
+                        text = receipt.status,
+                        color = statusTint,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
 

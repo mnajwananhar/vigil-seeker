@@ -133,6 +133,35 @@ fun WalletCleanupSheet(
 
             // Body (Loading / Error / Content with pull-to-refresh)
             when {
+                state.walletAddress == null && report == null -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        VexMascot(mood = VexMood.CALM, size = 84.dp)
+                        Spacer(Modifier.height(VigilSpacing.sm))
+                        Text(
+                            text = "Connect your wallet first",
+                            color = VigilPalette.InkPrimary,
+                            fontFamily = VigilFonts.Display,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(VigilSpacing.xxs))
+                        Text(
+                            text = "Connect a Solana wallet to scan empty token accounts, burn spam dust, and revoke token approvals.",
+                            color = VigilPalette.InkSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+
                 state.isScanningCleanup && report == null -> {
                     CleanupLoadingSkeleton()
                 }
@@ -244,7 +273,9 @@ fun WalletCleanupSheet(
                     when (activeTab) {
                         0 -> if (report.emptyAccounts.isNotEmpty()) {
                             val selectedEmptyItems = remember(report.emptyAccounts, state.selectedEmptyAccountAddresses) {
-                                report.emptyAccounts.filter { it.tokenAccountAddress in state.selectedEmptyAccountAddresses }
+                                report.emptyAccounts
+                                    .filter { it.tokenAccountAddress in state.selectedEmptyAccountAddresses }
+                                    .take(SolanaRpcClient.MAX_CLEANUP_BATCH)
                             }
                             val selectedCount = selectedEmptyItems.size
                             val grossSol = selectedEmptyItems.sumOf { it.lamports }.toDouble() / 1_000_000_000.0
@@ -305,7 +336,9 @@ fun WalletCleanupSheet(
 
                         1 -> if (report.dustAccounts.isNotEmpty()) {
                             val selectedDustItems = remember(report.dustAccounts, state.selectedDustAccountAddresses) {
-                                report.dustAccounts.filter { it.tokenAccountAddress in state.selectedDustAccountAddresses }
+                                report.dustAccounts
+                                    .filter { it.tokenAccountAddress in state.selectedDustAccountAddresses }
+                                    .take(SolanaRpcClient.MAX_DUST_BURN_BATCH)
                             }
                             val selectedCount = selectedDustItems.size
                             val grossSol = selectedDustItems.sumOf { it.lamports }.toDouble() / 1_000_000_000.0
@@ -890,17 +923,6 @@ private fun DustAccountRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Surface(
-                    shape = RoundedCornerShape(VigilRadius.xs),
-                    color = VigilPalette.CautionSurface,
-                ) {
-                    Text(
-                        text = "Burn dust",
-                        color = VigilPalette.Caution,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = VigilSpacing.xs, vertical = 2.dp),
-                    )
-                }
             }
             Text(
                 text = "${PriceFormatter.formatTokenQty(item.uiBalance)} ${item.symbol} (${
@@ -1002,20 +1024,13 @@ private fun EmptyAccountRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (item.isToken2022) {
-                    Surface(
-                        shape = RoundedCornerShape(VigilRadius.xs),
-                        color = VigilPalette.SurfaceMid,
-                    ) {
-                        Text(
-                            text = "Token-2022",
-                            color = VigilPalette.InkSecondary,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(
-                                horizontal = VigilSpacing.xs,
-                                vertical = 2.dp,
-                            ),
-                        )
-                    }
+                    Text(
+                        text = "TOKEN-2022",
+                        color = VigilPalette.InkMuted,
+                        fontFamily = VigilFonts.Mono,
+                        style = MaterialTheme.typography.labelSmall,
+                        letterSpacing = 0.6.sp,
+                    )
                 }
             }
             Row(
@@ -1288,20 +1303,14 @@ private fun ApprovalRow(
         Spacer(Modifier.width(VigilSpacing.xs))
 
         if (item.isFrozen) {
-            Surface(
-                shape = RoundedCornerShape(VigilRadius.sm),
-                color = VigilPalette.SurfaceMid,
-            ) {
-                Text(
-                    text = "Frozen",
-                    color = VigilPalette.InkMuted,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(
-                        horizontal = VigilSpacing.sm,
-                        vertical = VigilSpacing.xs,
-                    ),
-                )
-            }
+            Text(
+                text = "FROZEN",
+                color = VigilPalette.InkMuted,
+                fontFamily = VigilFonts.Mono,
+                style = MaterialTheme.typography.labelMedium,
+                letterSpacing = 0.8.sp,
+                modifier = Modifier.padding(horizontal = VigilSpacing.xs),
+            )
         } else {
             Surface(
                 onClick = { if (!isBusy) onRevoke() },

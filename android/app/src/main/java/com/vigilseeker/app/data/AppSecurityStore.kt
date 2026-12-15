@@ -176,11 +176,10 @@ class AppSecurityStore(context: Context) {
         prefs.edit().putBoolean(KEY_HAPTICS_ENABLED, enabled).apply()
     }
 
-    fun loadDisplayCurrency(): DisplayCurrency =
-        DisplayCurrency.fromCode(prefs.getString(KEY_DISPLAY_CURRENCY, DisplayCurrency.USD.code))
+    fun loadDisplayCurrency(): DisplayCurrency = DisplayCurrency.USD
 
-    fun saveDisplayCurrency(currency: DisplayCurrency) {
-        prefs.edit().putString(KEY_DISPLAY_CURRENCY, currency.code).apply()
+    fun saveDisplayCurrency(@Suppress("UNUSED_PARAMETER") currency: DisplayCurrency) {
+        prefs.edit().putString(KEY_DISPLAY_CURRENCY, DisplayCurrency.USD.code).apply()
     }
 
     fun loadDefaultSlippageBps(): Int =

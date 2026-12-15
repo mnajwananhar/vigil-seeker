@@ -1349,11 +1349,6 @@ private fun ExitPlanCardContent(
         isDown -> VigilPalette.Danger
         else -> VigilPalette.InkSecondary
     }
-    val pctBg = when {
-        isUp -> VigilPalette.SafeSurface
-        isDown -> VigilPalette.DangerSurface
-        else -> VigilPalette.SurfaceMid
-    }
     val isEmergency = plan.triggeredKind == ExitTriggerKind.RUG_GUARD || plan.triggeredKind == ExitTriggerKind.STOP_LOSS
     val cardAlpha = if (plan.active || plan.isTriggered) 1f else 0.56f
 
@@ -1406,18 +1401,12 @@ private fun ExitPlanCardContent(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
                             )
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = pctBg,
-                            ) {
-                                Text(
-                                    text = PriceFormatter.formatSignedPct(pctVsEntry),
-                                    color = pctTone,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
+                            Text(
+                                text = PriceFormatter.formatSignedPct(pctVsEntry),
+                                color = pctTone,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                         val subtitleLine = when {
                             heldBalance != null && heldBalance > 0.0 && heldValueUsd != null ->
@@ -1901,18 +1890,12 @@ private fun OnChainLimitOrderCard(
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = statusColor.copy(alpha = 0.14f),
-                ) {
-                    Text(
-                        text = if (order.filledPct >= 1.0) "${order.filledPct.toInt()}% filled" else order.status,
-                        color = statusColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
+                Text(
+                    text = if (order.filledPct >= 1.0) "${order.filledPct.toInt()}% filled" else order.status,
+                    color = statusColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
 
             if (order.filledPct > 0.0) {

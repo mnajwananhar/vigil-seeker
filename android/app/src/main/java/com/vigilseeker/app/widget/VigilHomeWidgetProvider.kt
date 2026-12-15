@@ -239,10 +239,9 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
 
             val store = GuardAlertStore(context)
             val secStore = AppSecurityStore(context)
-            val currency = secStore.loadDisplayCurrency()
+            val currency = DisplayCurrency.USD
             val hideBalances = secStore.isHideBalances()
-            val fxRate = store.loadUsdToFiatRates()[currency.code]
-                ?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+            val fxRate = 1.0
             val api = VigilApiClient()
             val proxyUrl = store.loadProxyUrl()
             val connectedAddr = store.loadConnectedWalletAddress()
@@ -439,11 +438,6 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             views.setTextColor(
                 R.id.widget_total_delta,
                 Color.parseColor(if (isUp) "#2DD48F" else "#F25C69"),
-            )
-            views.setInt(
-                R.id.widget_total_delta,
-                "setBackgroundResource",
-                if (isUp) R.drawable.widget_delta_up_bg else R.drawable.widget_delta_down_bg,
             )
 
             val holdings = snapshot?.holdings.orEmpty()

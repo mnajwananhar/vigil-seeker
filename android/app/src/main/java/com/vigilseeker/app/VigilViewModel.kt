@@ -25,6 +25,7 @@ import com.vigilseeker.app.data.ActivityReceipt
 import com.vigilseeker.app.data.AddressBookContact
 import com.vigilseeker.app.data.AppSecurityStore
 import com.vigilseeker.app.data.AutoLockTimeout
+import com.vigilseeker.app.data.BubbleEntityType
 import com.vigilseeker.app.data.ChartTimeframe
 import com.vigilseeker.app.data.CryptoNewsArticle
 import com.vigilseeker.app.data.DataSourceMode
@@ -34,6 +35,7 @@ import com.vigilseeker.app.data.EmptyTokenAccountItem
 import com.vigilseeker.app.data.ExitPlan
 import com.vigilseeker.app.data.ExitTriggerKind
 import com.vigilseeker.app.data.FeedTab
+import com.vigilseeker.app.data.FullScreenGraphTarget
 import com.vigilseeker.app.data.FxRatesBundle
 import com.vigilseeker.app.data.GuardAlert
 import com.vigilseeker.app.data.GuardAlertStore
@@ -72,7 +74,9 @@ import com.vigilseeker.app.data.SwapPickerSide
 import com.vigilseeker.app.data.SwapReceiptState
 import com.vigilseeker.app.data.SwapTokenAsset
 import com.vigilseeker.app.data.TokenAuditResult
+import com.vigilseeker.app.data.TokenClusterMapResult
 import com.vigilseeker.app.data.TokenDelegateApprovalItem
+import com.vigilseeker.app.data.WalletFlowMapResult
 import com.vigilseeker.app.data.TokenLiquiditySnapshot
 import com.vigilseeker.app.data.TokenizedStockItem
 import com.vigilseeker.app.data.TrendingDuration
@@ -119,6 +123,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.math.BigInteger
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.math.BigDecimal
@@ -409,7 +414,19 @@ data class VigilUiState(
     val isCheckingSendFirewall: Boolean = false,
     val sendFirewallAckAddress: String? = null,
     val lastReceivedPaymentNotice: ReceivedPaymentNotice? = null,
+    // Interactive On-Chain Bubble Forensics (Wallet Flow Map + Token Holder Cluster Map + Full-Screen Studio)
+    val walletFlowMaps: Map<String, WalletFlowMapResult> = emptyMap(),
+    val loadingWalletFlowKeys: Set<String> = emptySet(),
+    val expandingWalletFlowNodes: Set<String> = emptySet(),
+    val walletFlowErrors: Map<String, String> = emptyMap(),
+    val tokenClusterMaps: Map<String, TokenClusterMapResult> = emptyMap(),
+    val loadingTokenClusterMints: Set<String> = emptySet(),
+    val tokenClusterErrors: Map<String, String> = emptyMap(),
+    val inspectorInitialTab: Int = 0,
+    val fullScreenGraphStack: List<FullScreenGraphTarget> = emptyList(),
 ) {
+    val activeFullScreenGraph: FullScreenGraphTarget?
+        get() = fullScreenGraphStack.lastOrNull()
     val activePools: List<PoolRadarItem>
         get() = when (activeFeedTab) {
             FeedTab.WATCHLIST -> watchlistPools
@@ -423,7 +440,7 @@ data class VigilUiState(
         get() = subScreenStack.lastOrNull()
 
     val usdToDisplayRate: Double
-        get() = usdToFiatRates[displayCurrency.code]?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        get() = 1.0
 }
 
 class VigilViewModel(application: Application) : AndroidViewModel(application) {
@@ -640,6 +657,8 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     private var limitOrdersJob: Job? = null
     private var skrResolveJob: Job? = null
     private var watchlistHydrationJob: Job? = null
+    private var walletFlowJob: Job? = null
+    private var tokenClusterJob: Job? = null
     private var watchlistSnapshotPools: Map<String, PoolRadarItem> = emptyMap()
     private val lastKnownMinContextSlot = ConcurrentHashMap<String, Int>()
 
@@ -709,8 +728,8 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 hideScreenInRecents = securityStore.isHideScreenInRecents(),
                 hideBalances = securityStore.isHideBalances(),
                 hapticsEnabled = securityStore.isHapticsEnabled(),
-                displayCurrency = securityStore.loadDisplayCurrency(),
-                usdToFiatRates = store.loadUsdToFiatRates(),
+                displayCurrency = DisplayCurrency.USD,
+                usdToFiatRates = mapOf("USD" to 1.0),
                 addressBookContacts = store.loadAddressBookContacts(),
                 splitBillSessions = store.loadSplitBillSessions(),
                 showOnboarding = !securityStore.hasCompletedOnboarding(),
@@ -771,6 +790,8 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         watchedPortfoliosJob?.cancel()
         watchedDetailHistoryJob?.cancel()
         watchlistHydrationJob?.cancel()
+        walletFlowJob?.cancel()
+        tokenClusterJob?.cancel()
         activeTxJob?.cancel()
         com.vigilseeker.app.nfc.SolanaPayNfcService.setActiveSolanaPayUri(null)
         priceStream.destroy()
@@ -1376,6 +1397,9 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 limitOrdersError = null,
                 sendFirewallReport = null,
                 sendFirewallAckAddress = null,
+                isCheckingSendFirewall = false,
+                recipientNeedsAtaCreation = false,
+                isCheckingRecipientAta = false,
                 airdropStatusMessage = null,
                 airdropStatusIsError = false,
             )
@@ -1677,9 +1701,9 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled) HapticEngine.pulseConfirm(getApplication())
     }
 
-    fun setDisplayCurrency(currency: DisplayCurrency) {
-        securityStore.saveDisplayCurrency(currency)
-        _uiState.update { it.copy(displayCurrency = currency) }
+    fun setDisplayCurrency(@Suppress("UNUSED_PARAMETER") currency: DisplayCurrency) {
+        securityStore.saveDisplayCurrency(DisplayCurrency.USD)
+        _uiState.update { it.copy(displayCurrency = DisplayCurrency.USD, usdToFiatRates = mapOf("USD" to 1.0)) }
         VigilHomeWidgetProvider.triggerImmediateSync(getApplication(), forceNetwork = false)
     }
 
@@ -4553,7 +4577,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val requestedMint = parsed.splToken?.takeIf { SolanaMath.isValidBase58Address(it) }
                 val resolvedPayAsset = requestedMint?.let { resolveSwapAsset(it) }
-                val solPrice = _uiState.value.market.solPriceUsd.takeIf { it > 0 } ?: 140.0
+                val solPrice = _uiState.value.market.solPriceUsd.takeIf { it > 0.0 } ?: 0.0
                 val unitUsd = resolvedPayAsset?.priceUsd?.takeIf { it > 0.0 }
                     ?: if (requestedMint == USDC_MINT || requestedMint == USDT_MINT) 1.0 else solPrice
                 val amtToken = parsed.amountSol?.takeIf { it.isFinite() && it > 0.0 && it <= 1_000_000_000.0 } ?: 0.0
@@ -5037,7 +5061,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissWalletInspectorSheet() {
-        _uiState.update { it.copy(showWalletInspectorSheet = false) }
+        _uiState.update { it.copy(showWalletInspectorSheet = false, inspectorInitialTab = 0) }
     }
 
     fun clearPaymentDraft() {
@@ -5371,8 +5395,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
         }
+        if (!tokenAmount.isFinite() || tokenAmount <= 0.0) {
+            showSnackbar("Enter a positive amount to send", isError = true)
+            return
+        }
         val bdAmount = BigDecimal.valueOf(tokenAmount)
-        if (!tokenAmount.isFinite() || bdAmount <= BigDecimal.ZERO) {
+        if (bdAmount <= BigDecimal.ZERO) {
             showSnackbar("Enter a positive amount to send", isError = true)
             return
         }
@@ -5423,6 +5451,10 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             val state = _uiState.value
             if (state.txInFlight) return@launch
             val sender = state.walletAddress ?: return@launch
+            if (!tokenAmount.isFinite() || tokenAmount <= 0.0) {
+                showSnackbar("Enter a positive amount to send", isError = true)
+                return@launch
+            }
             val bdAmount = BigDecimal.valueOf(tokenAmount)
 
             _uiState.update { it.copy(txInFlight = true, isWalletBusy = true) }
@@ -6185,35 +6217,111 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 delay(150L)
                 val isMainnet = state.solanaCluster == "mainnet"
                 val rpcUrl = if (isMainnet) SolanaRpcClient.MAINNET_RPC else SolanaRpcClient.DEVNET_RPC
+
+                // Refresh live on-chain rawAmount/frozen/withheld state right before signing so stale
+                // cached dust balances NEVER fail BurnChecked (InsufficientFunds) or CloseAccount (NonNativeHasBalance).
+                val allAddrs = (dustBatch.map { it.tokenAccountAddress } + emptyBatch.map { it.tokenAccountAddress }).distinct()
+                val liveStates = runCatching { rpcClient.fetchFreshTokenAccountStates(allAddrs, rpcUrl) }.getOrNull()
+                val liveEmpty = ArrayList<EmptyTokenAccountItem>(emptyBatch.size)
+                val liveDust = ArrayList<DustTokenAccountItem>(dustBatch.size)
+                var skippedFrozen = false
+                var skippedWithheld = false
+
+                for (empty in emptyBatch) {
+                    if (liveStates != null && liveStates.containsKey(empty.tokenAccountAddress)) {
+                        val st = liveStates[empty.tokenAccountAddress] ?: continue // already closed on-chain
+                        if (st.isFrozen) {
+                            skippedFrozen = true
+                            continue
+                        }
+                        if (st.hasNonZeroWithheldFee) {
+                            skippedWithheld = true
+                            continue
+                        }
+                        if (st.rawAmount != "0") continue
+                    }
+                    liveEmpty += empty
+                }
+                for (dust in dustBatch) {
+                    if (liveStates != null && liveStates.containsKey(dust.tokenAccountAddress)) {
+                        val st = liveStates[dust.tokenAccountAddress] ?: continue // already closed on-chain
+                        if (st.isFrozen) {
+                            skippedFrozen = true
+                            continue
+                        }
+                        if (st.hasNonZeroWithheldFee) {
+                            skippedWithheld = true
+                            continue
+                        }
+                        val liveBig = st.rawAmount.toBigIntegerOrNull() ?: BigInteger.ZERO
+                        if (liveBig <= BigInteger.ZERO) {
+                            // Dust was already emptied on-chain: close directly without BurnChecked!
+                            liveEmpty += EmptyTokenAccountItem(
+                                tokenAccountAddress = dust.tokenAccountAddress,
+                                mint = dust.mint,
+                                programId = dust.programId,
+                                lamports = dust.lamports,
+                                symbol = dust.symbol,
+                                name = dust.name,
+                                imageUrl = dust.imageUrl,
+                            )
+                        } else {
+                            liveDust += dust.copy(
+                                rawAmount = st.rawAmount,
+                                decimals = st.decimals,
+                            )
+                        }
+                    } else {
+                        liveDust += dust
+                    }
+                }
+
+                if (liveEmpty.isEmpty() && liveDust.isEmpty()) {
+                    val reason = when {
+                        skippedFrozen -> "Selected token account is frozen by its issuer and cannot be burned or closed."
+                        skippedWithheld -> "Selected Token-2022 account has withheld transfer fees and cannot be closed directly."
+                        else -> "Selected token accounts are already closed or changed on-chain. Refreshing list..."
+                    }
+                    showSnackbar(reason, isError = true)
+                    scanOwnWalletCleanup(wallet)
+                    return@launch
+                }
+
                 val blockhash = rpcClient.getLatestBlockhash(rpcUrl)
                 val txBytes = SolanaRpcClient.buildBurnAndCloseAccountsTransaction(
                     feePayerBase58 = wallet,
-                    emptyAccounts = emptyBatch,
-                    dustAccounts = dustBatch,
+                    emptyAccounts = liveEmpty,
+                    dustAccounts = liveDust,
                     recentBlockhashBase58 = blockhash,
                 )
-                val totalCount = emptyBatch.size + dustBatch.size
-                Log.i("VIGIL_MWA", "Account close/burn built tx=${txBytes.size}B empty=${emptyBatch.size} dust=${dustBatch.size}")
+                val simError = rpcClient.simulateUnsignedTransaction(txBytes, rpcUrl)
+                if (simError != null) {
+                    showSnackbar(simError, isError = true)
+                    scanOwnWalletCleanup(wallet)
+                    return@launch
+                }
+                val totalCount = liveEmpty.size + liveDust.size
+                Log.i("VIGIL_MWA", "Account close/burn simulated OK tx=${txBytes.size}B empty=${liveEmpty.size} dust=${liveDust.size}")
                 val sigBytes = signAndSendWithAuthRecovery(host, txBytes)
                 val sigBase58 = Base58.encodeToString(sigBytes)
                 store.tryClaimTransferNotification(wallet, "LOCAL_TX", sigBase58)
                 lastObservedHeadSigKey = "${state.solanaCluster}:$wallet:$sigBase58"
                 HapticEngine.pulseConfirm(getApplication())
 
-                val reclaimedLamports = emptyBatch.sumOf { it.lamports } + dustBatch.sumOf { it.lamports }
+                val reclaimedLamports = liveEmpty.sumOf { it.lamports } + liveDust.sumOf { it.lamports }
                 val reclaimedSol = reclaimedLamports.toDouble() / 1_000_000_000.0
                 val formattedSol = String.format(Locale.US, "%.4f", reclaimedSol)
                 val clusterParam = if (isMainnet) "" else "?cluster=devnet"
                 val solscanUrl = "https://solscan.io/tx/$sigBase58$clusterParam"
-                val closedSymbols = (dustBatch.map { it.symbol } + emptyBatch.map { it.symbol }).distinct().take(3).joinToString(", ")
+                val closedSymbols = (liveDust.map { it.symbol } + liveEmpty.map { it.symbol }).distinct().take(3).joinToString(", ")
 
                 val activityId = "rent_${System.currentTimeMillis()}"
                 prependActivityReceipt(
                     ActivityReceipt(
                         id = activityId,
                         type = "RENT_CLAIM",
-                        title = if (isBurnTab) {
-                            "Burned & closed ${dustBatch.size} dust ${if (dustBatch.size == 1) "account" else "accounts"}"
+                        title = if (isBurnTab && liveDust.isNotEmpty()) {
+                            "Burned & closed ${liveDust.size} dust ${if (liveDust.size == 1) "account" else "accounts"}"
                         } else {
                             "Closed $totalCount empty ${if (totalCount == 1) "account" else "accounts"}"
                         },
@@ -6451,6 +6559,281 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+        }
+    }
+
+    fun openWalletFlowInspector(address: String) {
+        val clean = address.trim()
+        if (!SolanaMath.isValidBase58Address(clean)) return
+        clearSubScreens()
+        dismissAuditSheet()
+        HapticEngine.pulseTick(getApplication())
+        stopQuoteLoop()
+        _uiState.update {
+            val sameWallet = it.walletXray?.address.equals(clean, ignoreCase = true)
+            it.copy(
+                showBuySheet = false,
+                showWalletCleanupSheet = false,
+                showWalletInspectorSheet = true,
+                xrayInputAddress = clean,
+                walletXray = if (sameWallet) it.walletXray else null,
+                inspectorInitialTab = 1,
+            )
+        }
+        scanWalletXray(clean)
+        loadWalletFlowMap(address = clean, network = "mainnet", force = false)
+    }
+
+    fun consumeInspectorInitialTab() {
+        if (_uiState.value.inspectorInitialTab != 0) {
+            _uiState.update { it.copy(inspectorInitialTab = 0) }
+        }
+    }
+
+    fun openFullScreenWalletFlow(
+        address: String,
+        network: String = "mainnet",
+        title: String? = null,
+    ) {
+        val clean = address.trim()
+        if (!SolanaMath.isValidBase58Address(clean)) return
+        val net = if (network.equals("devnet", ignoreCase = true)) "devnet" else "mainnet"
+        HapticEngine.pulseTick(getApplication())
+        val target = FullScreenGraphTarget.WalletFlow(address = clean, network = net, title = title)
+        _uiState.update { s ->
+            val next = s.fullScreenGraphStack.filterNot {
+                it is FullScreenGraphTarget.WalletFlow && it.address.equals(clean, ignoreCase = true) && it.network == net
+            } + target
+            s.copy(fullScreenGraphStack = next.takeLast(6))
+        }
+        loadWalletFlowMap(address = clean, network = net, force = false)
+    }
+
+    fun openFullScreenTokenClusters(
+        mint: String,
+        symbol: String,
+        name: String,
+    ) {
+        val clean = mint.trim()
+        if (!SolanaMath.isValidBase58Address(clean)) return
+        HapticEngine.pulseTick(getApplication())
+        val target = FullScreenGraphTarget.TokenClusters(mint = clean, symbol = symbol, name = name)
+        _uiState.update { s ->
+            val next = s.fullScreenGraphStack.filterNot {
+                it is FullScreenGraphTarget.TokenClusters && it.mint.equals(clean, ignoreCase = true)
+            } + target
+            s.copy(fullScreenGraphStack = next.takeLast(6))
+        }
+        loadTokenClusterMap(mint = clean, force = false)
+    }
+
+    fun popFullScreenGraph() {
+        _uiState.update { s ->
+            if (s.fullScreenGraphStack.isEmpty()) s
+            else s.copy(fullScreenGraphStack = s.fullScreenGraphStack.dropLast(1))
+        }
+    }
+
+    /**
+     * Live Arkham-style in-place node expansion: fetches 1-hop neighbors of [nodeAddress]
+     * and merges brand-new nodes + cross-edges directly into the live graph for [rootAddress].
+     */
+    fun expandWalletFlowNode(
+        rootAddress: String,
+        nodeAddress: String,
+        network: String = "mainnet",
+    ) {
+        val cleanRoot = rootAddress.trim()
+        val cleanNode = nodeAddress.trim()
+        if (!SolanaMath.isValidBase58Address(cleanRoot) || !SolanaMath.isValidBase58Address(cleanNode)) return
+        val net = if (network.equals("devnet", ignoreCase = true)) "devnet" else "mainnet"
+        val rootKey = "$net:$cleanRoot"
+        val expandKey = "$net:$cleanNode"
+        if (expandKey in _uiState.value.expandingWalletFlowNodes) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(expandingWalletFlowNodes = it.expandingWalletFlowNodes + expandKey) }
+            runCatching {
+                apiClient.fetchWalletFlowMap(
+                    proxyBaseUrl = _uiState.value.proxyUrl,
+                    address = cleanNode,
+                    network = net,
+                    depth = 1,
+                )
+            }.onSuccess { subMap ->
+                var addedNodes = 0
+                var addedEdges = 0
+                _uiState.update { s ->
+                    val existing = s.walletFlowMaps[rootKey] ?: return@update s.copy(
+                        expandingWalletFlowNodes = s.expandingWalletFlowNodes - expandKey,
+                    )
+                    val parentHop = existing.nodes.firstOrNull { it.id == cleanNode }?.hop ?: 1
+                    val nextHop = (parentHop + 1).coerceAtMost(4)
+                    val mergedNodes = existing.nodes.toMutableList()
+                    val nodeIds = mergedNodes.map { it.id }.toHashSet()
+                    val mergedEdges = existing.edges.toMutableList()
+                    val edgeKeys = mergedEdges.map { "${it.fromId}->${it.toId}" }.toHashSet()
+
+                    val candidates = subMap.nodes
+                        .filter { it.id != cleanNode && it.id != cleanRoot && it.entityType != BubbleEntityType.DEX }
+                        .sortedByDescending { (if (it.isPrimaryFunder) 10f else 0f) + it.weight }
+                        .take(6)
+
+                    for (cand in candidates) {
+                        if (cand.id !in nodeIds && mergedNodes.size < 46) {
+                            mergedNodes += cand.copy(
+                                hop = nextHop,
+                                parentId = cleanNode,
+                                weight = cand.weight.coerceIn(0.22f, 0.65f),
+                                isPrimaryFunder = false,
+                            )
+                            nodeIds += cand.id
+                            addedNodes++
+                        }
+                    }
+
+                    for (edge in subMap.edges) {
+                        if (edge.fromId in nodeIds && edge.toId in nodeIds) {
+                            val ek = "${edge.fromId}->${edge.toId}"
+                            if (ek !in edgeKeys) {
+                                mergedEdges += edge.copy(hop = nextHop)
+                                edgeKeys += ek
+                                addedEdges++
+                            }
+                        }
+                    }
+
+                    val updated = existing.copy(
+                        nodes = mergedNodes,
+                        edges = mergedEdges,
+                        depth = maxOf(existing.depth, nextHop),
+                        hop2NodeCount = mergedNodes.count { it.hop >= 2 },
+                        fetchedAtMs = System.currentTimeMillis(),
+                    )
+                    val nextMaps = LinkedHashMap(s.walletFlowMaps).apply { put(rootKey, updated) }
+                    s.copy(
+                        walletFlowMaps = nextMaps,
+                        expandingWalletFlowNodes = s.expandingWalletFlowNodes - expandKey,
+                    )
+                }
+                when {
+                    addedNodes > 0 -> showSnackbar(
+                        "Added $addedNodes more connected ${if (addedNodes == 1) "wallet" else "wallets"}",
+                    )
+                    addedEdges > 0 -> showSnackbar(
+                        "Found $addedEdges more wallet ${if (addedEdges == 1) "connection" else "connections"}",
+                    )
+                    else -> showSnackbar("No earlier funding sources found for this wallet")
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _uiState.update { it.copy(expandingWalletFlowNodes = it.expandingWalletFlowNodes - expandKey) }
+                showSnackbar("Could not trace deeper right now", isError = true)
+            }
+        }
+    }
+
+    fun loadWalletFlowMap(
+        address: String,
+        network: String = "mainnet",
+        force: Boolean = false,
+    ) {
+        val clean = address.trim()
+        if (!SolanaMath.isValidBase58Address(clean)) return
+        val net = if (network.equals("devnet", ignoreCase = true)) "devnet" else "mainnet"
+        val key = "$net:$clean"
+        val cur = _uiState.value
+        if (!force && cur.walletFlowMaps[key] != null) return
+        if (key in cur.loadingWalletFlowKeys) return
+
+        walletFlowJob?.cancel()
+        walletFlowJob = viewModelScope.launch {
+            _uiState.update { s ->
+                s.copy(
+                    loadingWalletFlowKeys = s.loadingWalletFlowKeys + key,
+                    walletFlowErrors = s.walletFlowErrors - key,
+                )
+            }
+            runCatching {
+                apiClient.fetchWalletFlowMap(
+                    proxyBaseUrl = _uiState.value.proxyUrl,
+                    address = clean,
+                    network = net,
+                )
+            }.onSuccess { map ->
+                _uiState.update { s ->
+                    val nextMaps = LinkedHashMap(s.walletFlowMaps).apply {
+                        put(key, map)
+                        while (size > 20) {
+                            val oldest = keys.firstOrNull() ?: break
+                            remove(oldest)
+                        }
+                    }
+                    s.copy(
+                        walletFlowMaps = nextMaps,
+                        loadingWalletFlowKeys = s.loadingWalletFlowKeys - key,
+                        walletFlowErrors = s.walletFlowErrors - key,
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _uiState.update { s ->
+                    s.copy(
+                        loadingWalletFlowKeys = s.loadingWalletFlowKeys - key,
+                        walletFlowErrors = s.walletFlowErrors + (key to sanitizeUserMessage(err.message ?: "Could not load wallet flow map")),
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadTokenClusterMap(
+        mint: String,
+        force: Boolean = false,
+    ) {
+        val clean = mint.trim()
+        if (!SolanaMath.isValidBase58Address(clean)) return
+        val cur = _uiState.value
+        if (!force && cur.tokenClusterMaps[clean] != null) return
+        if (clean in cur.loadingTokenClusterMints) return
+
+        tokenClusterJob?.cancel()
+        tokenClusterJob = viewModelScope.launch {
+            _uiState.update { s ->
+                s.copy(
+                    loadingTokenClusterMints = s.loadingTokenClusterMints + clean,
+                    tokenClusterErrors = s.tokenClusterErrors - clean,
+                )
+            }
+            runCatching {
+                apiClient.fetchTokenClusterMap(
+                    proxyBaseUrl = _uiState.value.proxyUrl,
+                    tokenAddress = clean,
+                )
+            }.onSuccess { map ->
+                _uiState.update { s ->
+                    val nextMaps = LinkedHashMap(s.tokenClusterMaps).apply {
+                        put(clean, map)
+                        while (size > 16) {
+                            val oldest = keys.firstOrNull() ?: break
+                            remove(oldest)
+                        }
+                    }
+                    s.copy(
+                        tokenClusterMaps = nextMaps,
+                        loadingTokenClusterMints = s.loadingTokenClusterMints - clean,
+                        tokenClusterErrors = s.tokenClusterErrors - clean,
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _uiState.update { s ->
+                    s.copy(
+                        loadingTokenClusterMints = s.loadingTokenClusterMints - clean,
+                        tokenClusterErrors = s.tokenClusterErrors + (clean to sanitizeUserMessage(err.message ?: "Could not analyze holder clusters")),
+                    )
+                }
+            }
         }
     }
 

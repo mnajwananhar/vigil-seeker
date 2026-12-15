@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -130,37 +131,19 @@ fun VigilReceiveSheet(
     val latestRestoreNfcReader by rememberUpdatedState(onRestoreNfcReader)
 
     var activeMode by remember { mutableIntStateOf(0) } // 0 = Standard QR, 1 = Split bill
-    var selectedCurrency by remember(defaultCurrencyCode) { mutableStateOf(defaultCurrencyCode) }
+    val selectedCurrency = "USD"
     var requestTokenIsUsdc by remember { mutableStateOf(false) }
     var fiatInput by remember { mutableStateOf("") }
-    var appliedCurrency by remember(defaultCurrencyCode) { mutableStateOf(defaultCurrencyCode) }
+    val appliedCurrency = "USD"
     var appliedTokenIsUsdc by remember { mutableStateOf(false) }
     var appliedFiatInput by remember { mutableStateOf("") }
     var editingRequestAmount by remember { mutableStateOf(false) }
     var splitActiveSolanaPayUri by remember { mutableStateOf<String?>(null) }
     var requestGenerationNonce by remember { mutableIntStateOf(0) }
 
-    val solPriceUsd = state.market.solPriceUsd.takeIf { it > 0.0 } ?: 140.0
-    val solFx = state.fxRates.tokens.firstOrNull { it.symbol.equals("SOL", ignoreCase = true) }
-
-    fun resolveFiatPerUsd(codeRaw: String): Double {
-        val code = codeRaw.uppercase(Locale.US)
-        return when {
-            code == "USD" -> 1.0
-            (state.usdToFiatRates[code] ?: 0.0) > 0.0 -> state.usdToFiatRates.getValue(code)
-            else -> {
-                val solInFiat = solFx?.prices?.get(code) ?: 0.0
-                if (solInFiat > 0.0 && solPriceUsd > 0.0) solInFiat / solPriceUsd else 1.0
-            }
-        }
-    }
-
-    val draftFiatPerUsd = remember(selectedCurrency, state.usdToFiatRates, solFx, solPriceUsd) {
-        resolveFiatPerUsd(selectedCurrency)
-    }
-    val appliedFiatPerUsd = remember(appliedCurrency, state.usdToFiatRates, solFx, solPriceUsd) {
-        resolveFiatPerUsd(appliedCurrency)
-    }
+    val solPriceUsd = state.market.solPriceUsd.takeIf { it > 0.0 } ?: 0.0
+    val draftFiatPerUsd = 1.0
+    val appliedFiatPerUsd = 1.0
 
     val draftFiatVal = fiatInput.trim().replace(",", ".").toDoubleOrNull() ?: 0.0
     val draftUsdVal = if (draftFiatPerUsd > 0.0 && draftFiatVal > 0.0) draftFiatVal / draftFiatPerUsd else 0.0
@@ -168,8 +151,10 @@ fun VigilReceiveSheet(
         if (draftUsdVal <= 0.0) 0.0
         else if (requestTokenIsUsdc) {
             BigDecimal.valueOf(draftUsdVal).setScale(2, RoundingMode.HALF_UP).toDouble()
-        } else {
+        } else if (solPriceUsd > 0.0) {
             BigDecimal.valueOf(draftUsdVal / solPriceUsd).setScale(5, RoundingMode.HALF_UP).toDouble()
+        } else {
+            0.0
         }
     }
 
@@ -179,8 +164,10 @@ fun VigilReceiveSheet(
         if (totalUsdVal <= 0.0) 0.0
         else if (appliedTokenIsUsdc) {
             BigDecimal.valueOf(totalUsdVal).setScale(2, RoundingMode.HALF_UP).toDouble()
-        } else {
+        } else if (solPriceUsd > 0.0) {
             BigDecimal.valueOf(totalUsdVal / solPriceUsd).setScale(5, RoundingMode.HALF_UP).toDouble()
+        } else {
+            0.0
         }
     }
 
@@ -360,7 +347,6 @@ fun VigilReceiveSheet(
     fun appendFiatDigit(key: String) {
         val current = fiatInput
         if (key == ".") {
-            if (selectedCurrency == "IDR" || selectedCurrency == "JPY") return
             if (current.contains(".")) return
             fiatInput = if (current.isEmpty()) "0." else "$current."
             return
@@ -370,8 +356,11 @@ fun VigilReceiveSheet(
             return
         }
         val dotIdx = current.indexOf('.')
-        if (dotIdx >= 0 && current.length - dotIdx - 1 >= 2) return
-        if (current.length >= 10) return
+        if (dotIdx >= 0) {
+            if (current.length - dotIdx - 1 >= 2) return
+        } else if (current.length >= 8) {
+            return
+        }
         fiatInput = current + key
     }
 
@@ -600,7 +589,6 @@ fun VigilReceiveSheet(
                                         HapticEngine.pulseTick(ctx)
                                         if (editingRequestAmount) {
                                             appliedFiatInput = fiatInput
-                                            appliedCurrency = selectedCurrency
                                             appliedTokenIsUsdc = requestTokenIsUsdc
                                             onClearReceivedNotice()
                                         }
@@ -623,7 +611,7 @@ fun VigilReceiveSheet(
                                         text = if (fiatAmountVal > 0.0 && standardTokenAmt > 0.0) {
                                             "${PriceFormatter.formatFiatAmount(fiatAmountVal, appliedCurrency)} (${PriceFormatter.formatTokenQty(standardTokenAmt)} $unitSym)"
                                         } else {
-                                            "Set amount in fiat for SOL or USDC"
+                                            "Set amount in USD for SOL or USDC"
                                         },
                                         color = VigilPalette.InkPrimary,
                                         fontSize = 15.sp,
@@ -678,17 +666,30 @@ fun VigilReceiveSheet(
                                         }
                                     }
 
-                                    FiatCurrencyChipsRow(
-                                        selectedCurrency = selectedCurrency,
-                                        hasInput = fiatInput.isNotEmpty(),
-                                        onSelectCurrency = { cur ->
-                                            selectedCurrency = cur.code
-                                            if (cur.zeroDecimal && fiatInput.contains(".")) {
-                                                fiatInput = fiatInput.substringBefore(".")
-                                            }
-                                        },
-                                        onClear = { fiatInput = "" },
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Amount in USD (\$)",
+                                            color = VigilPalette.InkMuted,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        if (fiatInput.isNotEmpty()) {
+                                            Text(
+                                                text = "Clear",
+                                                color = VigilPalette.Volt,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { fiatInput = "" }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
 
                                     val curMeta = DisplayCurrency.fromCode(selectedCurrency)
                                     val unitSym = if (requestTokenIsUsdc) "USDC" else "SOL"
@@ -700,10 +701,12 @@ fun VigilReceiveSheet(
                                         fontSize = 36.sp,
                                     )
                                     Text(
-                                        text = if (draftTokenAmt > 0.0) {
-                                            "≈ ${PriceFormatter.formatTokenQty(draftTokenAmt)} $unitSym"
-                                        } else {
-                                            "Any amount"
+                                        text = when {
+                                            draftTokenAmt > 0.0 -> "≈ ${PriceFormatter.formatTokenQty(draftTokenAmt)} $unitSym"
+                                            draftUsdVal > 0.0 && !requestTokenIsUsdc && solPriceUsd <= 0.0 ->
+                                                "Waiting for live SOL price (switch to USDC or retry)"
+                                            draftUsdVal > 0.0 -> "Amount too small to request"
+                                            else -> "Any amount"
                                         },
                                         color = VigilPalette.InkSecondary,
                                         fontSize = 13.sp,
@@ -717,7 +720,6 @@ fun VigilReceiveSheet(
                                     Button(
                                         onClick = {
                                             appliedFiatInput = fiatInput
-                                            appliedCurrency = selectedCurrency
                                             appliedTokenIsUsdc = requestTokenIsUsdc
                                             onClearReceivedNotice()
                                             editingRequestAmount = false
@@ -749,11 +751,12 @@ fun VigilReceiveSheet(
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .vigilPressable(scaleDown = 0.97f, haptic = false) {
-                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("VIGIL payment link", standardShareLink ?: walletAddr))
+                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val hasAmountLink = standardTokenAmt > 0.0 && standardShareLink != null
+                                    cm?.setPrimaryClip(ClipData.newPlainText("VIGIL payment link", if (hasAmountLink) standardShareLink else walletAddr))
                                     HapticEngine.pulseConfirm(ctx)
                                     onCopyFeedback(
-                                        if (fiatAmountVal > 0.0) "Copied clickable payment link" else "Wallet address copied",
+                                        if (hasAmountLink) "Copied clickable payment link" else "Wallet address copied",
                                     )
                                 },
                         ) {
@@ -769,7 +772,7 @@ fun VigilReceiveSheet(
                                 )
                                 Spacer(Modifier.width(7.dp))
                                 Text(
-                                    text = if (fiatAmountVal > 0.0) "Copy link" else "Copy address",
+                                    text = if (standardTokenAmt > 0.0) "Copy link" else "Copy address",
                                     color = VigilPalette.InkPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -784,7 +787,7 @@ fun VigilReceiveSheet(
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .vigilPressable(scaleDown = 0.97f) {
-                                    val shareText = if (fiatAmountVal > 0.0 && standardShareLink != null) {
+                                    val shareText = if (standardTokenAmt > 0.0 && standardShareLink != null) {
                                         val sym = if (appliedTokenIsUsdc) "USDC" else "SOL"
                                         val fiatLabel = PriceFormatter.formatFiatAmount(fiatAmountVal, appliedCurrency)
                                         "Payment request: $fiatLabel (${PriceFormatter.formatTokenQty(standardTokenAmt)} $sym)\n\nPay on Solana:\n$standardShareLink"
@@ -950,17 +953,22 @@ private fun ReceivePaymentReceiptView(
                         fontWeight = FontWeight.Medium,
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = VigilPalette.Safe.copy(alpha = 0.14f),
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_v_check),
+                        contentDescription = null,
+                        tint = VigilPalette.Safe,
+                        modifier = Modifier.size(14.dp),
+                    )
                     Text(
                         text = "Payment received",
                         color = VigilPalette.Safe,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     )
                 }
             }
@@ -1152,63 +1160,13 @@ private fun ReceiveLedgerRow(
     }
 }
 
-@Composable
-internal fun FiatCurrencyChipsRow(
-    selectedCurrency: String,
-    hasInput: Boolean,
-    onSelectCurrency: (DisplayCurrency) -> Unit,
-    onClear: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        DisplayCurrency.entries.forEach { cur ->
-            val selected = selectedCurrency.equals(cur.code, ignoreCase = true)
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (selected) VigilPalette.Volt else VigilPalette.SurfaceMid,
-                modifier = Modifier.vigilPressable(scaleDown = 0.95f) { onSelectCurrency(cur) },
-            ) {
-                Text(
-                    text = cur.code,
-                    color = if (selected) VigilPalette.OnVolt else VigilPalette.InkSecondary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                )
-            }
-        }
-        if (hasInput) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = VigilPalette.SurfaceMid,
-                modifier = Modifier.vigilPressable(scaleDown = 0.95f) { onClear() },
-            ) {
-                Text(
-                    text = "Clear",
-                    color = VigilPalette.InkSecondary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                )
-            }
-        }
-    }
-}
-
-internal fun formatReceiveFiatInput(raw: String, currency: String): String {
+internal fun formatReceiveFiatInput(raw: String, @Suppress("UNUSED_PARAMETER") currency: String): String {
     if (raw.isEmpty()) return "0"
     val parts = raw.split(".")
     val intPart = parts.firstOrNull().orEmpty()
-    val grouped = intPart.reversed().chunked(3).joinToString(
-        separator = if (currency == "IDR" || currency == "EUR") "." else ",",
-    ).reversed()
+    val grouped = intPart.reversed().chunked(3).joinToString(separator = ",").reversed()
     return if (parts.size > 1) {
-        val decSep = if (currency == "EUR") "," else "."
-        "$grouped$decSep${parts[1]}"
+        "$grouped.${parts[1]}"
     } else {
         grouped
     }

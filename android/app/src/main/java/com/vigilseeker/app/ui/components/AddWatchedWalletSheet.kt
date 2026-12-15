@@ -194,7 +194,7 @@ fun AddWatchedWalletSheet(
                             Surface(
                                 onClick = {
                                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                    val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
                                     if (clip.isNotEmpty()) {
                                         HapticEngine.pulseTick(ctx)
                                         onClearError()

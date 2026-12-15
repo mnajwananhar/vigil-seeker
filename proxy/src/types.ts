@@ -549,3 +549,125 @@ export interface WalletWatchFeedResponse {
   fetchedAt: string;
   attribution: string;
 }
+
+export type BubbleEntityType =
+  | "TARGET"
+  | "WALLET"
+  | "CEX"
+  | "DEX"
+  | "LP_POOL"
+  | "VAULT"
+  | "BRIDGE"
+  | "BURN"
+  | "PROGRAM";
+
+export type FlowDirectionKind = "TARGET" | "SOURCE" | "DESTINATION" | "BIDIRECTIONAL";
+
+export interface WalletFlowNode {
+  id: string;
+  address: string;
+  label: string;
+  entityType: BubbleEntityType;
+  direction: FlowDirectionKind;
+  hop: number; // 0 = Target, 1 = Direct, 2 = 2nd-hop upstream/downstream
+  parentId: string | null;
+  inflowUsd: number;
+  outflowUsd: number;
+  inflowSol: number;
+  outflowSol: number;
+  txCount: number;
+  weight: number;
+  isPrimaryFunder: boolean;
+  isCircular: boolean;
+  lastTxMs: number;
+  sampleSignature: string | null;
+  canTrace: boolean;
+}
+
+export interface WalletFlowEdge {
+  fromId: string;
+  toId: string;
+  direction: "INFLOW" | "OUTFLOW" | "BIDIRECTIONAL";
+  hop: number;
+  weight: number;
+  usdValue: number;
+  solAmount: number;
+  txCount: number;
+  primarySymbol: string;
+  sampleSignature: string | null;
+}
+
+export interface WalletFlowMapResponse {
+  address: string;
+  network: "mainnet" | "devnet";
+  depth: number;
+  hop2NodeCount: number;
+  headline: string;
+  fundingSourceAddress: string | null;
+  fundingSourceLabel: string | null;
+  totalInflowUsd: number;
+  totalOutflowUsd: number;
+  netFlowUsd: number;
+  circularWalletCount: number;
+  filteredDustCount: number;
+  txAnalyzed: number;
+  nodes: WalletFlowNode[];
+  edges: WalletFlowEdge[];
+  fetchedAt: string;
+  attribution: string;
+}
+
+export type HolderLinkKind = "SAME_TX_BUNDLE" | "DIRECT_TRANSFER" | "SHARED_FUNDER";
+
+export interface TokenClusterNode {
+  id: string;
+  rank: number;
+  address: string;
+  tokenAccountAddress: string | null;
+  label: string;
+  entityType: BubbleEntityType;
+  percentage: number;
+  valueUsd: number;
+  weight: number;
+  clusterId: number | null;
+  clusterLabel: string | null;
+  funderAddress: string | null;
+  funderLabel: string | null;
+  excludedFromRisk: boolean;
+}
+
+export interface TokenClusterEdge {
+  fromId: string;
+  toId: string;
+  kind: HolderLinkKind;
+  evidence: string;
+  sharedFunderAddress: string | null;
+  sampleSignature: string | null;
+}
+
+export interface TokenHolderClusterSummary {
+  clusterId: number;
+  label: string;
+  walletCount: number;
+  combinedPct: number;
+  combinedUsd: number;
+  primaryReason: string;
+  sharedFunderAddress: string | null;
+}
+
+export interface TokenClusterMapResponse {
+  tokenAddress: string;
+  clusterRiskLevel: RiskLevel;
+  verdictHeadline: string;
+  topHoldersSupplyPct: number;
+  walletHoldersAnalyzed: number;
+  linkedClusterCount: number;
+  largestClusterPct: number;
+  largestClusterWallets: number;
+  totalLinkedSupplyPct: number;
+  nodes: TokenClusterNode[];
+  edges: TokenClusterEdge[];
+  clusters: TokenHolderClusterSummary[];
+  fetchedAt: string;
+  attribution: string;
+}

@@ -1,6 +1,7 @@
 package com.vigilseeker.app.ui.screens
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,9 +15,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -48,6 +51,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -157,36 +161,64 @@ fun NewsScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(VigilRadius.full),
-                    color = if (state.walletAddress != null) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
-                    modifier = Modifier
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(VigilRadius.full))
-                        .clickable { onOpenVaultTab() },
-                ) {
+                if (state.walletAddress != null) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenVaultTab() }
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_nav_wallet),
                             contentDescription = "Wallet",
-                            tint = if (state.walletAddress != null) VigilPalette.Volt else VigilPalette.InkSecondary,
-                            modifier = Modifier.size(15.dp),
+                            tint = VigilPalette.Volt,
+                            modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = state.walletSkrDomain
-                                ?: state.walletAddress?.let { PriceFormatter.shortAddress(it, 4, 4) }
-                                ?: "Connect",
-                            color = if (state.walletAddress != null) VigilPalette.Volt else VigilPalette.InkPrimary,
+                                ?: PriceFormatter.shortAddress(state.walletAddress, 4, 4),
+                            color = VigilPalette.InkPrimary,
+                            fontFamily = VigilFonts.Mono,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 132.dp),
                         )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = VigilPalette.SurfaceLow,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenVaultTab() },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_nav_wallet),
+                                contentDescription = "Wallet",
+                                tint = VigilPalette.InkSecondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "Connect",
+                                color = VigilPalette.InkPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = onOpenSettings) {
