@@ -371,6 +371,7 @@ fun VigilEmptyStateCard(
                 VigilPrimaryButton(
                     text = primaryActionLabel,
                     onClick = onPrimaryAction,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             if (linkActionLabel != null && onLinkAction != null) {

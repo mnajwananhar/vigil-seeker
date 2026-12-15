@@ -1219,30 +1219,32 @@ private fun SwipeableExitPlanCard(
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = true,
         backgroundContent = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(VigilPalette.DangerSurface)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(VigilPalette.DangerSurface)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_trash),
-                        contentDescription = "Delete exit plan",
-                        tint = VigilPalette.Danger,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Delete",
-                        color = VigilPalette.Danger,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_trash),
+                            contentDescription = "Delete exit plan",
+                            tint = VigilPalette.Danger,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Delete",
+                            color = VigilPalette.Danger,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
         },
@@ -1514,29 +1516,31 @@ private fun SwipeableAlertLedgerRow(
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = true,
         backgroundContent = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(VigilPalette.DangerSurface)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(VigilPalette.DangerSurface)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_trash),
-                        contentDescription = "Delete",
-                        tint = VigilPalette.Danger,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Delete",
-                        color = VigilPalette.Danger,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_trash),
+                            contentDescription = "Delete",
+                            tint = VigilPalette.Danger,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Delete",
+                            color = VigilPalette.Danger,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         },
