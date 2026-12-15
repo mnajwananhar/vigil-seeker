@@ -13,7 +13,7 @@ android {
         applicationId = "com.vigilseeker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
+        versionCode = 28
         versionName = "1.0.0"
 
         ndk {
@@ -97,7 +97,6 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.mlkit.barcode.scanning)
     implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation(files("libs/sherpa-onnx-universal.aar"))
     implementation(libs.multimult)
     implementation(libs.okhttp)
     implementation("com.solanamobile:mobile-wallet-adapter-clientlib:2.1.1")

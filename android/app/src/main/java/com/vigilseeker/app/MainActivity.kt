@@ -67,7 +67,6 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.solanamobile.seekerconnect.compose.SeekerConnectDialogs
-import com.vigilseeker.app.assist.VigilVoiceWakeService
 import com.vigilseeker.app.data.AppSecurityStore
 import com.vigilseeker.app.data.PinSetupMode
 import com.vigilseeker.app.data.SolanaRpcClient
@@ -145,7 +144,6 @@ class MainActivity : FragmentActivity() {
         }
 
         handleIncomingIntent(intent)
-        VigilVoiceWakeService.syncWithPreference(this)
 
         setContent {
             VigilTheme {
@@ -1321,7 +1319,6 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
-        VigilVoiceWakeService.syncWithPreference(this)
     }
 
     private fun consumeHandledIntent(intent: Intent) {

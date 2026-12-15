@@ -479,23 +479,26 @@ class DeepAuditRegressionTest {
     }
 
     @Test
-    fun offlineWakeWordModelAssetsAndBpeKeywordsAreValid() {
-        val kwsDir = File(appMainDir(), "assets/kws")
-        listOf("encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt", "bpe.model", "keywords.txt").forEach { name ->
-            val f = File(kwsDir, name)
-            assertTrue("Missing offline KWS asset: $name", f.isFile && f.length() > 0L)
-        }
-        val validTokens = File(kwsDir, "tokens.txt").readLines(Charsets.UTF_8)
-            .mapNotNull { line -> line.trim().split(Regex("\\s+")).firstOrNull()?.takeIf { it.isNotEmpty() } }
-            .toSet()
-        val kwLines = File(kwsDir, "keywords.txt").readLines(Charsets.UTF_8).filter { it.isNotBlank() }
-        assertTrue("Expected at least 4 VIGIL wake variants", kwLines.size >= 4)
-        for (line in kwLines) {
-            val tokens = line.split(Regex("\\s+")).filter { it.isNotBlank() && !it.startsWith(":") && !it.startsWith("#") && !it.startsWith("@") }
-            assertTrue("Keyword line has no BPE tokens: $line", tokens.isNotEmpty())
-            for (tok in tokens) {
-                assertTrue("Unknown BPE token '$tok' in keywords.txt line: $line", tok in validTokens)
-            }
-        }
+    fun holdPowerScreenScannerRanksQrAndCaOverBarePumpFunAndManifestIsPlayProtectClean() {
+        // Bare pump.fun homepage MUST NEVER hijack real CA or QR on screen!
+        val rankedWithQr = com.vigilseeker.app.assist.AssistScreenScanner.combineAndRankScreenTargets(
+            qrPayloads = listOf("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"),
+            screenTexts = listOf("https://pump.fun", "https://pump.fun/board", "https://dexscreener.com/"),
+        )
+        assertEquals(listOf("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"), rankedWithQr)
+
+        // Specific pump.fun/coin/<CA> URL extracts the embedded 32-byte CA cleanly
+        val fromPumpCoin = com.vigilseeker.app.assist.AssistScreenScanner.extractTargetsFromStrings(
+            listOf("check https://pump.fun/coin/JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN right now"),
+        )
+        assertEquals(listOf("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"), fromPumpCoin)
+
+        // Manifest stays 100% free of Play Protect high-risk sideload permissions
+        val manifest = File(appMainDir(), "AndroidManifest.xml").readText()
+        assertFalse(manifest.contains("BIND_ACCESSIBILITY_SERVICE"))
+        assertFalse(manifest.contains("RECORD_AUDIO"))
+        assertFalse(manifest.contains("FOREGROUND_SERVICE_MEDIA_PROJECTION"))
+        assertFalse(manifest.contains("READ_SMS"))
+        assertFalse(manifest.contains("RECEIVE_SMS"))
     }
 }

@@ -44,7 +44,6 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.vigilseeker.app.assist.AssistScreenScanner
 import com.vigilseeker.app.assist.VigilFullScreenScanView
-import com.vigilseeker.app.assist.VigilMediaScreenScanner
 import com.vigilseeker.app.assist.VigilVoiceInteractionService
 import com.vigilseeker.app.assist.VoiceCommandIntent
 import androidx.compose.ui.viewinterop.AndroidView
@@ -511,8 +510,7 @@ class QuickAuditActivity : ComponentActivity() {
             .orEmpty()
         val imageUri = extractSharedImageUri(incoming)
         val explicit = extractSharedText(incoming).ifBlank { candidates.firstOrNull().orEmpty() }
-        val autoClip = incoming?.getBooleanExtra(EXTRA_AUTO_READ_CLIPBOARD, false) == true ||
-            (incoming?.action == Intent.ACTION_ASSIST && explicit.isBlank() && imageUri == null)
+        val autoClip = incoming?.getBooleanExtra(EXTRA_AUTO_READ_CLIPBOARD, false) == true
 
         val showSweep = incoming?.getBooleanExtra(EXTRA_SHOW_SCAN_SWEEP, false) == true
 
@@ -927,57 +925,6 @@ private fun QuickAuditOverlayScreen(
                         }
                     }
 
-                    // Live Voice Listening Banner (active whenever user taps Mic)
-                    if (isVoiceListening) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = VigilPalette.VoltContainer,
-                            border = BorderStroke(0.9.dp, VigilPalette.Volt.copy(alpha = 0.65f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_v_mic),
-                                        contentDescription = null,
-                                        tint = VigilPalette.Volt,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = voiceTranscript.ifBlank { "Listening... say \"cek BONK\" or \"audit JUP\"" },
-                                        color = VigilPalette.InkPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Text(
-                                    text = "Stop",
-                                    color = VigilPalette.Volt,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onToggleVoice() }
-                                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
-                    }
-
                     val data = audit
                     val inspectedLink = linkReport
                     when {
@@ -1181,10 +1128,10 @@ private fun QuickAuditOverlayScreen(
                                     }
                                 }
                             }
-                            if (isAssistMode && !VigilMediaScreenScanner.isReady.value && !VigilVoiceInteractionService.isServiceReady()) {
+                            if (isAssistMode && !VigilVoiceInteractionService.isServiceReady()) {
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    text = "Turn on Say \"VIGIL\" hands-free in Settings for automatic screen scan",
+                                    text = "Set VIGIL as Digital Assistant to freeze & scan on Power hold",
                                     color = VigilPalette.Volt,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -1283,23 +1230,6 @@ private fun OverlayHeaderRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (onToggleVoice != null) {
-                Surface(
-                    onClick = onToggleVoice,
-                    shape = CircleShape,
-                    color = if (isVoiceListening) VigilPalette.Volt else VigilPalette.SurfaceMid,
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_v_mic),
-                            contentDescription = "Voice command",
-                            tint = if (isVoiceListening) VigilPalette.OnVolt else VigilPalette.Volt,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
             Surface(
                 onClick = onDismiss,
                 shape = CircleShape,

@@ -2,10 +2,12 @@ package com.vigilseeker.app.assist
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -15,29 +17,35 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Full-screen Gemini-style scanning overlay rendered directly inside VigilVoiceInteractionSession
- * the instant the user says "VIGIL" (or holds Power / swipes corner) over any app.
+ * Full-screen Google-Assistant / Circle-to-Search style frozen screen scanner rendered directly
+ * inside VigilVoiceInteractionSession when the user holds Power for 2 seconds over ANY app.
  *
  * Draws:
- * 1. Vivid multi-layer Vermilion-Amber glowing perimeter aura hugging all 4 screen edges
- * 2. Smooth translucent light-wave scanner beam sweeping top-to-bottom across the full display
- * 3. Floating Obsidian status pill ("VIGIL scanning screen...") at bottom safe area
+ * 1. The exact frozen screenshot Bitmap of the screen (so chats/feeds/videos visibly freeze while scanning)
+ * 2. Subtle obsidian focus scrim so the scan beam and border pop clearly
+ * 3. Vivid multi-layer Vermilion-Amber glowing perimeter aura hugging all 4 edges
+ * 4. Smooth translucent light-wave scanner beam sweeping top-to-bottom across the frozen display
+ * 5. Floating Obsidian status pill with 4-corner reticle ("Scanning screen...")
  */
 class VigilFullScreenScanView(context: Context) : View(context) {
 
     private var sweepFraction = 0f
     private var pulsePhase = 0f
-    private var statusText = "VIGIL scanning screen..."
+    private var statusText = "Scanning screen..."
+    @Volatile
+    private var frozenBitmap: Bitmap? = null
 
     private val density = resources.displayMetrics.density
     private val rect = RectF()
     private val pillRect = RectF()
+    private val dstRect = Rect()
 
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val washPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val beamPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val beamCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(220, 255, 198, 128)
-        strokeWidth = 2.6f * density
+        color = Color.argb(230, 255, 204, 136)
+        strokeWidth = 2.8f * density
     }
     private val outerAuraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -52,11 +60,11 @@ class VigilFullScreenScanView(context: Context) : View(context) {
         strokeWidth = 3.2f * density
     }
     private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(235, 16, 14, 13)
+        color = Color.argb(238, 16, 14, 13)
         style = Paint.Style.FILL
     }
     private val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(190, 255, 106, 43)
+        color = Color.argb(200, 255, 106, 43)
         style = Paint.Style.STROKE
         strokeWidth = 1.4f * density
     }
@@ -75,6 +83,23 @@ class VigilFullScreenScanView(context: Context) : View(context) {
     }
 
     private var animator: ValueAnimator? = null
+
+    fun setFrozenScreenshot(bitmap: Bitmap?) {
+        val prev = frozenBitmap
+        frozenBitmap = bitmap
+        if (prev != null && prev !== bitmap && !prev.isRecycled) {
+            runCatching { prev.recycle() }
+        }
+        invalidate()
+    }
+
+    fun clearFrozenScreenshot() {
+        val prev = frozenBitmap
+        frozenBitmap = null
+        if (prev != null && !prev.isRecycled) {
+            runCatching { prev.recycle() }
+        }
+    }
 
     fun setStatusLabel(label: String) {
         statusText = label
@@ -110,6 +135,7 @@ class VigilFullScreenScanView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         stopScanAnimation()
+        clearFrozenScreenshot()
         super.onDetachedFromWindow()
     }
 
@@ -122,8 +148,15 @@ class VigilFullScreenScanView(context: Context) : View(context) {
         val pulse = 0.72f + 0.28f * ((sin(pulsePhase.toDouble()).toFloat() + 1f) * 0.5f)
         val corner = 30f * density
 
-        // Subtle obsidian warm atmospheric tint so foreground app stays clearly visible underneath
-        washPaint.color = Color.argb((42 * pulse).toInt(), 20, 12, 8)
+        // 0. Draw frozen screenshot full-bleed so the screen visually freezes like Google Assistant
+        val frozen = frozenBitmap
+        if (frozen != null && !frozen.isRecycled) {
+            dstRect.set(0, 0, width, height)
+            canvas.drawBitmap(frozen, null, dstRect, bitmapPaint)
+        }
+
+        // Subtle warm obsidian focus tint so foreground app remains legible while frozen
+        washPaint.color = Color.argb((48 * pulse).toInt(), 18, 11, 8)
         canvas.drawRect(0f, 0f, w, h, washPaint)
 
         // 1. Full-screen top-to-bottom glowing scanner wave
@@ -137,9 +170,9 @@ class VigilFullScreenScanView(context: Context) : View(context) {
             beamY + 18f * density,
             intArrayOf(
                 Color.argb(0, 255, 106, 43),
-                Color.argb((48 * pulse).toInt(), 255, 106, 43),
-                Color.argb((125 * pulse).toInt(), 255, 152, 56),
-                Color.argb((28 * pulse).toInt(), 255, 106, 43),
+                Color.argb((52 * pulse).toInt(), 255, 106, 43),
+                Color.argb((132 * pulse).toInt(), 255, 152, 56),
+                Color.argb((30 * pulse).toInt(), 255, 106, 43),
                 Color.argb(0, 255, 106, 43),
             ),
             floatArrayOf(0f, 0.55f, 0.88f, 0.96f, 1f),
@@ -165,12 +198,12 @@ class VigilFullScreenScanView(context: Context) : View(context) {
         )
 
         outerAuraPaint.shader = edgeGradient
-        outerAuraPaint.alpha = (80 * pulse).toInt()
+        outerAuraPaint.alpha = (84 * pulse).toInt()
         rect.set(6f * density, 6f * density, w - 6f * density, h - 6f * density)
         canvas.drawRoundRect(rect, corner, corner, outerAuraPaint)
 
         midAuraPaint.shader = edgeGradient
-        midAuraPaint.alpha = (150 * pulse).toInt()
+        midAuraPaint.alpha = (155 * pulse).toInt()
         rect.set(3f * density, 3f * density, w - 3f * density, h - 3f * density)
         canvas.drawRoundRect(rect, corner, corner, midAuraPaint)
 
@@ -180,7 +213,7 @@ class VigilFullScreenScanView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, corner, corner, innerRimPaint)
 
         // 3. Bottom floating scanning status pill
-        val pillW = (textPaint.measureText(statusText) + 54f * density).coerceAtMost(w - 48f * density)
+        val pillW = (textPaint.measureText(statusText) + 56f * density).coerceAtMost(w - 48f * density)
         val pillH = 44f * density
         val pillLeft = (w - pillW) * 0.5f
         val pillBottom = h - 76f * density
@@ -190,22 +223,18 @@ class VigilFullScreenScanView(context: Context) : View(context) {
         canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, pillBgPaint)
         canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, pillBorderPaint)
 
-        // Crisp 4-corner scanner reticle inside left of pill (bespoke VIGIL motif, zero generic dot)
+        // Crisp 4-corner scanner reticle inside left of pill
         val cx = pillLeft + 21f * density
         val cy = pillTop + pillH * 0.5f
         val r = 6.2f * density
         val leg = 3.2f * density
         reticlePaint.alpha = (185 + 70 * pulse).toInt()
-        // Top-left corner
         canvas.drawLine(cx - r, cy - r + leg, cx - r, cy - r, reticlePaint)
         canvas.drawLine(cx - r, cy - r, cx - r + leg, cy - r, reticlePaint)
-        // Top-right corner
         canvas.drawLine(cx + r - leg, cy - r, cx + r, cy - r, reticlePaint)
         canvas.drawLine(cx + r, cy - r, cx + r, cy - r + leg, reticlePaint)
-        // Bottom-left corner
         canvas.drawLine(cx - r, cy + r - leg, cx - r, cy + r, reticlePaint)
         canvas.drawLine(cx - r, cy + r, cx - r + leg, cy + r, reticlePaint)
-        // Bottom-right corner
         canvas.drawLine(cx + r - leg, cy + r, cx + r, cy + r, reticlePaint)
         canvas.drawLine(cx + r, cy + r, cx + r, cy + r - leg, reticlePaint)
 

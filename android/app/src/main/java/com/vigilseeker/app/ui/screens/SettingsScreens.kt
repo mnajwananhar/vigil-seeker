@@ -1,33 +1,21 @@
 package com.vigilseeker.app.ui.screens
 
-import android.Manifest
-import android.app.Activity
 import android.app.StatusBarManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.drawable.Icon as AndroidIcon
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.vigilseeker.app.assist.VigilMediaScreenScanner
 import com.vigilseeker.app.assist.VigilQuickTileService
-import com.vigilseeker.app.assist.VigilVoiceInteractionService
-import com.vigilseeker.app.assist.VigilVoiceWakeService
-import com.vigilseeker.app.data.GuardAlertStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -1313,57 +1301,13 @@ fun WidgetAlertsSettingsScreen(
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isDefaultAssistant by remember { mutableStateOf(isVigilDefaultAssistant(ctx)) }
-    val hasScreenCapture by VigilMediaScreenScanner.isReady.collectAsState()
-    val voiceWakeListening by VigilVoiceWakeService.isListening.collectAsState()
-    var voiceWakePref by remember { mutableStateOf(GuardAlertStore(ctx).loadVoiceWakeEnabled()) }
-    val voiceWakeActive = voiceWakeListening || voiceWakePref
-
-    val screenCaptureLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { res ->
-        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
-            voiceWakePref = true
-            VigilVoiceWakeService.start(ctx, res.resultCode, res.data)
-            Toast.makeText(ctx, "Say \"VIGIL\" over any app to scan the screen", Toast.LENGTH_SHORT).show()
-        } else {
-            // Still allow voice wake + clipboard fallback if screen share was cancelled
-            voiceWakePref = true
-            VigilVoiceWakeService.start(ctx)
-            Toast.makeText(ctx, "Voice wake active (grant screen scan anytime for zero-copy OCR)", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    fun launchScreenCaptureConsent() {
-        val mpm = ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-        if (mpm != null) {
-            runCatching { screenCaptureLauncher.launch(mpm.createScreenCaptureIntent()) }.onFailure {
-                voiceWakePref = true
-                VigilVoiceWakeService.start(ctx)
-            }
-        } else {
-            voiceWakePref = true
-            VigilVoiceWakeService.start(ctx)
-        }
-    }
-
-    val voiceWakePermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { grants ->
-        val micGranted = grants[Manifest.permission.RECORD_AUDIO] == true ||
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (micGranted) {
-            launchScreenCaptureConsent()
-        } else {
-            voiceWakePref = false
-            Toast.makeText(ctx, "Microphone permission is required for hands-free \"VIGIL\"", Toast.LENGTH_LONG).show()
-        }
-    }
+    var hasScreenData by remember { mutableStateOf(isAssistScreenDataEnabled(ctx)) }
 
     DisposableEffect(lifecycleOwner, ctx) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 isDefaultAssistant = isVigilDefaultAssistant(ctx)
-                voiceWakePref = GuardAlertStore(ctx).loadVoiceWakeEnabled()
+                hasScreenData = isAssistScreenDataEnabled(ctx)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1381,78 +1325,31 @@ fun WidgetAlertsSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             VigilSubScreenHeader(
-                title = "Voice & Screen Radar",
-                subtitle = "Hands-free wake word, screen scan, Quick Tile, and widget",
+                title = "Screen Scan & Widget",
+                subtitle = "Hold Power to scan, control panel shortcut, widget, and alerts",
                 onBack = onBack,
             )
 
-            SettingsSectionLabel("Hands-Free Voice & Screen Radar")
+            SettingsSectionLabel("Hold Power to Scan")
             SettingsGroupCard {
-                SettingsSwitchRow(
-                    iconRes = R.drawable.ic_v_mic,
-                    iconTint = if (voiceWakeActive) VigilPalette.Safe else VigilPalette.Volt,
-                    title = "Say \"VIGIL\" hands-free",
-                    subtitle = if (voiceWakeActive) {
-                        "Listening offline on-device for \"VIGIL\" over WhatsApp, Telegram, X, and all apps"
-                    } else {
-                        "Say \"VIGIL\" over any app to glow and scan the whole screen automatically"
-                    },
-                    checked = voiceWakeActive,
-                    onCheckedChange = { enable ->
-                        if (enable) {
-                            val needed = buildList {
-                                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                                    add(Manifest.permission.RECORD_AUDIO)
-                                }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    add(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            }
-                            if (needed.isEmpty()) {
-                                launchScreenCaptureConsent()
-                            } else {
-                                voiceWakePermLauncher.launch(needed.toTypedArray())
-                            }
-                        } else {
-                            voiceWakePref = false
-                            VigilVoiceWakeService.stop(ctx)
-                        }
-                    },
-                )
-                SettingsHairline()
-                SettingsNavRow(
-                    iconRes = R.drawable.ic_v_overlay,
-                    iconTint = if (hasScreenCapture) VigilPalette.Safe else VigilPalette.Volt,
-                    title = "Live Screen Scan (OCR & QR)",
-                    subtitle = if (hasScreenCapture) {
-                        "Active: saying \"VIGIL\" reads chat CAs, memes, links, and QRs over any app"
-                    } else {
-                        "Grant 1-tap screen scan consent so saying \"VIGIL\" reads WA, Telegram, and X automatically"
-                    },
-                    badgeText = if (hasScreenCapture) "Active" else "Enable",
-                    onClick = {
-                        val hasMic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
-                            PackageManager.PERMISSION_GRANTED
-                        if (!hasMic) {
-                            voiceWakePermLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                        } else {
-                            launchScreenCaptureConsent()
-                        }
-                    },
-                )
-                SettingsHairline()
+                val assistBadge = when {
+                    isDefaultAssistant && hasScreenData -> "Active"
+                    isDefaultAssistant -> "Enable screen"
+                    else -> "Setup"
+                }
                 SettingsNavRow(
                     iconRes = R.drawable.ic_v_shield_check,
-                    iconTint = if (isDefaultAssistant) VigilPalette.Safe else VigilPalette.InkPrimary,
-                    title = "Digital Assistant (Hold Power)",
-                    subtitle = if (isDefaultAssistant) {
-                        "Holding Power 2s or swiping bottom corner also triggers VIGIL scan"
-                    } else {
-                        "Optional: replace Power-hold shortcut with VIGIL, or keep your current assistant"
+                    iconTint = if (isDefaultAssistant && hasScreenData) VigilPalette.Safe else VigilPalette.Volt,
+                    title = "Hold Power 2s (Digital Assistant)",
+                    subtitle = when {
+                        isDefaultAssistant && hasScreenData ->
+                            "Hold Power 2s over any app to freeze screen and auto-scan QR, CA, address, or link"
+                        isDefaultAssistant ->
+                            "Turn on Use screen and app data inside Digital Assistant settings so VIGIL can read QRs and CAs"
+                        else ->
+                            "Select VIGIL as Digital Assistant to freeze screen and scan QR, CA, address, or link in 1 gesture"
                     },
-                    badgeText = if (isDefaultAssistant) "Active" else "Optional",
+                    badgeText = assistBadge,
                     onClick = {
                         val assistIntent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
                         runCatching { ctx.startActivity(assistIntent) }.onFailure {
@@ -1463,9 +1360,9 @@ fun WidgetAlertsSettingsScreen(
                 SettingsHairline()
                 SettingsNavRow(
                     iconRes = R.drawable.ic_action_scan,
-                    iconTint = VigilPalette.Volt,
-                    title = "Add Quick Settings tile",
-                    subtitle = "Pull down Quick Settings and tap VIGIL Scan over any chat or browser",
+                    iconTint = VigilPalette.InkPrimary,
+                    title = "Control panel shortcut (Optional)",
+                    subtitle = "Adds a VIGIL Scan button to your swipe-down panel (next to Wi-Fi) to audit copied text",
                     badgeText = "Add tile",
                     onClick = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1478,8 +1375,8 @@ fun WidgetAlertsSettingsScreen(
                                     ctx.mainExecutor,
                                 ) { resultCode ->
                                     val msg = when (resultCode) {
-                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "VIGIL Scan added to Quick Settings"
-                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "VIGIL Scan is already in Quick Settings"
+                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "VIGIL Scan added to your swipe-down control panel"
+                                        StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "VIGIL Scan is already in your control panel"
                                         else -> null
                                     }
                                     if (msg != null) {
@@ -1490,7 +1387,7 @@ fun WidgetAlertsSettingsScreen(
                         } else {
                             Toast.makeText(
                                 ctx,
-                                "Pull down Quick Settings and tap Edit to add VIGIL Scan",
+                                "Swipe down from top twice, tap Edit, and drag VIGIL Scan into your shortcuts",
                                 Toast.LENGTH_LONG,
                             ).show()
                         }
@@ -2023,4 +1920,14 @@ private fun isVigilDefaultAssistant(ctx: Context): Boolean {
     }.getOrNull().orEmpty()
     return assist.contains(ctx.packageName, ignoreCase = true) ||
         voice.contains(ctx.packageName, ignoreCase = true)
+}
+
+private fun isAssistScreenDataEnabled(ctx: Context): Boolean {
+    val structOn = runCatching {
+        Settings.Secure.getInt(ctx.contentResolver, "assist_structure_enabled", 1)
+    }.getOrDefault(1) == 1
+    val shotOn = runCatching {
+        Settings.Secure.getInt(ctx.contentResolver, "assist_screenshot_enabled", 1)
+    }.getOrDefault(1) == 1
+    return structOn || shotOn
 }

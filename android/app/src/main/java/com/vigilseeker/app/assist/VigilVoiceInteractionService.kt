@@ -15,13 +15,20 @@ import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import android.util.Log
 import android.view.View
+import android.view.WindowManager
 import androidx.annotation.RequiresApi
+import androidx.core.view.WindowCompat
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import com.vigilseeker.app.QuickAuditActivity
 import com.vigilseeker.app.util.SolanaInputParser
 import java.lang.ref.WeakReference
@@ -29,17 +36,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Android OS Digital Assistant service for VIGIL.
- * Triggered EITHER by:
- * 1. Hands-free offline wake word "VIGIL" / "Hey VIGIL" (via VigilVoiceWakeService -> triggerFullScreenScan)
- * 2. Holding Power 2s / swiping bottom corner over ANY app (WhatsApp, Telegram, X, Discord, Chrome, Messages)
+ * Native Hold-Power 2s Digital Assistant for VIGIL (Google Assistant / Circle-to-Search style).
  *
- * Renders an immediate full-screen glowing scanner sweep over the foreground app while scanning
- * 3 layers simultaneously:
- * - Layer 1: Android AssistStructure view hierarchy text across all visible windows
- * - Layer 2: ML Kit on-device OCR on the live screen screenshot (reads wrapped CAs, images, memes, WebViews)
- * - Layer 3: ML Kit QR barcode scanner on the live screen screenshot (reads Solana Pay & wallet QRs)
- * Then floats the live VIGIL safety audit card directly over the current app with zero copying or highlighting.
+ * When the user holds the Power button for 2 seconds (or swipes up from the bottom corner) over ANY
+ * app (WhatsApp, Telegram, X, Discord, Chrome, Gallery, Messages):
+ * 1. Freezes the live screen bitmap directly behind VIGIL's glowing Vermilion-Amber scanning wave
+ * 2. Waits for BOTH AssistStructure (live UI text) AND Screenshot (ML Kit QR + ZXing QR + ML Kit OCR)
+ * 3. Strictly ranks every detected signal: QR > Solana Pay > 32-byte Token CA/Wallet > .skr > specific URL
+ *    (ignoring bare launchpad homepages like https://pump.fun and NEVER hijacking stale clipboard text!)
+ * 4. Launches the floating VIGIL safety audit card directly over the current app.
  */
 class VigilVoiceInteractionService : VoiceInteractionService() {
 
@@ -52,20 +57,10 @@ class VigilVoiceInteractionService : VoiceInteractionService() {
 
         fun isServiceReady(): Boolean = activeServiceRef?.get() != null
 
-        /**
-         * Requests Android OS to launch VIGIL's full-screen Assist session with BOTH AssistStructure
-         * text AND live Screenshot Bitmap over whatever app is currently on screen.
-         * Falls back to QuickAuditActivity auto-clipboard if VIGIL isn't yet the active Digital Assistant.
-         */
         fun triggerFullScreenScan(
             context: Context,
             triggerSource: String = "manual",
         ): Boolean {
-            // Primary Play-Protect-safe path: on-demand MediaProjection single-frame OCR + QR scan
-            if (VigilMediaScreenScanner.scanActiveScreenAndFloatAudit(context, triggerSource)) {
-                return true
-            }
-
             val svc = activeServiceRef?.get()
             if (svc != null) {
                 val args = Bundle().apply {
@@ -82,14 +77,12 @@ class VigilVoiceInteractionService : VoiceInteractionService() {
                 }.getOrDefault(false)
             }
 
-            // Fallback when neither Screen Reader nor Digital Assistant is enabled yet
-            Log.w(TAG, "No active screen reader/assistant; launching QuickAuditActivity clipboard fallback")
             val fallbackIntent = Intent(context, QuickAuditActivity::class.java).apply {
-                action = QuickAuditActivity.ACTION_VIGIL_TILE
+                action = QuickAuditActivity.ACTION_VIGIL_ASSIST
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(QuickAuditActivity.EXTRA_ASSIST_MODE, true)
                 putExtra(QuickAuditActivity.EXTRA_SHOW_SCAN_SWEEP, true)
-                putExtra(QuickAuditActivity.EXTRA_AUTO_READ_CLIPBOARD, true)
+                putExtra(QuickAuditActivity.EXTRA_AUTO_READ_CLIPBOARD, false)
             }
             runCatching { context.startActivity(fallbackIntent) }
             return false
@@ -99,11 +92,8 @@ class VigilVoiceInteractionService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
         activeServiceRef = WeakReference(this)
-        // Ensure VIGIL itself never disables assist structure or screenshot delivery
         runCatching { setDisabledShowContext(0) }
         Log.i(TAG, "VigilVoiceInteractionService READY (disabledShowContext=0)")
-        // Resume hands-free wake service if user enabled it
-        VigilVoiceWakeService.syncWithPreference(this)
     }
 
     override fun onShutdown() {
@@ -125,8 +115,8 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
 
     companion object {
         private const val TAG = "VigilAssist"
-        private const val MIN_SCAN_SWEEP_MS = 650L
-        private const val MAX_SCAN_TIMEOUT_MS = 2800L
+        private const val MIN_SCAN_SWEEP_MS = 680L
+        private const val MAX_SCAN_TIMEOUT_MS = 2600L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -134,41 +124,41 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
     private var sessionStartedAtMs = 0L
     private var assistDone = false
     private var screenshotDone = false
-    private val foundTargets = LinkedHashSet<String>()
+    private val qrPayloads = LinkedHashSet<String>()
+    private val rawScreenTexts = ArrayList<String>(64)
     private var pendingLaunchRunnable: Runnable? = null
     private var timeoutRunnable: Runnable? = null
     private var scanView: VigilFullScreenScanView? = null
 
     override fun onCreateContentView(): View {
+        // Make session window edge-to-edge so frozen screenshot aligns pixel-for-pixel with display
+        runCatching {
+            window?.window?.let { win ->
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+                win.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            }
+        }
         return VigilFullScreenScanView(context).also { scanView = it }
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        val triggerSource = args?.getString(VigilVoiceInteractionService.EXTRA_TRIGGER_SOURCE) ?: "system_assist"
+        val triggerSource = args?.getString(VigilVoiceInteractionService.EXTRA_TRIGGER_SOURCE) ?: "hold_power"
         Log.i(TAG, "onShow source=$triggerSource showFlags=0x${showFlags.toString(16)}")
 
         clearTimers()
         launched.set(false)
         sessionStartedAtMs = SystemClock.elapsedRealtime()
-        // Always wait for BOTH onHandleAssist AND onHandleScreenshot (OCR + QR) up to MAX_SCAN_TIMEOUT_MS.
-        // Note: onShow()'s showFlags contains SHOW_SOURCE_* (not SHOW_WITH_ASSIST / SHOW_WITH_SCREENSHOT).
         assistDone = false
         screenshotDone = false
-        synchronized(foundTargets) { foundTargets.clear() }
+        synchronized(qrPayloads) { qrPayloads.clear() }
+        synchronized(rawScreenTexts) { rawScreenTexts.clear() }
 
-        scanView?.setStatusLabel("VIGIL scanning screen...")
+        scanView?.clearFrozenScreenshot()
+        scanView?.setStatusLabel("Scanning screen...")
         scanView?.startScanAnimation()
 
-        // If MediaProjection Screen Radar is active, capture & OCR immediately!
-        if (VigilMediaScreenScanner.isReady.value &&
-            VigilMediaScreenScanner.scanActiveScreenAndFloatAudit(context, "assistant_hold")
-        ) {
-            runCatching { hide() }
-            return
-        }
-
-        // Hard safety timeout so overlay never stalls if an app sets FLAG_SECURE or OS disables context
+        // Hard safety timeout so overlay never hangs even on FLAG_SECURE screens
         val hardTimeout = Runnable { dispatchToQuickAuditNow() }
         timeoutRunnable = hardTimeout
         mainHandler.postDelayed(hardTimeout, MAX_SCAN_TIMEOUT_MS)
@@ -200,37 +190,24 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
         windowIndex: Int,
         windowCount: Int,
     ) {
-        val rawExtras = mutableListOf<String>()
-        content?.webUri?.toString()?.takeIf { it.isNotBlank() }?.let { rawExtras += it }
-        content?.clipData?.let { clip ->
-            for (i in 0 until clip.itemCount) {
-                clip.getItemAt(i)?.coerceToText(context)?.toString()?.takeIf { it.isNotBlank() }?.let { rawExtras += it }
-            }
-        }
+        val texts = ArrayList<String>(48)
+        content?.webUri?.toString()?.takeIf { it.isNotBlank() }?.let { texts += it }
+        texts.addAll(
+            runCatching { AssistScreenScanner.extractRawStringsFromStructure(structure) }.getOrDefault(emptyList()),
+        )
 
-        val fromStructure = runCatching {
-            AssistScreenScanner.extractTargetsFromStructure(structure)
-        }.getOrDefault(emptyList())
-        val fromExtras = runCatching {
-            if (rawExtras.isEmpty()) emptyList() else AssistScreenScanner.extractTargetsFromStrings(rawExtras)
-        }.getOrDefault(emptyList())
-
-        val combined = LinkedHashSet<String>().apply {
-            addAll(fromStructure)
-            addAll(fromExtras)
+        if (texts.isNotEmpty()) {
+            synchronized(rawScreenTexts) { rawScreenTexts.addAll(texts) }
         }
         Log.d(
             TAG,
-            "onHandleAssist win=$windowIndex/$windowCount structureNull=${structure == null} windows=${structure?.windowNodeCount ?: 0} extracted=${combined.size}",
+            "onHandleAssist win=$windowIndex/$windowCount structureNull=${structure == null} rawTexts=${texts.size}",
         )
 
-        if (combined.isNotEmpty()) {
-            synchronized(foundTargets) { foundTargets.addAll(combined) }
-            mainHandler.post { scanView?.setStatusLabel("Found on screen, auditing...") }
-        }
         if (windowCount <= 1 || windowIndex >= windowCount - 1) {
             assistDone = true
         }
+        // NEVER abort early before onHandleScreenshot (QR + OCR) finishes — prevents stale URLs from beating QR/CA!
         checkReadyToDispatch()
     }
 
@@ -244,42 +221,59 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
             return
         }
 
-        Log.i(TAG, "onHandleScreenshot bitmap=${screenshot.width}x${screenshot.height} config=${screenshot.config}")
-        // Convert HARDWARE bitmap to ARGB_8888 so ML Kit QR + OCR never throw on Android 10-16
-        val copiedSoft = runCatching {
-            if (screenshot.config == Bitmap.Config.HARDWARE) {
-                screenshot.copy(Bitmap.Config.ARGB_8888, false)
-            } else {
-                null
-            }
+        Log.i(TAG, "onHandleScreenshot freezing ${screenshot.width}x${screenshot.height} config=${screenshot.config}")
+        // Copy to software ARGB_8888 so we can BOTH freeze it visually on Canvas AND run ML Kit OCR + QR safely
+        val softForScan = runCatching {
+            screenshot.copy(Bitmap.Config.ARGB_8888, false)
         }.getOrNull()
-        val scanBitmap = copiedSoft ?: screenshot
+        val softForFreeze = runCatching {
+            softForScan?.copy(Bitmap.Config.ARGB_8888, false)
+        }.getOrNull()
 
+        if (softForFreeze != null) {
+            mainHandler.post {
+                scanView?.setFrozenScreenshot(softForFreeze)
+                scanView?.setStatusLabel("Scanning QR, CA & links...")
+            }
+        }
+
+        val scanBitmap = softForScan ?: screenshot
         val remainingTasks = AtomicInteger(2)
         fun onSubtaskDone() {
             if (remainingTasks.decrementAndGet() == 0) {
-                runCatching { copiedSoft?.recycle() }
+                runCatching { softForScan?.recycle() }
                 screenshotDone = true
                 checkReadyToDispatch()
             }
         }
 
-        // Layer 2: On-screen QR code scan
+        // Layer 1: On-screen QR code scan (ML Kit + ZXing fallback for dense Solana Pay QRs)
         val qrScanner = BarcodeScanning.getClient(
             BarcodeScannerOptions.Builder()
                 .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
                 .build(),
         )
         runCatching {
-            val qrImage = InputImage.fromBitmap(scanBitmap, 0)
-            qrScanner.process(qrImage)
+            qrScanner.process(InputImage.fromBitmap(scanBitmap, 0))
                 .addOnSuccessListener { barcodes ->
-                    val qrRaw = barcodes.firstNotNullOfOrNull { bc ->
-                        bc.rawValue?.trim()?.takeIf { s -> s.isNotEmpty() && SolanaInputParser.parse(s) != null }
+                    var foundQr = false
+                    for (bc in barcodes) {
+                        val raw = bc.rawValue?.trim().orEmpty()
+                        if (raw.isNotEmpty() && SolanaInputParser.parse(raw) != null) {
+                            synchronized(qrPayloads) { qrPayloads.add(raw) }
+                            foundQr = true
+                        }
                     }
-                    if (!qrRaw.isNullOrBlank()) {
-                        Log.i(TAG, "Screenshot QR decoded target!")
-                        synchronized(foundTargets) { foundTargets.add(qrRaw) }
+                    if (!foundQr) {
+                        decodeQrWithZxing(scanBitmap)?.let { raw ->
+                            if (SolanaInputParser.parse(raw) != null) {
+                                synchronized(qrPayloads) { qrPayloads.add(raw) }
+                                foundQr = true
+                            }
+                        }
+                    }
+                    if (foundQr) {
+                        Log.i(TAG, "Frozen screenshot decoded QR target!")
                         mainHandler.post { scanView?.setStatusLabel("QR detected, auditing...") }
                     }
                 }
@@ -292,28 +286,23 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
             onSubtaskDone()
         }
 
-        // Layer 3: On-screen ML Kit Text Recognition (OCR) - reads wrapped CAs, screenshots, memes, WebViews!
+        // Layer 2: On-screen ML Kit Text Recognition (OCR) — reads wrapped 44-char CAs, wallet addresses, images, chats
         val textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         runCatching {
-            val ocrImage = InputImage.fromBitmap(scanBitmap, 0)
-            textRecognizer.process(ocrImage)
+            textRecognizer.process(InputImage.fromBitmap(scanBitmap, 0))
                 .addOnSuccessListener { visionText ->
-                    val ocrLines = ArrayList<String>(32)
-                    if (visionText.text.isNotBlank()) {
-                        ocrLines += visionText.text
-                    }
+                    val ocrLines = ArrayList<String>(48)
+                    if (visionText.text.isNotBlank()) ocrLines += visionText.text
                     for (block in visionText.textBlocks) {
                         if (block.text.isNotBlank()) ocrLines += block.text
                         for (line in block.lines) {
                             if (line.text.isNotBlank()) ocrLines += line.text
                         }
                     }
-                    val extracted = AssistScreenScanner.extractTargetsFromStrings(ocrLines)
-                    Log.i(TAG, "Screenshot OCR blocks=${visionText.textBlocks.size} extracted=${extracted.size}")
-                    if (extracted.isNotEmpty()) {
-                        synchronized(foundTargets) { foundTargets.addAll(extracted) }
-                        mainHandler.post { scanView?.setStatusLabel("Found on screen, auditing...") }
+                    if (ocrLines.isNotEmpty()) {
+                        synchronized(rawScreenTexts) { rawScreenTexts.addAll(ocrLines) }
                     }
+                    Log.i(TAG, "Frozen screenshot OCR blocks=${visionText.textBlocks.size} lines=${ocrLines.size}")
                 }
                 .addOnCompleteListener {
                     runCatching { textRecognizer.close() }
@@ -325,11 +314,33 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
         }
     }
 
+    private fun decodeQrWithZxing(bitmap: Bitmap): String? {
+        return runCatching {
+            val maxDim = 960
+            val w = bitmap.width
+            val h = bitmap.height
+            val scale = if (w > maxDim || h > maxDim) maxDim.toFloat() / maxOf(w, h) else 1f
+            val scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(bitmap, (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), true)
+            } else {
+                bitmap
+            }
+            try {
+                val pixels = IntArray(scaled.width * scaled.height)
+                scaled.getPixels(pixels, 0, scaled.width, 0, 0, scaled.width, scaled.height)
+                val source = RGBLuminanceSource(scaled.width, scaled.height, pixels)
+                val binary = BinaryBitmap(HybridBinarizer(source))
+                val hints = mapOf(DecodeHintType.TRY_HARDER to true)
+                QRCodeReader().decode(binary, hints)?.text?.trim()?.takeIf { it.isNotEmpty() }
+            } finally {
+                if (scaled !== bitmap) runCatching { scaled.recycle() }
+            }
+        }.getOrNull()
+    }
+
     private fun checkReadyToDispatch() {
-        val hasTarget = synchronized(foundTargets) { foundTargets.isNotEmpty() }
-        // Fast path: as soon as ANY layer (AssistStructure, OCR, or QR) found a target, finish sweep & open!
-        // Empty path: wait until BOTH AssistStructure AND Screenshot (OCR+QR) have completed!
-        if (hasTarget || (assistDone && screenshotDone)) {
+        // Wait for BOTH AssistStructure AND Screenshot (QR + OCR) so priority ranking is 100% accurate
+        if (assistDone && screenshotDone) {
             scheduleDispatchToQuickAudit()
         }
     }
@@ -350,17 +361,28 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
     private fun dispatchToQuickAuditNow() {
         if (!launched.compareAndSet(false, true)) return
         clearTimers()
-        mainHandler.post { scanView?.stopScanAnimation() }
 
-        val candidates = synchronized(foundTargets) { ArrayList(foundTargets.take(6)) }
-        Log.i(TAG, "dispatchToQuickAudit count=${candidates.size} fallbackClipboard=${candidates.isEmpty()}")
+        val qrs = synchronized(qrPayloads) { ArrayList(qrPayloads) }
+        val texts = synchronized(rawScreenTexts) { ArrayList(rawScreenTexts) }
+        val ranked = AssistScreenScanner.combineAndRankScreenTargets(
+            qrPayloads = qrs,
+            screenTexts = texts,
+            maxTargets = 6,
+        )
+        Log.i(TAG, "dispatchToQuickAudit qrs=${qrs.size} rawTexts=${texts.size} ranked=${ranked.size} top=${ranked.firstOrNull()?.take(24)}")
+
+        mainHandler.post {
+            scanView?.stopScanAnimation()
+            scanView?.clearFrozenScreenshot()
+        }
+
+        // CRITICAL: EXTRA_AUTO_READ_CLIPBOARD = false so Hold Power NEVER hijacks screen scan with stale clipboard!
         val intent = Intent(context, QuickAuditActivity::class.java).apply {
             action = QuickAuditActivity.ACTION_VIGIL_ASSIST
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(QuickAuditActivity.EXTRA_ASSIST_MODE, true)
-            putStringArrayListExtra(QuickAuditActivity.EXTRA_ASSIST_CANDIDATES, candidates)
-            // If nothing Solana-related was visible on screen, check clipboard automatically on focus
-            putExtra(QuickAuditActivity.EXTRA_AUTO_READ_CLIPBOARD, candidates.isEmpty())
+            putStringArrayListExtra(QuickAuditActivity.EXTRA_ASSIST_CANDIDATES, ArrayList(ranked))
+            putExtra(QuickAuditActivity.EXTRA_AUTO_READ_CLIPBOARD, false)
         }
         runCatching { startAssistantActivity(intent) }.onFailure {
             runCatching { context.startActivity(intent) }
@@ -378,6 +400,7 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
     override fun onHide() {
         clearTimers()
         scanView?.stopScanAnimation()
+        scanView?.clearFrozenScreenshot()
         super.onHide()
     }
 }

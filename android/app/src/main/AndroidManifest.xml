@@ -8,20 +8,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.NFC" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
-    <uses-feature android:name="android.hardware.microphone" android:required="false" />
-
-    <queries>
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
-        </intent>
-    </queries>
 
     <application
         android:allowBackup="false"
@@ -140,12 +129,7 @@
             </intent-filter>
         </service>
 
-        <service
-            android:name=".assist.VigilVoiceWakeService"
-            android:exported="false"
-            android:foregroundServiceType="microphone|mediaProjection" />
-
-        <!-- Android 14+ Quick Settings Tile: Scan screen or clipboard in 1 tap -->
+        <!-- Android 14+ Quick Settings Tile: Scan copied text/CA in 1 tap -->
         <service
             android:name=".assist.VigilQuickTileService"
             android:exported="true"

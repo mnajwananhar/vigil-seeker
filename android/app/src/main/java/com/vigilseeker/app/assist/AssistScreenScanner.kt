@@ -4,6 +4,7 @@ import android.app.assist.AssistStructure
 import com.vigilseeker.app.util.ParsedSolanaTarget
 import com.vigilseeker.app.util.SolanaInputParser
 import com.vigilseeker.app.util.SolanaMath
+import java.math.BigInteger
 import java.util.Locale
 
 sealed class VoiceCommandIntent {
@@ -15,14 +16,20 @@ sealed class VoiceCommandIntent {
 }
 
 /**
- * Pure-Kotlin screen & voice intelligence parser used by VIGIL's system-wide Android Digital Assistant
+ * Pure-Kotlin screen intelligence parser used by VIGIL's Hold-Power Digital Assistant
  * (`VigilVoiceInteractionService`) and `QuickAuditActivity`:
- * - Walks Android's live `AssistStructure` from ANY foreground app (WhatsApp, Telegram, X, Discord, Chrome,
- *   Messages, Notes) to extract visible Solana contract addresses, wallets, `.skr` domains, Solana Pay URIs,
- *   and dApp / Blink / phishing URLs with ZERO manual text highlighting or copying required.
- * - Parses English & Indonesian voice commands ("cek bonk", "audit jup", "beli wif", "scan clipboard").
+ * - Walks Android's live `AssistStructure` and ML Kit OCR text lines from ANY foreground app
+ *   (WhatsApp, Telegram, X, Discord, Chrome, Messages, Gallery) without manual text selection or copying.
+ * - Strictly prioritizes real on-screen signals:
+ *   1. Decoded on-screen QR codes (Solana Pay, token CA, wallet, dApp link)
+ *   2. Solana Pay URIs
+ *   3. Verified 32-byte Ed25519 Solana Contract Addresses & Wallets (including 2-line wrapped CAs & token URLs)
+ *   4. `.skr` Seeker domains
+ *   5. Specific external dApp / Blink / phishing URLs (never bare generic launchpad/social homepages)
  */
 object AssistScreenScanner {
+
+    private const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
     private val BASE58_CANDIDATE_RE =
         Regex("(?<![1-9A-HJ-NP-Za-km-z])([1-9A-HJ-NP-Za-km-z]{32,44})(?![1-9A-HJ-NP-Za-km-z])")
@@ -30,8 +37,10 @@ object AssistScreenScanner {
         Regex("\\b([a-zA-Z0-9][a-zA-Z0-9_-]{0,31}\\.skr)\\b", RegexOption.IGNORE_CASE)
     private val URL_RE =
         Regex("(https?://[^\\s<>\"'\\)]+|solana-action:[^\\s<>\"']+|solana:[^\\s<>\"']+)", RegexOption.IGNORE_CASE)
+    private val WRAPPED_BASE58_LINEBREAK_RE =
+        Regex("([1-9A-HJ-NP-Za-km-z]{8,40})\\s*[\\r\\n]+\\s*([1-9A-HJ-NP-Za-km-z]{4,36})")
 
-    // Domains belonging to generic social/OS chrome that shouldn't crowd out real crypto links
+    // Generic OS / social chrome domains that should never crowd out real crypto targets
     private val GENERIC_CHROME_HOSTS = setOf(
         "google.com",
         "www.google.com",
@@ -54,7 +63,32 @@ object AssistScreenScanner {
         "vigil.dejanmna.my.id",
     )
 
-    // Instant zero-latency map for top Solana voice queries
+    // Launchpad / explorer root domains that are meaningless when bare (no token CA path/query)
+    private val BARE_EXPLORER_OR_LAUNCHPAD_HOSTS = setOf(
+        "pump.fun",
+        "www.pump.fun",
+        "dexscreener.com",
+        "www.dexscreener.com",
+        "birdeye.so",
+        "www.birdeye.so",
+        "solscan.io",
+        "www.solscan.io",
+        "explorer.solana.com",
+        "jup.ag",
+        "www.jup.ag",
+        "raydium.io",
+        "www.raydium.io",
+        "gmgn.ai",
+        "www.gmgn.ai",
+        "axiom.trade",
+        "photon-sol.tinyastro.io",
+        "phantom.app",
+        "solflare.com",
+        "coingecko.com",
+        "www.coingecko.com",
+    )
+
+    // Instant zero-latency map for top Solana tokens
     private val CANONICAL_VOICE_MINTS = mapOf(
         "sol" to ("So11111111111111111111111111111111111111112" to "SOL"),
         "solana" to ("So11111111111111111111111111111111111111112" to "SOL"),
@@ -91,7 +125,7 @@ object AssistScreenScanner {
         RegexOption.IGNORE_CASE,
     )
 
-    fun extractTargetsFromStructure(structure: AssistStructure?, maxTargets: Int = 6): List<String> {
+    fun extractRawStringsFromStructure(structure: AssistStructure?): List<String> {
         if (structure == null) return emptyList()
         val texts = ArrayList<String>(64)
         val visited = intArrayOf(0)
@@ -101,6 +135,11 @@ object AssistScreenScanner {
             collectViewNodeTexts(root, texts, visited, maxNodes)
             if (visited[0] >= maxNodes) break
         }
+        return texts
+    }
+
+    fun extractTargetsFromStructure(structure: AssistStructure?, maxTargets: Int = 6): List<String> {
+        val texts = extractRawStringsFromStructure(structure)
         return extractTargetsFromStrings(texts, maxTargets = maxTargets)
     }
 
@@ -113,14 +152,12 @@ object AssistScreenScanner {
         if (visited[0] >= maxNodes) return
         visited[0]++
 
-        // Skip invisible off-screen clutter where possible
         if (node.visibility == android.view.View.GONE) return
 
+        // Intentionally do NOT manufacture synthetic "https://<webDomain>" strings from node.webDomain:
+        // stale/hidden WebView domains (e.g. pump.fun) otherwise crowd out real visible CAs & QRs!
         node.text?.toString()?.trim()?.takeIf { it.length >= 4 }?.let { out += it }
         node.contentDescription?.toString()?.trim()?.takeIf { it.length >= 4 }?.let { out += it }
-        node.webDomain?.trim()?.takeIf { it.contains('.') }?.let { dom ->
-            out += "https://$dom"
-        }
 
         val count = node.childCount
         for (i in 0 until count) {
@@ -130,16 +167,47 @@ object AssistScreenScanner {
         }
     }
 
-    private val WRAPPED_BASE58_LINEBREAK_RE =
-        Regex("([1-9A-HJ-NP-Za-km-z]{8,40})\\s*[\\r\\n]+\\s*([1-9A-HJ-NP-Za-km-z]{4,36})")
-
     /**
-     * Pure-Kotlin prioritized extraction from raw UI text strings (AssistStructure or OCR):
-     * Priority 1: Solana Pay URIs & explicit Solana URLs with embedded mints
-     * Priority 2: Valid 32-44 char Base58 Solana addresses / CAs (including line-wrapped chat/OCR CAs)
-     * Priority 3: `.skr` domains
-     * Priority 4: External dApp / Blink / phishing URLs (excluding generic Google/Telegram/WA chrome)
+     * Combines decoded on-screen QR payloads and all screen text strings (from AssistStructure +
+     * ML Kit OCR) into a strictly prioritized deduplicated target list:
+     * 1. Decoded on-screen QR codes (unwrapped to embedded CA if token URL, or raw Solana Pay / CA / URL)
+     * 2. Solana Pay URIs
+     * 3. Verified 32-byte Ed25519 Solana addresses / CAs (standalone, 2-line wrapped, or embedded in token URLs)
+     * 4. `.skr` Seeker domains
+     * 5. Specific external dApp / Blink / phishing URLs (excluding generic social chrome & bare root homepages)
      */
+    fun combineAndRankScreenTargets(
+        qrPayloads: Iterable<String>,
+        screenTexts: Iterable<String>,
+        maxTargets: Int = 6,
+    ): List<String> {
+        val qrOrdered = LinkedHashSet<String>()
+        for (rawQr in qrPayloads) {
+            val clean = rawQr.trim()
+            if (clean.isEmpty()) continue
+            val parsed = SolanaInputParser.parse(clean) ?: continue
+            when (parsed) {
+                is ParsedSolanaTarget.SolanaPayUri -> qrOrdered += parsed.rawUri
+                is ParsedSolanaTarget.Address -> if (isStrictSolanaPubkey(parsed.base58)) qrOrdered += parsed.base58
+                is ParsedSolanaTarget.SkrDomain -> qrOrdered += parsed.domain.lowercase(Locale.US)
+                is ParsedSolanaTarget.WebOrBlinkUrl -> {
+                    val embeddedCa = extractEmbeddedBase58FromUrl(parsed.url)
+                    if (embeddedCa != null) {
+                        qrOrdered += embeddedCa
+                    } else {
+                        qrOrdered += parsed.url
+                    }
+                }
+            }
+        }
+
+        val textRanked = extractTargetsFromStrings(screenTexts, maxTargets = maxTargets)
+        val merged = LinkedHashSet<String>()
+        merged.addAll(qrOrdered)
+        merged.addAll(textRanked)
+        return merged.take(maxTargets)
+    }
+
     fun extractTargetsFromStrings(texts: Iterable<String>, maxTargets: Int = 6): List<String> {
         val payUris = LinkedHashSet<String>()
         val addresses = LinkedHashSet<String>()
@@ -160,7 +228,6 @@ object AssistScreenScanner {
                 t
             }
             expandedTexts += normalized
-            // Also stitch adjacent OCR/chat lines where a 44-char CA wrapped onto the next line
             if (i + 1 < rawList.size) {
                 val tail = t.substringAfterLast(' ').trim()
                 val head = rawList[i + 1].substringBefore(' ').trim()
@@ -172,7 +239,6 @@ object AssistScreenScanner {
         }
 
         for (text in expandedTexts) {
-
             // 1. Check URLs / Solana schemes inside text
             for (m in URL_RE.findAll(text)) {
                 val url = m.groupValues[1].trimEnd('.', ',', ';', ')', ']', '>', '"', '\'')
@@ -181,7 +247,10 @@ object AssistScreenScanner {
                     is ParsedSolanaTarget.SolanaPayUri -> payUris += parsed.rawUri
                     is ParsedSolanaTarget.Address -> if (isStrictSolanaPubkey(parsed.base58)) addresses += parsed.base58
                     is ParsedSolanaTarget.WebOrBlinkUrl -> {
-                        if (parsed.isBlink || !isGenericChromeHost(parsed.url)) {
+                        val embeddedCa = extractEmbeddedBase58FromUrl(parsed.url)
+                        if (embeddedCa != null) {
+                            addresses += embeddedCa
+                        } else if (parsed.isBlink || (!isGenericChromeHost(parsed.url) && !isBareGenericHomepage(parsed.url))) {
                             externalUrls += parsed.url
                         }
                     }
@@ -215,31 +284,51 @@ object AssistScreenScanner {
         return ordered.take(maxTargets)
     }
 
-    private const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    private fun extractEmbeddedBase58FromUrl(url: String): String? {
+        for (m in BASE58_CANDIDATE_RE.findAll(url)) {
+            val cand = m.groupValues[1]
+            if (isStrictSolanaPubkey(cand)) return cand
+        }
+        return null
+    }
 
     private fun isStrictSolanaPubkey(input: String): Boolean {
         if (!SolanaMath.isValidBase58Address(input)) return false
-        var value = java.math.BigInteger.ZERO
-        val base = java.math.BigInteger.valueOf(58L)
+        var value = BigInteger.ZERO
+        val base = BigInteger.valueOf(58L)
         for (ch in input) {
             val digit = BASE58_ALPHABET.indexOf(ch)
             if (digit < 0) return false
-            value = value.multiply(base).add(java.math.BigInteger.valueOf(digit.toLong()))
+            value = value.multiply(base).add(BigInteger.valueOf(digit.toLong()))
         }
         val raw = value.toByteArray()
         val stripped = if (raw.isNotEmpty() && raw[0] == 0.toByte()) raw.copyOfRange(1, raw.size) else raw
         val leadingZeros = input.takeWhile { it == '1' }.length
-        val decodedLen = leadingZeros + if (value == java.math.BigInteger.ZERO) 0 else stripped.size
+        val decodedLen = leadingZeros + if (value == BigInteger.ZERO) 0 else stripped.size
         return decodedLen == 32
     }
 
     private fun isGenericChromeHost(url: String): Boolean {
-        val host = runCatching {
+        val host = extractHost(url)
+        if (host.isBlank()) return true
+        return host in GENERIC_CHROME_HOSTS || GENERIC_CHROME_HOSTS.any { host.endsWith(".$it") }
+    }
+
+    private fun isBareGenericHomepage(url: String): Boolean {
+        val host = extractHost(url)
+        if (host !in BARE_EXPLORER_OR_LAUNCHPAD_HOSTS) return false
+        val afterScheme = url.substringAfter("://", "")
+        val pathAndQuery = afterScheme.substringAfter('/', "").trim('/')
+        // Ignore bare homepages like https://pump.fun or https://pump.fun/board with no token CA
+        return pathAndQuery.isEmpty() || pathAndQuery.equals("board", ignoreCase = true) ||
+            pathAndQuery.equals("home", ignoreCase = true)
+    }
+
+    private fun extractHost(url: String): String {
+        return runCatching {
             val afterScheme = url.substringAfter("://", "")
             afterScheme.substringBefore('/').substringBefore('?').substringBefore(':').lowercase(Locale.US)
         }.getOrDefault("")
-        if (host.isBlank()) return true
-        return host in GENERIC_CHROME_HOSTS || GENERIC_CHROME_HOSTS.any { host.endsWith(".$it") }
     }
 
     fun parseVoiceCommand(rawTranscript: String): VoiceCommandIntent? {
@@ -256,7 +345,6 @@ object AssistScreenScanner {
             return VoiceCommandIntent.ScanClipboard
         }
 
-        // If user somehow spoke/dictated a .skr domain or exact Base58 address
         val directParsed = SolanaInputParser.parse(clean)
         when (directParsed) {
             is ParsedSolanaTarget.Address -> return VoiceCommandIntent.AuditMint(directParsed.base58, directParsed.base58.take(6))
@@ -267,7 +355,6 @@ object AssistScreenScanner {
         val wantsBuy = lower.startsWith("beli ") || lower.startsWith("buy ") || lower.startsWith("swap ") ||
             lower.contains(" beli ") || lower.contains(" buy ")
 
-        // Strip polite / command prefixes repeatedly
         var stripped = clean
         repeat(3) {
             val next = VOICE_FILLER_PREFIX_RE.replaceFirst(stripped, "").trim()
@@ -281,7 +368,6 @@ object AssistScreenScanner {
         CANONICAL_VOICE_MINTS[lookupKey]?.let { (mint, sym) ->
             return VoiceCommandIntent.AuditMint(mint = mint, label = sym, autoBuy = wantsBuy)
         }
-        // Check first word if user said e.g. "bonk aman ga" or "jupiter safe"
         val firstWord = lookupKey.substringBefore(' ')
         CANONICAL_VOICE_MINTS[firstWord]?.let { (mint, sym) ->
             return VoiceCommandIntent.AuditMint(mint = mint, label = sym, autoBuy = wantsBuy)
