@@ -557,13 +557,14 @@ fun WatchedWalletDetailScreen(
                             modifier = Modifier
                                 .matchParentSize()
                                 .background(
-                                    Brush.linearGradient(
+                                    Brush.radialGradient(
                                         colors = listOf(
-                                            Color(0x00FF6A2B),
-                                            Color(0x12FF6A2B),
+                                            Color(0x22FF6A2B),
+                                            Color(0x08FF6A2B),
+                                            Color.Transparent,
                                         ),
-                                        start = Offset(0f, 320f),
-                                        end = Offset(920f, 0f),
+                                        center = Offset(860f, 40f),
+                                        radius = 640f,
                                     ),
                                 ),
                         )

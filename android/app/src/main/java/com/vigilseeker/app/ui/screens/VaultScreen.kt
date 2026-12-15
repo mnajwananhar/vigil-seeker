@@ -1522,13 +1522,14 @@ private fun ConnectedSeekerPassHero(
                     modifier = Modifier
                         .matchParentSize()
                         .background(
-                            Brush.linearGradient(
+                            Brush.radialGradient(
                                 colors = listOf(
-                                    Color(0x00FF6A2B),
-                                    Color(0x14FF6A2B),
+                                    Color(0x29FF6A2B),
+                                    Color(0x0AFF6A2B),
+                                    Color.Transparent,
                                 ),
-                                start = Offset(0f, 360f),
-                                end = Offset(980f, 0f),
+                                center = Offset(920f, 60f),
+                                radius = 720f,
                             ),
                         ),
                 )

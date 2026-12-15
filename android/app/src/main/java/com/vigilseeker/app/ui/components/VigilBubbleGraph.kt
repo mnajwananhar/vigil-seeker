@@ -1738,8 +1738,14 @@ private fun DrawScope.drawSpatialDotGrid(
     viewCy: Float,
     gridSpacingPx: Float,
 ) {
-    // Pure matte obsidian canvas (zero un-dithered radial banding rings)
-    drawRect(color = Color(0xFF0B0A09))
+    // Rich dark Warm Carbon vignette backdrop
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0xFF171310), Color(0xFF0E0C0B), Color(0xFF090807)),
+            center = Offset(viewCx, viewCy),
+            radius = maxOf(size.width, size.height) * 0.78f,
+        ),
+    )
 
     val step = (gridSpacingPx * scale).coerceIn(20f, 96f)
     val ox = ((viewCx + panOffset.x) % step + step) % step

@@ -1,9 +1,6 @@
 package com.vigilseeker.app.ui.components
 
 import android.content.Intent
-import android.graphics.LinearGradient as AndroidLinearGradient
-import android.graphics.Paint as AndroidPaint
-import android.graphics.Shader as AndroidShader
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -64,10 +61,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -100,53 +94,67 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Hardware-dithered Warm Matte Carbon atmospheric backdrop.
- * Uses a single Skia DITHER_FLAG top-crown vertical wash into pure matte obsidian (#0B0A09)
- * with zero low-alpha radial circles so OLED, IPS, and Vulkan GPU displays never exhibit
- * concentric yellow/orange 8-bit color banding rings.
+ * MoonPay-inspired atmospheric Warm Matte Carbon + Signal Vermilion ambient backdrop.
+ * Blends a soft warm Signal Vermilion radial crown wash into deep espresso-carbon ground
+ * so the app feels rich and dimensional instead of flat black, while preserving WCAG AAA ink contrast.
  */
 @Composable
 fun VigilCanvasBackdrop(
     modifier: Modifier = Modifier,
     accentColor: Color = VigilPalette.Volt,
 ) {
-    val topColor = remember(accentColor) {
-        // Blend a whisper (4%) of the screen's semantic accent into CanvasWarmTop without hue-shifting into orange bands
-        Color(
-            red = (VigilPalette.CanvasWarmTop.red * 0.96f + accentColor.red * 0.04f).coerceIn(0f, 1f),
-            green = (VigilPalette.CanvasWarmTop.green * 0.96f + accentColor.green * 0.04f).coerceIn(0f, 1f),
-            blue = (VigilPalette.CanvasWarmTop.blue * 0.96f + accentColor.blue * 0.04f).coerceIn(0f, 1f),
-            alpha = 1f,
-        )
-    }
-    val ditherPaint = remember {
-        AndroidPaint(AndroidPaint.DITHER_FLAG).apply {
-            isDither = true
-            isAntiAlias = false
-        }
-    }
-    Canvas(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(VigilPalette.Canvas),
-    ) {
-        if (size.width <= 0f || size.height <= 0f) return@Canvas
-        val washHeight = (size.height * 0.36f).coerceAtLeast(1f)
-        ditherPaint.shader = AndroidLinearGradient(
-            0f,
-            0f,
-            0f,
-            washHeight,
-            intArrayOf(
-                topColor.toArgb(),
-                VigilPalette.CanvasWarmMid.toArgb(),
-                VigilPalette.Canvas.toArgb(),
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.00f to VigilPalette.CanvasWarmTop,
+                        0.26f to VigilPalette.CanvasWarmMid,
+                        0.58f to Color(0xFF0E0B0A),
+                        1.00f to VigilPalette.Canvas,
+                    ),
+                ),
             ),
-            floatArrayOf(0f, 0.45f, 1f),
-            AndroidShader.TileMode.CLAMP,
-        )
-        drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(0f, 0f, size.width, washHeight, ditherPaint)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // Primary top-right/crown Signal Vermilion ambient bloom
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to accentColor.copy(alpha = 0.28f),
+                        0.38f to accentColor.copy(alpha = 0.13f),
+                        0.72f to accentColor.copy(alpha = 0.04f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.64f, -size.height * 0.04f),
+                    radius = size.width * 1.08f,
+                ),
+            )
+            // Soft warm left-upper counterbalance haze
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to accentColor.copy(alpha = 0.11f),
+                        0.55f to accentColor.copy(alpha = 0.03f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.08f, size.height * 0.24f),
+                    radius = size.width * 0.78f,
+                ),
+            )
+            // Subtle lower-right ember whisper so deep scrolled views never turn dead black
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to accentColor.copy(alpha = 0.08f),
+                        0.60f to accentColor.copy(alpha = 0.02f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.90f, size.height * 0.84f),
+                    radius = size.width * 0.75f,
+                ),
+            )
         }
     }
 }
