@@ -6,7 +6,7 @@ On desktop, Solana traders have browser extensions to catch fake sites and bad t
 
 VIGIL fixes that at the Android OS level.
 
-- **Demo Video (2m 54s):** [Watch on X](https://x.com/dejanmna90jm/status/2132969547426926933) | [YouTube Mirror](https://youtu.be/6X-OIR8qjNo)
+- **Demo Video (2m 54s):** [Watch on X](https://x.com/dejanmna90jm/status/2132969547426926933) | [YouTube Mirror](https://youtu.be/6X-OIR8qjNo) | [Backup Channel](https://www.youtube.com/@argmna2416)
 - **Installable APK:** [GitHub Releases](https://github.com/mnajwananhar/vigil-seeker/releases/latest) or [`release/vigil-seeker-v1.0.0.apk`](release/vigil-seeker-v1.0.0.apk)
 
 ---
@@ -18,17 +18,21 @@ Turn on Screen Radar once inside **Settings -> Quick Scan, Widget & Alerts**. Af
 - **Hold Power 2s (Android Digital Assistant):** Freezes the current screen, reads QR codes, Solana contract addresses (including wrapped multi-line CAs), `.skr` names, and URLs via `AssistStructure` and ML Kit OCR/Barcode, runs a live 0.1 SOL round-trip exit test on Jupiter plus CoinGecko fair-price checks, and floats the audit right over the app.
 - **Quick Settings Tile (`VIGIL Scan`):** Swipe down the Android control panel and tap the VIGIL tile to scan the screen on any Android phone.
 
-| Floating Audit over X (`Hold Power 2s`) | Phishing Blocked over X (`Quick Tile`) |
-| :---: | :---: |
-| ![Floating Bonk Audit](docs/screenshots/01_scan_bonk_over_x.png) | ![Floating Phishing Block](docs/screenshots/02_scan_phishing_x.png) |
+| Screen Scan & Widget Setup | Floating Audit over X (`Hold Power 2s`) | Phishing Blocked over X (`Quick Tile`) |
+| :---: | :---: | :---: |
+| ![Quick Scan Setup](docs/screenshots/25_quick_scan_setup.png) | ![Floating Bonk Audit](docs/screenshots/01_scan_bonk_over_x.png) | ![Floating Phishing Block](docs/screenshots/02_scan_phishing_x.png) |
 
 ### 2. On-Chain Bubble Forensics & 3-Layer Wallet Watch
-- **Token Safety & Bubble Map:** Open any token to check live exit cost, mint/freeze authority, CoinGecko fair-price spread, and an interactive holder graph of the top 32 holders (transfers and shared funders checked across the top 16 non-pool wallets). Tap **Connected only** to hide independent wallets and isolate linked insider rings.
+- **Token Chart, Safety & Bubble Map:** Open any token to inspect native OHLCV pool charts, live exit cost, mint/freeze authority, CoinGecko fair-price spread, and an interactive holder graph of the top 32 holders (transfers and shared funders checked across the top 16 non-pool wallets). Tap **Connected only** to hide independent wallets and isolate linked insider rings.
 - **Wallet Watch:** Follow any Solana wallet or `.skr` domain, search across 100+ held tokens with live USD pricing, open **Flow Map**, and tap **Trace deeper** to expand funding trees up to Layer 3. Set price alerts, exit plans, and background push notifications.
 
-| Live Safety & Exit Simulation | Bubble Map (`Connected only`) | Wallet Watch (`106 Tokens`) | Layer 3 Funding Flow |
-| :---: | :---: | :---: | :---: |
-| ![Token Safety](docs/screenshots/03_token_safety.png) | ![Bubble Forensics](docs/screenshots/04_bubble_forensics.png) | ![Wallet Watch](docs/screenshots/05_wallet_watch.png) | ![Watch Layer 3](docs/screenshots/06_watch_layer3.png) |
+| Token OHLCV Chart & Overview | Live Safety & Exit Simulation | Bubble Map (`Connected only`) |
+| :---: | :---: | :---: |
+| ![Token OHLCV Chart](docs/screenshots/27_token_chart_ohlcv.png) | ![Token Safety](docs/screenshots/03_token_safety.png) | ![Bubble Forensics](docs/screenshots/04_bubble_forensics.png) |
+
+| Wallet Watch (`106 Tokens`) | Layer 3 Funding Flow |
+| :---: | :---: |
+| ![Wallet Watch](docs/screenshots/05_wallet_watch.png) | ![Watch Layer 3](docs/screenshots/06_watch_layer3.png) |
 
 ### 3. Phone-to-Phone NFC Tap-to-Pay & Send Guard
 - **NFC Tap-to-Pay:** Open **Receive**, optionally enter a USD amount (`$5` converts live to SOL or USDC), and VIGIL broadcasts a Solana Pay URI over Android Host Card Emulation (`AID D2760000850101`) alongside a dynamic QR code. Touch two phones top-to-top to hand the payment straight into the sender's Send screen.
@@ -53,13 +57,21 @@ Outside the three core pillars, VIGIL covers the rest of your daily mobile workf
 | :---: | :---: | :---: |
 | ![Solana News](docs/screenshots/10_solana_news.png) | ![Markets Trending](docs/screenshots/11_markets_trending.png) | ![Tokenized Stocks](docs/screenshots/12_tokenized_stocks.png) |
 
-| Connected Wallet | Jupiter Swap | SOL Liquid Staking |
+| Connected Wallet | Hide Balances Privacy Mode | Jupiter Swap |
 | :---: | :---: | :---: |
-| ![Wallet Home](docs/screenshots/13_wallet_home.png) | ![Jupiter Swap](docs/screenshots/14_swap_jupiter.png) | ![SOL Earn](docs/screenshots/15_sol_earn.png) |
+| ![Wallet Home](docs/screenshots/13_wallet_home.png) | ![Hide Balances](docs/screenshots/22_wallet_hide_balances.png) | ![Jupiter Swap](docs/screenshots/14_swap_jupiter.png) |
 
-| Link & Blink Firewall | PIN Lock & `FLAG_SECURE` | Android Home Widget |
+| Multi-Token Batch Sell | SOL Liquid Staking | Price & Liquidity Alerts |
 | :---: | :---: | :---: |
-| ![Link Firewall](docs/screenshots/16_link_firewall.png) | ![Security PIN](docs/screenshots/17_security_pin.png) | ![Home Widget](docs/screenshots/18_home_widget.png) |
+| ![Batch Sell](docs/screenshots/21_batch_sell.png) | ![SOL Earn](docs/screenshots/15_sol_earn.png) | ![Price Alerts](docs/screenshots/20_alerts_exit_plans.png) |
+
+| Jupiter Trigger Exit Plans | Phishing Blocked (Link Firewall) | Verified Protocol Domain |
+| :---: | :---: | :---: |
+| ![Exit Plans](docs/screenshots/26_exit_plans.png) | ![Link Firewall](docs/screenshots/16_link_firewall.png) | ![Verified Link](docs/screenshots/24_link_firewall_safe.png) |
+
+| 6-Digit PIN & `FLAG_SECURE` | Categorized Settings | Android Home Widget |
+| :---: | :---: | :---: |
+| ![Security PIN](docs/screenshots/17_security_pin.png) | ![Settings](docs/screenshots/19_settings_quick_scan.png) | ![Home Widget](docs/screenshots/18_home_widget.png) |
 
 ---
 
