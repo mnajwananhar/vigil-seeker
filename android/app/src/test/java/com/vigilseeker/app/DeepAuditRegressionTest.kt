@@ -406,4 +406,96 @@ class DeepAuditRegressionTest {
             ),
         )
     }
+
+    @Test
+    fun assistScreenScannerExtractsCaFromMessyChatAndPrioritizesOverSocialChrome() {
+        val messyChatScreen = listOf(
+            "WhatsApp",
+            "https://wa.me/628123456789",
+            "https://t.me/some_alpha_group",
+            "Grup Alpha: bro cek token ini DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263 katanya mau pump!!",
+            "also check wallet toly.skr and https://jup-airdrop-claim.xyz/connect",
+            "second ca JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+        )
+        val targets = com.vigilseeker.app.assist.AssistScreenScanner.extractTargetsFromStrings(messyChatScreen)
+        assertTrue("Expected at least 4 prioritized targets, got $targets", targets.size == 4)
+        assertEquals("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", targets[0])
+        assertEquals("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", targets[1])
+        assertEquals("toly.skr", targets[2])
+        assertEquals("https://jup-airdrop-claim.xyz/connect", targets[3])
+        assertFalse("Generic wa.me chrome must be ignored", targets.any { it.contains("wa.me") })
+        assertFalse("Generic t.me chrome must be ignored", targets.any { it.contains("t.me") })
+    }
+
+    @Test
+    fun assistScreenScannerParsesIndonesianAndEnglishVoiceCommands() {
+        val cekBonk = com.vigilseeker.app.assist.AssistScreenScanner.parseVoiceCommand("hey vigil cek bonk dong")
+        assertTrue(cekBonk is com.vigilseeker.app.assist.VoiceCommandIntent.AuditMint)
+        assertEquals(
+            "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+            (cekBonk as com.vigilseeker.app.assist.VoiceCommandIntent.AuditMint).mint,
+        )
+        assertFalse(cekBonk.autoBuy)
+
+        val beliWif = com.vigilseeker.app.assist.AssistScreenScanner.parseVoiceCommand("beli wif sekarang")
+        assertTrue(beliWif is com.vigilseeker.app.assist.VoiceCommandIntent.AuditMint)
+        assertEquals(
+            "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+            (beliWif as com.vigilseeker.app.assist.VoiceCommandIntent.AuditMint).mint,
+        )
+        assertTrue(beliWif.autoBuy)
+
+        val searchUnknown = com.vigilseeker.app.assist.AssistScreenScanner.parseVoiceCommand("audit punch token")
+        assertTrue(searchUnknown is com.vigilseeker.app.assist.VoiceCommandIntent.SearchTokenQuery)
+        assertEquals("punch", (searchUnknown as com.vigilseeker.app.assist.VoiceCommandIntent.SearchTokenQuery).query)
+
+        assertEquals(
+            com.vigilseeker.app.assist.VoiceCommandIntent.ScanClipboard,
+            com.vigilseeker.app.assist.AssistScreenScanner.parseVoiceCommand("scan clipboard"),
+        )
+        assertEquals(
+            com.vigilseeker.app.assist.VoiceCommandIntent.Dismiss,
+            com.vigilseeker.app.assist.AssistScreenScanner.parseVoiceCommand("tutup"),
+        )
+    }
+
+    @Test
+    fun assistScreenScannerReconstructsWrappedChatAndOcrContractAddresses() {
+        // Real SMS / WhatsApp bubble wrap across 2 lines (single string with newline)
+        val wrappedBubble = listOf(
+            "Grup Alpha bro cek koin ini\nDezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB\n7YaB1pPB263 katanya mau pump",
+        )
+        val fromBubble = com.vigilseeker.app.assist.AssistScreenScanner.extractTargetsFromStrings(wrappedBubble)
+        assertEquals(listOf("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"), fromBubble)
+
+        // Real ML Kit OCR split across two separate line elements
+        val ocrLines = listOf(
+            "Grup Alpha bro cek koin ini",
+            "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYb",
+            "KedZNsDvCN katanya mau pump",
+        )
+        val fromOcr = com.vigilseeker.app.assist.AssistScreenScanner.extractTargetsFromStrings(ocrLines)
+        assertEquals(listOf("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"), fromOcr)
+    }
+
+    @Test
+    fun offlineWakeWordModelAssetsAndBpeKeywordsAreValid() {
+        val kwsDir = File(appMainDir(), "assets/kws")
+        listOf("encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt", "bpe.model", "keywords.txt").forEach { name ->
+            val f = File(kwsDir, name)
+            assertTrue("Missing offline KWS asset: $name", f.isFile && f.length() > 0L)
+        }
+        val validTokens = File(kwsDir, "tokens.txt").readLines(Charsets.UTF_8)
+            .mapNotNull { line -> line.trim().split(Regex("\\s+")).firstOrNull()?.takeIf { it.isNotEmpty() } }
+            .toSet()
+        val kwLines = File(kwsDir, "keywords.txt").readLines(Charsets.UTF_8).filter { it.isNotBlank() }
+        assertTrue("Expected at least 4 VIGIL wake variants", kwLines.size >= 4)
+        for (line in kwLines) {
+            val tokens = line.split(Regex("\\s+")).filter { it.isNotBlank() && !it.startsWith(":") && !it.startsWith("#") && !it.startsWith("@") }
+            assertTrue("Keyword line has no BPE tokens: $line", tokens.isNotEmpty())
+            for (tok in tokens) {
+                assertTrue("Unknown BPE token '$tok' in keywords.txt line: $line", tok in validTokens)
+            }
+        }
+    }
 }

@@ -1,20 +1,54 @@
 package com.vigilseeker.app
 
+import android.Manifest
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognitionService
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.core.content.ContextCompat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+import com.vigilseeker.app.assist.AssistScreenScanner
+import com.vigilseeker.app.assist.VigilFullScreenScanView
+import com.vigilseeker.app.assist.VigilScreenReaderService
+import com.vigilseeker.app.assist.VigilVoiceInteractionService
+import com.vigilseeker.app.assist.VoiceCommandIntent
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -108,11 +142,36 @@ class QuickAuditActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_DEMO_TEXT = "vigil_extra_demo_text"
+        const val ACTION_VIGIL_ASSIST = "com.vigilseeker.app.ACTION_VIGIL_ASSIST"
+        const val ACTION_VIGIL_TILE = "com.vigilseeker.app.ACTION_VIGIL_TILE"
+        const val EXTRA_ASSIST_MODE = "vigil_extra_assist_mode"
+        const val EXTRA_SHOW_SCAN_SWEEP = "vigil_extra_show_scan_sweep"
+        const val EXTRA_ASSIST_CANDIDATES = "vigil_extra_assist_candidates"
+        const val EXTRA_AUTO_READ_CLIPBOARD = "vigil_extra_auto_read_clipboard"
     }
 
     private val activeRawTextState = mutableStateOf("")
     private val activeSharedImageUriState = mutableStateOf<Uri?>(null)
+    private val assistModeState = mutableStateOf(false)
+    private val showScanSweepState = mutableStateOf(false)
+    private val assistCandidatesState = mutableStateOf<List<String>>(emptyList())
     private val requestNonceState = mutableStateOf(0L)
+    private val isVoiceListeningState = mutableStateOf(false)
+    private val voiceTranscriptState = mutableStateOf("")
+    private val voiceStatusErrorState = mutableStateOf<String?>(null)
+    private val pendingVoiceQueryState = mutableStateOf<String?>(null)
+    private val pendingAutoClipboardRead = mutableStateOf(false)
+    private var speechRecognizer: SpeechRecognizer? = null
+
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startVoiceListeningInternal()
+        } else {
+            voiceStatusErrorState.value = "Microphone permission is needed for voice scan."
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,16 +189,74 @@ class QuickAuditActivity : ComponentActivity() {
                 QuickAuditOverlayScreen(
                     rawText = activeRawTextState.value,
                     sharedImageUri = activeSharedImageUriState.value,
+                    isAssistMode = assistModeState.value,
+                    showScanSweep = showScanSweepState.value,
+                    assistCandidates = assistCandidatesState.value,
+                    isVoiceListening = isVoiceListeningState.value,
+                    voiceTranscript = voiceTranscriptState.value,
+                    voiceError = voiceStatusErrorState.value,
+                    pendingVoiceQuery = pendingVoiceQueryState.value,
                     requestNonce = requestNonceState.value,
                     proxyUrl = store.loadProxyUrl(),
                     connectedWalletAddress = store.loadConnectedWalletAddress(),
                     apiClient = apiClient,
                     onManualSubmit = { manual ->
+                        stopVoiceListening()
+                        pendingVoiceQueryState.value = null
+                        voiceStatusErrorState.value = null
                         activeSharedImageUriState.value = null
                         activeRawTextState.value = manual.trim()
                         requestNonceState.value = SystemClock.elapsedRealtime()
                     },
-                    onDismiss = { finish() },
+                    onSelectCandidate = { candidate ->
+                        stopVoiceListening()
+                        pendingVoiceQueryState.value = null
+                        activeSharedImageUriState.value = null
+                        activeRawTextState.value = candidate
+                        requestNonceState.value = SystemClock.elapsedRealtime()
+                    },
+                    onToggleVoice = {
+                        if (isVoiceListeningState.value) {
+                            stopVoiceListening()
+                        } else {
+                            requestAndStartVoiceListening()
+                        }
+                    },
+                    onRescanScreen = {
+                        stopVoiceListening()
+                        val appCtx = applicationContext
+                        finish()
+                        window.decorView.postDelayed(
+                            { VigilVoiceInteractionService.triggerFullScreenScan(appCtx, "overlay_rescan") },
+                            180L,
+                        )
+                    },
+                    onOpenAssistantSettings = {
+                        val settingsIntent = if (!VigilScreenReaderService.isEnabled(this)) {
+                            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        } else {
+                            Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)
+                        }.apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { startActivity(settingsIntent) }.onFailure {
+                            runCatching {
+                                startActivity(
+                                    Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                )
+                            }
+                        }
+                        finish()
+                    },
+                    onVoiceQueryConsumed = {
+                        pendingVoiceQueryState.value = null
+                    },
+                    onDismiss = {
+                        stopVoiceListening()
+                        finish()
+                    },
                     onOpenFullDossier = { mint ->
                         openMainDeepLink(openMint = mint)
                     },
@@ -187,13 +304,233 @@ class QuickAuditActivity : ComponentActivity() {
         consumeIntent(intent)
     }
 
-    private fun consumeIntent(incoming: Intent?) {
-        val imageUri = extractSharedImageUri(incoming)
-        val explicit = extractSharedText(incoming)
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && pendingAutoClipboardRead.value) {
+            pendingAutoClipboardRead.value = false
+            tryAutoReadClipboard()
+        }
+    }
 
+    override fun onDestroy() {
+        stopVoiceListening()
+        super.onDestroy()
+    }
+
+    private fun tryAutoReadClipboard() {
+        if (activeRawTextState.value.isNotBlank() || activeSharedImageUriState.value != null) return
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val clipText = runCatching {
+            cm.primaryClip
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.coerceToText(this)
+                ?.toString()
+                ?.trim()
+        }.getOrNull().orEmpty()
+        if (clipText.isEmpty()) return
+
+        // Extract prioritized CAs / .skr / dApp links from messy WA/Telegram/X chat copies
+        val extracted = AssistScreenScanner.extractTargetsFromStrings(listOf(clipText))
+        if (extracted.isNotEmpty()) {
+            if (extracted.size > 1) {
+                assistCandidatesState.value = extracted
+            }
+            activeRawTextState.value = extracted.first()
+            requestNonceState.value = SystemClock.elapsedRealtime()
+        } else if (SolanaInputParser.parse(clipText) != null) {
+            activeRawTextState.value = clipText
+            requestNonceState.value = SystemClock.elapsedRealtime()
+        }
+    }
+
+    private fun resolveExternalRecognitionComponent(): ComponentName? {
+        val services = runCatching {
+            packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+        }.getOrDefault(emptyList())
+        val external = services
+            .mapNotNull { it.serviceInfo }
+            .filter { it.packageName != packageName }
+        if (external.isEmpty()) return null
+        val preferredOrder = listOf(
+            "com.google.android.tts",
+            "com.google.android.as",
+            "com.google.android.googlequicksearchbox",
+        )
+        val picked = preferredOrder.firstNotNullOfOrNull { pkg ->
+            external.firstOrNull { it.packageName == pkg }
+        } ?: external.first()
+        return ComponentName(picked.packageName, picked.name)
+    }
+
+    private fun requestAndStartVoiceListening() {
+        voiceStatusErrorState.value = null
+        val externalComp = resolveExternalRecognitionComponent()
+        if (externalComp == null && !SpeechRecognizer.isRecognitionAvailable(this)) {
+            voiceStatusErrorState.value = "Speech recognition service is not installed on this phone."
+            return
+        }
+        val hasAudio = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasAudio) {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            startVoiceListeningInternal()
+        }
+    }
+
+    private fun startVoiceListeningInternal() {
+        stopVoiceListening()
+        val externalComp = resolveExternalRecognitionComponent()
+        val recognizer = runCatching {
+            if (externalComp != null) {
+                SpeechRecognizer.createSpeechRecognizer(this, externalComp)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
+        }.getOrNull()
+        if (recognizer == null) {
+            voiceStatusErrorState.value = "Could not start voice recognition."
+            return
+        }
+        speechRecognizer = recognizer
+        voiceTranscriptState.value = ""
+        voiceStatusErrorState.value = null
+        isVoiceListeningState.value = true
+        HapticEngine.pulseTick(this)
+
+        recognizer.setRecognitionListener(
+            object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (partial.isNotEmpty()) {
+                        voiceTranscriptState.value = partial
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    isVoiceListeningState.value = false
+                    val spoken = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    voiceTranscriptState.value = spoken
+                    handleSpokenCommand(spoken)
+                }
+
+                override fun onError(error: Int) {
+                    isVoiceListeningState.value = false
+                    voiceStatusErrorState.value = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that. Try saying: cek BONK or check JUP."
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission denied."
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice needs a network connection."
+                        else -> "Voice input stopped. Tap Mic to try again."
+                    }
+                }
+            },
+        )
+
+        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+        }
+        runCatching { recognizer.startListening(speechIntent) }.onFailure {
+            isVoiceListeningState.value = false
+            voiceStatusErrorState.value = "Could not start microphone listening."
+        }
+    }
+
+    private fun stopVoiceListening() {
+        isVoiceListeningState.value = false
+        speechRecognizer?.let { r ->
+            runCatching { r.stopListening() }
+            runCatching { r.cancel() }
+            runCatching { r.destroy() }
+        }
+        speechRecognizer = null
+    }
+
+    private fun handleSpokenCommand(spoken: String) {
+        val cmd = AssistScreenScanner.parseVoiceCommand(spoken)
+        when (cmd) {
+            is VoiceCommandIntent.Dismiss -> finish()
+            is VoiceCommandIntent.ScanClipboard -> {
+                activeRawTextState.value = ""
+                activeSharedImageUriState.value = null
+                tryAutoReadClipboard()
+                if (activeRawTextState.value.isBlank()) {
+                    voiceStatusErrorState.value = "No Solana CA, link, or wallet found in clipboard."
+                }
+            }
+            is VoiceCommandIntent.AuditMint -> {
+                activeSharedImageUriState.value = null
+                activeRawTextState.value = cmd.mint
+                requestNonceState.value = SystemClock.elapsedRealtime()
+            }
+            is VoiceCommandIntent.InspectSkrDomain -> {
+                activeSharedImageUriState.value = null
+                activeRawTextState.value = cmd.domain
+                requestNonceState.value = SystemClock.elapsedRealtime()
+            }
+            is VoiceCommandIntent.SearchTokenQuery -> {
+                pendingVoiceQueryState.value = cmd.query
+                requestNonceState.value = SystemClock.elapsedRealtime()
+            }
+            null -> {
+                voiceStatusErrorState.value = "Try saying a token name like: cek BONK, audit JUP, or scan clipboard."
+            }
+        }
+    }
+
+    private fun consumeIntent(incoming: Intent?) {
+        stopVoiceListening()
+        pendingVoiceQueryState.value = null
+        voiceStatusErrorState.value = null
+        voiceTranscriptState.value = ""
+
+        val isAssist = incoming?.getBooleanExtra(EXTRA_ASSIST_MODE, false) == true ||
+            incoming?.action == Intent.ACTION_ASSIST ||
+            incoming?.action == ACTION_VIGIL_ASSIST ||
+            incoming?.action == ACTION_VIGIL_TILE
+        val candidates = incoming?.getStringArrayListExtra(EXTRA_ASSIST_CANDIDATES)
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            .orEmpty()
+        val imageUri = extractSharedImageUri(incoming)
+        val explicit = extractSharedText(incoming).ifBlank { candidates.firstOrNull().orEmpty() }
+        val autoClip = incoming?.getBooleanExtra(EXTRA_AUTO_READ_CLIPBOARD, false) == true ||
+            (incoming?.action == Intent.ACTION_ASSIST && explicit.isBlank() && imageUri == null)
+
+        val showSweep = incoming?.getBooleanExtra(EXTRA_SHOW_SCAN_SWEEP, false) == true
+
+        assistModeState.value = isAssist
+        showScanSweepState.value = showSweep
+        assistCandidatesState.value = candidates
         activeSharedImageUriState.value = imageUri
         activeRawTextState.value = explicit
+        pendingAutoClipboardRead.value = autoClip && explicit.isBlank() && imageUri == null
         requestNonceState.value = SystemClock.elapsedRealtime()
+        if (pendingAutoClipboardRead.value && hasWindowFocus()) {
+            pendingAutoClipboardRead.value = false
+            tryAutoReadClipboard()
+        }
     }
 
     private fun extractSharedImageUri(incoming: Intent?): Uri? {
@@ -270,11 +607,23 @@ class QuickAuditActivity : ComponentActivity() {
 private fun QuickAuditOverlayScreen(
     rawText: String,
     sharedImageUri: Uri?,
+    isAssistMode: Boolean,
+    showScanSweep: Boolean,
+    assistCandidates: List<String>,
+    isVoiceListening: Boolean,
+    voiceTranscript: String,
+    voiceError: String?,
+    pendingVoiceQuery: String?,
     requestNonce: Long,
     proxyUrl: String,
     connectedWalletAddress: String?,
     apiClient: VigilApiClient,
     onManualSubmit: (String) -> Unit,
+    onSelectCandidate: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleVoice: () -> Unit,
+    onRescanScreen: () -> Unit,
+    onOpenAssistantSettings: () -> Unit,
+    onVoiceQueryConsumed: () -> Unit,
     onDismiss: () -> Unit,
     onOpenFullDossier: (String) -> Unit,
     onQuickSwap: (String) -> Unit,
@@ -291,6 +640,26 @@ private fun QuickAuditOverlayScreen(
     var decodedQrText by remember(sharedImageUri, requestNonce) { mutableStateOf<String?>(null) }
     var isDecodingImage by remember(sharedImageUri, requestNonce) { mutableStateOf(sharedImageUri != null) }
     var imageDecodeError by remember(sharedImageUri, requestNonce) { mutableStateOf<String?>(null) }
+    var isResolvingVoice by remember(pendingVoiceQuery, requestNonce) { mutableStateOf(!pendingVoiceQuery.isNullOrBlank()) }
+    var voiceLookupError by remember(pendingVoiceQuery, requestNonce) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pendingVoiceQuery, requestNonce) {
+        val q = pendingVoiceQuery?.trim().orEmpty()
+        if (q.isEmpty()) return@LaunchedEffect
+        isResolvingVoice = true
+        voiceLookupError = null
+        val pools = withContext(Dispatchers.IO) {
+            runCatching { apiClient.searchPools(proxyUrl, q) }.getOrDefault(emptyList())
+        }
+        val top = pools.firstOrNull { it.tokenAddress.length in 32..44 }
+        isResolvingVoice = false
+        onVoiceQueryConsumed()
+        if (top != null) {
+            onManualSubmit(top.tokenAddress)
+        } else {
+            voiceLookupError = "Could not find a Solana token matching \"$q\"."
+        }
+    }
 
     LaunchedEffect(sharedImageUri, requestNonce) {
         val uri = sharedImageUri ?: return@LaunchedEffect
@@ -397,6 +766,17 @@ private fun QuickAuditOverlayScreen(
 
     val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
 
+    val combinedError = errorMsg ?: voiceLookupError ?: voiceError
+    val showGlow = isAssistMode || isVoiceListening || isResolvingVoice
+    var sweepIntroActive by remember(requestNonce, showScanSweep) { mutableStateOf(showScanSweep) }
+    LaunchedEffect(requestNonce, showScanSweep) {
+        if (showScanSweep) {
+            sweepIntroActive = true
+            delay(760L)
+            sweepIntroActive = false
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -407,8 +787,30 @@ private fun QuickAuditOverlayScreen(
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        if (isDecodingImage || (isLoading && targetMint != null) || (isInspectingLink && targetLinkUrl != null)) {
-            // Stage 1 (Shazam): Translucent Warm Carbon resolving pill floating over any Android app
+        if (sweepIntroActive) {
+            AndroidView(
+                factory = { viewCtx ->
+                    VigilFullScreenScanView(viewCtx).apply {
+                        setStatusLabel(
+                            if (targetMint != null || targetLinkUrl != null || targetSkrDomain != null) {
+                                "Found on screen, auditing..."
+                            } else {
+                                "VIGIL scanning screen..."
+                            },
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            return@Box
+        }
+
+        if (showGlow) {
+            AssistScreenEdgeGlow(isListening = isVoiceListening || isResolvingVoice)
+        }
+
+        if (isDecodingImage || isResolvingVoice || (isLoading && targetMint != null) || (isInspectingLink && targetLinkUrl != null)) {
+            // Stage 1 (Shazam / Gemini-style pill): Translucent Warm Carbon resolving pill floating over any Android app
             Surface(
                 modifier = Modifier
                     .padding(horizontal = 24.dp, vertical = 32.dp)
@@ -416,6 +818,7 @@ private fun QuickAuditOverlayScreen(
                     .clickable(enabled = false) {},
                 shape = RoundedCornerShape(999.dp),
                 color = VigilPalette.SurfaceLow.copy(alpha = 0.96f),
+                border = if (showGlow) BorderStroke(1.dp, VigilPalette.Volt.copy(alpha = 0.55f)) else null,
                 shadowElevation = 14.dp,
             ) {
                 Row(
@@ -432,6 +835,7 @@ private fun QuickAuditOverlayScreen(
                     Text(
                         text = when {
                             isDecodingImage -> "Reading QR from image..."
+                            isResolvingVoice -> "Looking up \"${pendingVoiceQuery.orEmpty()}\"..."
                             targetMint != null -> "Scanning ${PriceFormatter.shortAddress(targetMint, 6, 4)}..."
                             else -> "Inspecting link & dry-running..."
                         },
@@ -442,7 +846,7 @@ private fun QuickAuditOverlayScreen(
                 }
             }
         } else {
-            // Stage 2: Compact Warm Carbon Safety Sheet (<= 62% viewport, zero outer border cage)
+            // Stage 2: Compact Warm Carbon Safety Sheet (<= 62% viewport)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -451,6 +855,20 @@ private fun QuickAuditOverlayScreen(
                     .clickable(enabled = false) {},
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 color = VigilPalette.Canvas,
+                border = if (showGlow) {
+                    BorderStroke(
+                        width = 1.dp,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                VigilPalette.Volt.copy(alpha = 0.72f),
+                                Color(0xFFFFB547).copy(alpha = 0.65f),
+                                VigilPalette.Volt.copy(alpha = 0.72f),
+                            ),
+                        ),
+                    )
+                } else {
+                    null
+                },
                 shadowElevation = 24.dp,
             ) {
                 Column(
@@ -465,9 +883,104 @@ private fun QuickAuditOverlayScreen(
                             .width(36.dp)
                             .height(4.dp)
                             .clip(CircleShape)
-                            .background(VigilPalette.BorderSubtle),
+                            .background(if (showGlow) VigilPalette.Volt.copy(alpha = 0.75f) else VigilPalette.BorderSubtle),
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
+
+                    // Multi-target screen switcher when Assistant detects 2+ addresses/links on screen
+                    if (assistCandidates.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "On screen:",
+                                color = VigilPalette.InkMuted,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            assistCandidates.forEach { cand ->
+                                val selected = cand.equals(effectiveRawText.trim(), ignoreCase = true)
+                                val shortLabel = if (cand.startsWith("http", ignoreCase = true)) {
+                                    cand.substringAfter("://").substringBefore('/').take(18)
+                                } else if (cand.length > 16) {
+                                    PriceFormatter.shortAddress(cand, 4, 4)
+                                } else {
+                                    cand
+                                }
+                                Surface(
+                                    onClick = { onSelectCandidate(cand) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) VigilPalette.VoltContainer else VigilPalette.SurfaceLow,
+                                    border = if (selected) BorderStroke(0.8.dp, VigilPalette.Volt.copy(alpha = 0.6f)) else null,
+                                ) {
+                                    Text(
+                                        text = shortLabel,
+                                        color = if (selected) VigilPalette.Volt else VigilPalette.InkSecondary,
+                                        fontFamily = VigilFonts.Mono,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Live Voice Listening Banner (active whenever user taps Mic)
+                    if (isVoiceListening) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = VigilPalette.VoltContainer,
+                            border = BorderStroke(0.9.dp, VigilPalette.Volt.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_v_mic),
+                                        contentDescription = null,
+                                        tint = VigilPalette.Volt,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = voiceTranscript.ifBlank { "Listening... say \"cek BONK\" or \"audit JUP\"" },
+                                        color = VigilPalette.InkPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    text = "Stop",
+                                    color = VigilPalette.Volt,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onToggleVoice() }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
 
                     val data = audit
                     val inspectedLink = linkReport
@@ -551,12 +1064,12 @@ private fun QuickAuditOverlayScreen(
                                     .verticalScroll(rememberScrollState()),
                             ) {
                             OverlayHeaderRow(
-                                title = "VIGIL Quick Audit",
+                                title = if (isAssistMode) "VIGIL Screen Radar" else "VIGIL Quick Audit",
                                 onDismiss = onDismiss,
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = errorMsg ?: "No Solana token or link found in that selection. Paste a CA, Blink / dApp URL, or .skr below.",
+                                text = combinedError ?: "No Solana CA, link, or QR spotted on screen. Paste a chat or scan again.",
                                 color = VigilPalette.InkSecondary,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
@@ -634,7 +1147,7 @@ private fun QuickAuditOverlayScreen(
                                         if (manualInput.isNotBlank()) {
                                             onManualSubmit(manualInput)
                                         } else {
-                                            onOpenScanner()
+                                            onRescanScreen()
                                         }
                                     },
                                     modifier = Modifier
@@ -646,13 +1159,21 @@ private fun QuickAuditOverlayScreen(
                                         contentColor = VigilPalette.OnVolt,
                                     ),
                                 ) {
+                                    if (manualInput.isBlank()) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_action_scan),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                    }
                                     Text(
-                                        text = if (manualInput.isNotBlank()) "Audit token" else "Scan QR",
+                                        text = if (manualInput.isNotBlank()) "Audit token" else "Scan screen",
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
                                 Surface(
-                                    onClick = onDismiss,
+                                    onClick = onOpenScanner,
                                     shape = RoundedCornerShape(14.dp),
                                     color = VigilPalette.SurfaceMid,
                                     modifier = Modifier
@@ -660,9 +1181,22 @@ private fun QuickAuditOverlayScreen(
                                         .height(48.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text("Close", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
+                                        Text("Scan QR", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
+                            }
+                            if (isAssistMode && !VigilScreenReaderService.isEnabled(ctx)) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = "Enable VIGIL Screen Radar in Android Accessibility settings",
+                                    color = VigilPalette.Volt,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onOpenAssistantSettings() }
+                                        .padding(vertical = 4.dp),
+                                )
                             }
                             }
                         }
@@ -674,9 +1208,64 @@ private fun QuickAuditOverlayScreen(
 }
 
 @Composable
+private fun AssistScreenEdgeGlow(isListening: Boolean) {
+    val transition = rememberInfiniteTransition(label = "assist_glow")
+    val pulse by transition.animateFloat(
+        initialValue = if (isListening) 0.55f else 0.34f,
+        targetValue = if (isListening) 0.95f else 0.62f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isListening) 700 else 1350, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "assist_glow_alpha",
+    )
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val outerStroke = if (isListening) 26f else 20f
+        val innerStroke = if (isListening) 9f else 6f
+        val outerBrush = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFFFF6A2B).copy(alpha = pulse * 0.28f),
+                Color(0xFFFFB547).copy(alpha = pulse * 0.24f),
+                Color(0xFFFF4D1A).copy(alpha = pulse * 0.42f),
+            ),
+        )
+        val innerBrush = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFFFF6A2B).copy(alpha = pulse * 0.72f),
+                Color(0xFFFFB547).copy(alpha = pulse * 0.65f),
+                Color(0xFFFF6A2B).copy(alpha = pulse * 0.92f),
+            ),
+        )
+        drawRoundRect(
+            brush = outerBrush,
+            cornerRadius = CornerRadius(48f, 48f),
+            style = Stroke(width = outerStroke),
+        )
+        drawRoundRect(
+            brush = innerBrush,
+            cornerRadius = CornerRadius(44f, 44f),
+            style = Stroke(width = innerStroke),
+        )
+        // Soft bottom upward aura (signature Gemini-style screen activation)
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color(0xFFFF6A2B).copy(alpha = pulse * 0.20f),
+                ),
+                startY = size.height * 0.62f,
+                endY = size.height,
+            ),
+        )
+    }
+}
+
+@Composable
 private fun OverlayHeaderRow(
     title: String,
     onDismiss: () -> Unit,
+    onToggleVoice: (() -> Unit)? = null,
+    isVoiceListening: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -694,19 +1283,41 @@ private fun OverlayHeaderRow(
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        Surface(
-            onClick = onDismiss,
-            shape = CircleShape,
-            color = VigilPalette.SurfaceMid,
-            modifier = Modifier.size(34.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_close),
-                    contentDescription = "Close",
-                    tint = VigilPalette.InkSecondary,
-                    modifier = Modifier.size(15.dp),
-                )
+            if (onToggleVoice != null) {
+                Surface(
+                    onClick = onToggleVoice,
+                    shape = CircleShape,
+                    color = if (isVoiceListening) VigilPalette.Volt else VigilPalette.SurfaceMid,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_v_mic),
+                            contentDescription = "Voice command",
+                            tint = if (isVoiceListening) VigilPalette.OnVolt else VigilPalette.Volt,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+            Surface(
+                onClick = onDismiss,
+                shape = CircleShape,
+                color = VigilPalette.SurfaceMid,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "Close",
+                        tint = VigilPalette.InkSecondary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
         }
     }
@@ -1444,23 +2055,55 @@ private fun OverlayWalletPeekContent(
 }
 
 private suspend fun decodeQrFromImageUri(context: Context, uri: Uri): String? {
-    val inputImage = runCatching { InputImage.fromFilePath(context, uri) }.getOrNull() ?: return null
-    val options = BarcodeScannerOptions.Builder()
-        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-        .build()
-    val scanner = BarcodeScanning.getClient(options)
-    return try {
-        suspendCancellableCoroutine { cont ->
-            scanner.process(inputImage)
-                .addOnSuccessListener { barcodes ->
-                    val raw = barcodes.firstNotNullOfOrNull { it.rawValue?.trim()?.takeIf { s -> s.isNotEmpty() } }
-                    if (cont.isActive) cont.resume(raw)
-                }
-                .addOnFailureListener {
-                    if (cont.isActive) cont.resume(null)
-                }
+    // Decode safely to ARGB_8888 Bitmap so 1-bit palette PNGs, WebP, and Screenshots all work
+    val bitmap: Bitmap? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val raw = BitmapFactory.decodeStream(stream, null, opts) ?: return@use null
+            if (raw.config == Bitmap.Config.ARGB_8888) raw else raw.copy(Bitmap.Config.ARGB_8888, false)
         }
-    } finally {
-        runCatching { scanner.close() }
+    }.getOrNull()
+
+    val inputImage = bitmap?.let { InputImage.fromBitmap(it, 0) }
+        ?: runCatching { InputImage.fromFilePath(context, uri) }.getOrNull()
+
+    if (inputImage != null) {
+        val options = BarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build()
+        val scanner = BarcodeScanning.getClient(options)
+        val mlkitRes = try {
+            suspendCancellableCoroutine { cont ->
+                scanner.process(inputImage)
+                    .addOnSuccessListener { barcodes ->
+                        val raw = barcodes.firstNotNullOfOrNull { it.rawValue?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                        if (cont.isActive) cont.resume(raw)
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
+            }
+        } finally {
+            runCatching { scanner.close() }
+        }
+        if (!mlkitRes.isNullOrBlank()) return mlkitRes
     }
+
+    // Pure-CPU ZXing fallback if MLKit misses a tiny/crisp 1-bit QR screenshot
+    if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+        val zxing = runCatching {
+            val w = bitmap.width
+            val h = bitmap.height
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            val source = RGBLuminanceSource(w, h, pixels)
+            val binary = BinaryBitmap(HybridBinarizer(source))
+            val hints = mapOf(DecodeHintType.TRY_HARDER to true)
+            QRCodeReader().decode(binary, hints)?.text?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+        if (!zxing.isNullOrBlank()) return zxing
+    }
+    return null
 }

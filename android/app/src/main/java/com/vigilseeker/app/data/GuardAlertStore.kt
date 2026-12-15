@@ -1010,6 +1010,14 @@ class GuardAlertStore(context: Context) {
         prefs.edit().putString("devnet_mirror_map_v1", obj.toString()).apply()
     }
 
+    fun loadVoiceWakeEnabled(): Boolean {
+        return prefs.getBoolean("voice_wake_enabled_v1", false)
+    }
+
+    fun saveVoiceWakeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("voice_wake_enabled_v1", enabled).apply()
+    }
+
     fun clearCachedMarketSnapshots() {
         prefs.edit()
             .remove("cached_radar_json_v6")

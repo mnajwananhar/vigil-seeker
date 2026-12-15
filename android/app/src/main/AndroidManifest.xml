@@ -8,9 +8,19 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -94,7 +104,71 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
+
+        <!-- Gemini-style Android Digital Assistant: Hold Power / Corner Swipe reads screen CAs, links & QRs from ANY app -->
+        <service
+            android:name=".assist.VigilVoiceInteractionService"
+            android:exported="true"
+            android:label="VIGIL Assistant"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/vigil_voice_interaction" />
+        </service>
+
+        <service
+            android:name=".assist.VigilVoiceInteractionSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <service
+            android:name=".assist.VigilRecognitionService"
+            android:exported="true"
+            android:label="VIGIL Speech">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".assist.VigilVoiceWakeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- On-demand Screen Radar reader: reads visible CAs, links & screenshot OCR/QR only when triggered by "VIGIL" wake or Quick Tile -->
+        <service
+            android:name=".assist.VigilScreenReaderService"
+            android:exported="true"
+            android:label="VIGIL Screen Radar"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/vigil_accessibility_service" />
+        </service>
+
+        <!-- Android 14+ Quick Settings Tile: Copy any WA/Telegram/X chat -> tap VIGIL Scan -> auto-clipboard audit -->
+        <service
+            android:name=".assist.VigilQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notif_vigil"
+            android:label="VIGIL Scan"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".nfc.SolanaPayNfcService"

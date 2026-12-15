@@ -3,4 +3,5 @@
     <string name="widget_description">Live Solana wallet portfolio and watched tokens</string>
     <string name="nfc_service_desc">VIGIL Solana Pay NFC Tap-to-Pay</string>
     <string name="nfc_aid_desc">NFC Forum Type 4 Tag NDEF for Solana Pay</string>
+    <string name="vigil_accessibility_description">Reads visible Solana contract addresses, links, and on-screen QRs only when you say VIGIL or trigger a screen scan.</string>
 </resources>
