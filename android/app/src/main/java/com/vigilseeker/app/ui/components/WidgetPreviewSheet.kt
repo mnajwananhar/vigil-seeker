@@ -200,7 +200,7 @@ fun WidgetPreviewSheet(
         ) {
             VigilSubScreenHeader(
                 title = "Home screen widget",
-                subtitle = "Live portfolio balance or up to 4 watched Solana tokens",
+                subtitle = "Live balance or up to 4 watched Solana tokens",
                 onBack = onDismiss,
             )
 
@@ -366,7 +366,12 @@ fun WidgetPreviewSheet(
                                 val isUp = deltaPct >= 0.0
                                 val signedFiat = if (!state.hideBalances && abs(deltaUsd) >= 0.01) {
                                     val p = if (deltaUsd >= 0.0) "+" else "-"
-                                    " ($p${PriceFormatter.formatCompactDisplay(abs(deltaUsd), state.displayCurrency, state.usdToDisplayRate)})"
+                                    val formatted = if (abs(deltaUsd) < 1_000.0) {
+                                        PriceFormatter.formatDisplayPrice(abs(deltaUsd), state.displayCurrency, state.usdToDisplayRate)
+                                    } else {
+                                        PriceFormatter.formatCompactDisplay(abs(deltaUsd), state.displayCurrency, state.usdToDisplayRate)
+                                    }
+                                    " ($p$formatted)"
                                 } else {
                                     ""
                                 }

@@ -370,4 +370,12 @@ class DeepAuditRegressionTest {
         )
         assertTrue(SolanaRpcClient.DEVNET_USDC_MINT in SolanaRpcClient.PROTECTED_NEVER_BURN_MINTS)
     }
+
+    @Test
+    fun compactUsdNeverRoundsSubDollarDeltaToZero() {
+        assertEquals("$0.13", com.vigilseeker.app.util.PriceFormatter.formatCompactUsd(0.134))
+        assertEquals("<$0.01", com.vigilseeker.app.util.PriceFormatter.formatCompactUsd(0.004))
+        assertEquals("$50", com.vigilseeker.app.util.PriceFormatter.formatCompactUsd(50.0))
+        assertEquals("$1.5K", com.vigilseeker.app.util.PriceFormatter.formatCompactUsd(1_500.0))
+    }
 }

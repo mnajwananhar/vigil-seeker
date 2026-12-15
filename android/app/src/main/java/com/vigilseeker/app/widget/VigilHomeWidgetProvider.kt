@@ -423,7 +423,12 @@ class VigilHomeWidgetProvider : AppWidgetProvider() {
             val isUp = deltaPct >= 0.0
             val signedDollar = if (!hideBalances && abs(deltaUsd) >= 0.01) {
                 val prefix = if (deltaUsd >= 0.0) "+" else "-"
-                " ($prefix${PriceFormatter.formatCompactDisplay(abs(deltaUsd), currency, fxRate)})"
+                val formatted = if (abs(deltaUsd) < 1_000.0) {
+                    PriceFormatter.formatDisplayPrice(abs(deltaUsd), currency, fxRate)
+                } else {
+                    PriceFormatter.formatCompactDisplay(abs(deltaUsd), currency, fxRate)
+                }
+                " ($prefix$formatted)"
             } else {
                 ""
             }

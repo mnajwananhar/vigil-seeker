@@ -140,7 +140,9 @@ object PriceFormatter {
             value >= 1_000_000_000.0 -> String.format(Locale.US, "$%.2fB", value / 1_000_000_000.0)
             value >= 1_000_000.0 -> String.format(Locale.US, "$%.2fM", value / 1_000_000.0)
             value >= 1_000.0 -> String.format(Locale.US, "$%.1fK", value / 1_000.0)
-            else -> String.format(Locale.US, "$%.0f", value)
+            value >= 1.0 -> String.format(Locale.US, "$%.0f", value)
+            value >= 0.01 -> String.format(Locale.US, "$%.2f", value)
+            else -> "<$0.01"
         }
     }
 
