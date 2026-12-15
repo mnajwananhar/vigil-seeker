@@ -6,7 +6,7 @@ On desktop, Solana traders have browser extensions to catch fake sites and bad t
 
 VIGIL fixes that at the Android OS level.
 
-- **Demo Video (2m 54s):** [Watch on X](https://x.com/dejanmna90jm/status/2132969547426926933)
+- **Demo Video (2m 54s):** [Watch on X](https://x.com/dejanmna90jm/status/2132969547426926933) | [YouTube Mirror](https://youtu.be/6X-OIR8qjNo)
 - **Installable APK:** [GitHub Releases](https://github.com/mnajwananhar/vigil-seeker/releases/latest) or [`release/vigil-seeker-v1.0.0.apk`](release/vigil-seeker-v1.0.0.apk)
 
 ---
