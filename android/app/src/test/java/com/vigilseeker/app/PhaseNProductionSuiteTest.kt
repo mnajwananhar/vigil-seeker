@@ -6,7 +6,6 @@ import com.vigilseeker.app.data.EmptyTokenAccountItem
 import com.vigilseeker.app.data.SolanaRpcClient
 import com.vigilseeker.app.data.WalletHistoryItem
 import com.vigilseeker.app.data.WalletTxKind
-import com.vigilseeker.app.util.CsvStatementExporter
 import com.vigilseeker.app.util.ParsedSolanaTarget
 import com.vigilseeker.app.util.QrCodeGenerator
 import com.vigilseeker.app.util.SolanaInputParser
@@ -226,46 +225,6 @@ class PhaseNProductionSuiteTest {
     }
 
     @Test
-    fun csvStatementExporterProducesStrictRfc4180Output() {
-        val wallet = deterministicPubkey(44)
-        val sig = deterministicPubkey(45)
-        val csv = CsvStatementExporter.formatHistoryCsv(
-            walletAddress = wallet,
-            cluster = "mainnet",
-            items = listOf(
-                WalletHistoryItem(
-                    signature = sig,
-                    blockTimeMs = 1_765_000_000_000L,
-                    status = "Confirmed",
-                    kind = WalletTxKind.SEND,
-                    title = "Sent USDC, \"Split Bill\"",
-                    subtitle = "To friend.skr",
-                    primarySymbol = "USDC",
-                    primaryMint = VigilViewModel.USDC_MINT,
-                    primaryImageUrl = null,
-                    primaryDelta = -12.5,
-                    primaryUsdValue = 12.5,
-                    secondarySymbol = null,
-                    secondaryMint = null,
-                    secondaryDelta = null,
-                    counterparty = "friend.skr",
-                    protocol = "Solana Pay",
-                    feeSol = 0.000005,
-                    memo = "Pizza, drinks & \"tip\"",
-                    network = "mainnet",
-                    explorerUrl = "https://solscan.io/tx/$sig",
-                ),
-            ),
-        )
-        val lines = csv.trimEnd().lines()
-        assertEquals(2, lines.size)
-        assertEquals(17, lines[0].split(',').size)
-        assertTrue(lines[1].contains("\"Sent USDC, \"\"Split Bill\"\"\""))
-        assertTrue(lines[1].contains("\"Pizza, drinks & \"\"tip\"\"\""))
-        assertEquals(17, parseRfc4180Row(lines[1]).size)
-    }
-
-    @Test
     fun minContextSlotCalculationGuardsPhantomSchemaAndRpcLag() {
         // Normal Mainnet/Devnet slot applies a small lag cushion without overflowing Int
         assertEquals(481_220_285, SolanaRpcClient.computeSafeMinContextSlot(481_220_301L, null))
@@ -407,36 +366,5 @@ class PhaseNProductionSuiteTest {
             return true
         }
         return false
-    }
-
-    private fun parseRfc4180Row(line: String): List<String> {
-        val cells = mutableListOf<String>()
-        val sb = StringBuilder()
-        var inQuotes = false
-        var i = 0
-        while (i < line.length) {
-            val c = line[i]
-            when {
-                inQuotes && c == '"' && i + 1 < line.length && line[i + 1] == '"' -> {
-                    sb.append('"')
-                    i += 2
-                }
-                c == '"' -> {
-                    inQuotes = !inQuotes
-                    i++
-                }
-                !inQuotes && c == ',' -> {
-                    cells += sb.toString()
-                    sb.setLength(0)
-                    i++
-                }
-                else -> {
-                    sb.append(c)
-                    i++
-                }
-            }
-        }
-        cells += sb.toString()
-        return cells
     }
 }

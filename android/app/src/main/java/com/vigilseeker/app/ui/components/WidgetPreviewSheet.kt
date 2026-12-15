@@ -385,10 +385,10 @@ fun WidgetPreviewSheet(
                                         masked = state.hideBalances,
                                     ),
                                     color = Color(0xFFFAF6EE),
-                                    fontFamily = VigilFonts.Display,
+                                    fontFamily = if (state.hideBalances) VigilFonts.Body else VigilFonts.Display,
                                     fontSize = 27.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.6).sp,
+                                    letterSpacing = if (state.hideBalances) 2.sp else (-0.6).sp,
                                     style = TextStyle(fontFeatureSettings = "tnum"),
                                 )
                                 Spacer(Modifier.height(5.dp))

@@ -577,7 +577,7 @@ object BubbleGraphLayoutEngine {
                     val localIdx = clusterMemberIndex.getOrDefault(node.clusterId, 0)
                     clusterMemberIndex[node.clusterId] = localIdx + 1
                     val subAngle = localIdx * 2.15 + node.clusterId * 0.9
-                    val subDist = minDim * 0.095f + localIdx * (minDim * 0.015f)
+                    val subDist = minDim * 0.135f + localIdx * (minDim * 0.022f)
                     (anchor.first + cos(subAngle).toFloat() * subDist) to
                         (anchor.second + sin(subAngle).toFloat() * subDist)
                 }
@@ -611,6 +611,8 @@ object BubbleGraphLayoutEngine {
         val bodyById = bodies.associateBy { it.node.id }
         val pad = (minDim * 0.032f).coerceAtLeast(12f)
         val minGap = (minDim * 0.020f).coerceAtLeast(10f)
+        // Give connected cluster orbs an unmistakable visible bridge gap so connecting lines are never hidden under orb rims
+        val clusterBridgeGap = (minGap + minDim * 0.056f).coerceAtLeast(minGap + 28f)
 
         repeat(72) { step ->
             val cooling = 1f - (step / 80f)
@@ -621,7 +623,7 @@ object BubbleGraphLayoutEngine {
                 val dx = b.x - a.x
                 val dy = b.y - a.y
                 val dist = hypot(dx, dy).coerceAtLeast(0.01f)
-                val targetLen = a.r + b.r + minGap + minDim * 0.018f
+                val targetLen = a.r + b.r + clusterBridgeGap + minDim * 0.012f
                 val force = (dist - targetLen) * 0.09f * cooling
                 val fx = (dx / dist) * force
                 val fy = (dy / dist) * force
@@ -637,7 +639,7 @@ object BubbleGraphLayoutEngine {
                     }
                     else -> cx to cy
                 }
-                val pull = if (b.node.clusterId != null) 0.032f else 0.012f
+                val pull = if (b.node.clusterId != null) 0.024f else 0.012f
                 b.vx += (gx - b.x) * pull * cooling
                 b.vy += (gy - b.y) * pull * cooling
             }
@@ -650,7 +652,7 @@ object BubbleGraphLayoutEngine {
                     val dy = b.y - a.y
                     val dist = hypot(dx, dy).coerceAtLeast(0.01f)
                     val sameCluster = a.node.clusterId != null && a.node.clusterId == b.node.clusterId
-                    val desired = a.r + b.r + if (sameCluster) minGap else (minGap + minDim * 0.014f)
+                    val desired = a.r + b.r + if (sameCluster) clusterBridgeGap else (minGap + minDim * 0.014f)
                     if (dist < desired) {
                         val push = (desired - dist) * 0.52f
                         val ux = dx / dist
@@ -663,6 +665,41 @@ object BubbleGraphLayoutEngine {
                         val uy = dy / dist
                         a.vx -= ux * repel; a.vy -= uy * repel
                         b.vx += ux * repel; b.vy += uy * repel
+                    }
+                }
+            }
+
+            // Keep independent / foreign bubbles cleanly outside each connected cluster's membrane so no
+            // unlinked bubble ever intrudes across a cluster's connecting bridge or triangle interior.
+            if (clusterIds.isNotEmpty()) {
+                for (cid in clusterIds) {
+                    val members = bodies.filter { it.node.clusterId == cid }
+                    if (members.size < 2) continue
+                    var mx = 0f
+                    var my = 0f
+                    for (m in members) {
+                        mx += m.x
+                        my += m.y
+                    }
+                    mx /= members.size
+                    my /= members.size
+                    var cr = 0f
+                    for (m in members) {
+                        val d = hypot(m.x - mx, m.y - my) + m.r
+                        if (d > cr) cr = d
+                    }
+                    val keepOutR = cr + minGap * 1.15f
+                    for (b in bodies) {
+                        if (b.node.clusterId == cid) continue
+                        val dx = b.x - mx
+                        val dy = b.y - my
+                        val dist = hypot(dx, dy).coerceAtLeast(0.01f)
+                        val desiredOut = keepOutR + b.r
+                        if (dist < desiredOut) {
+                            val push = (desiredOut - dist) * 0.42f
+                            b.x += (dx / dist) * push
+                            b.y += (dy / dist) * push
+                        }
                     }
                 }
             }
@@ -683,7 +720,8 @@ object BubbleGraphLayoutEngine {
                     val dx = b.x - a.x
                     val dy = b.y - a.y
                     val dist = hypot(dx, dy).coerceAtLeast(0.01f)
-                    val desired = a.r + b.r + minGap
+                    val sameCluster = a.node.clusterId != null && a.node.clusterId == b.node.clusterId
+                    val desired = a.r + b.r + if (sameCluster) clusterBridgeGap else minGap
                     if (dist < desired) {
                         val push = (desired - dist) * 0.52f
                         val ux = dx / dist

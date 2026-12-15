@@ -111,9 +111,9 @@ internal const val WALLET_FLOW_SCOPE_NOTE =
 internal const val WALLET_FLOW_SCOPE_COMPACT =
     "Scope: ~50 recent transfers + initial funding, dust < \$0.50 hidden"
 internal const val TOKEN_HOLDER_SCOPE_NOTE =
-    "Scope: top 32 holders; checks shared funding and direct transfers across top 20 non-pool wallets. Pools and exchanges are excluded."
+    "Scope: top 32 holders; checks shared funding and direct transfers across top 16 non-pool wallets. Pools and exchanges are excluded."
 internal const val TOKEN_HOLDER_SCOPE_COMPACT =
-    "Scope: top 32 holders, links checked on top 20 non-pool wallets"
+    "Scope: top 32 holders, links checked on top 16 non-pool wallets"
 
 // =========================================================================
 // 1. WALLET SOURCE & FLOW BUBBLE SECTION (Inline Preview + Responsive Split + Full-Screen Launch)
@@ -1421,6 +1421,7 @@ internal fun TokenClusterInteractiveCanvas(
 
             // 2. Smooth organic Convex Hull membranes wrapping each linked insider cluster
             val groupedByCluster = filteredNodes.filter { it.clusterId != null }.groupBy { it.clusterId!! }
+            val pendingHullLabels = ArrayList<Triple<Offset, String, Color>>(groupedByCluster.size)
             for ((cid, members) in groupedByCluster) {
                 val memberBubbles = members.mapNotNull { liveBubbles[it.id] }
                 if (memberBubbles.size < 2) continue
@@ -1435,41 +1436,17 @@ internal fun TokenClusterInteractiveCanvas(
                     color = col.copy(alpha = 0.42f),
                     style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
                 )
-                // Cluster summary badge cleanly floating at top of hull
+                // Queue cluster summary pill to draw ABOVE orbs so bubbles never clip the label
                 val topPt = screenHull.minByOrNull { it.y }
                 val clusterMeta = clusterMap.clusters.firstOrNull { it.clusterId == cid }
                 if (topPt != null && clusterMeta != null) {
                     val tag = "${clusterMeta.label} (${String.format(Locale.US, "%.1f%%", clusterMeta.combinedPct)})"
-                    hullLabelPaint.color = col.toArgb()
-                    drawContext.canvas.nativeCanvas.drawText(tag, topPt.x, topPt.y - with(density) { 6.dp.toPx() }, hullLabelPaint)
+                    pendingHullLabels.add(Triple(Offset(topPt.x, topPt.y - with(density) { 8.dp.toPx() }), tag, col))
                 }
             }
 
-            // 3. Forensic proof edges between linked wallets
+            // 3. Luminous 3D Holder Orbs
             val hasSelection = selectedNodeId != null
-            for (edge in filteredEdges) {
-                val a = liveBubbles[edge.fromId] ?: continue
-                val b = liveBubbles[edge.toId] ?: continue
-                val sa = toScreen(a.x, a.y)
-                val sb = toScreen(b.x, b.y)
-                val isSel = !hasSelection || (edge.fromId in connectedIds && edge.toId in connectedIds)
-                val edgeColor = when (edge.kind) {
-                    HolderLinkKind.SAME_TX_BUNDLE, HolderLinkKind.DIRECT_TRANSFER -> VigilPalette.Danger
-                    HolderLinkKind.SHARED_FUNDER -> VigilPalette.Caution
-                }
-                drawLine(
-                    color = edgeColor.copy(alpha = if (isSel) 0.88f else 0.16f),
-                    start = sa,
-                    end = sb,
-                    strokeWidth = (if (isSel) 2.4.dp else 1.5.dp).toPx(),
-                    cap = StrokeCap.Round,
-                    pathEffect = if (edge.kind == HolderLinkKind.SHARED_FUNDER) {
-                        PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
-                    } else null,
-                )
-            }
-
-            // 4. Luminous 3D Holder Orbs
             val sortedNodes = filteredNodes.sortedBy { n ->
                 when {
                     n.id == draggedNodeId -> 3
@@ -1548,10 +1525,11 @@ internal fun TokenClusterInteractiveCanvas(
                         }
                         val baseSubPx = with(density) { 8.8.sp.toPx() }
                         val minSubPx = with(density) { 6.8.sp.toPx() }
-                        subPaint.color = if (node.excludedFromRisk && node.entityType != BubbleEntityType.CEX) {
-                            VigilPalette.InkSecondary.copy(alpha = dimFactor).toArgb()
-                        } else {
-                            rimCol.copy(alpha = (0.95f * dimFactor).coerceIn(0f, 1f)).toArgb()
+                        subPaint.color = when {
+                            node.clusterId != null -> Color(0xFFFFE5E8).copy(alpha = (0.94f * dimFactor).coerceIn(0f, 1f)).toArgb()
+                            node.excludedFromRisk && node.entityType != BubbleEntityType.CEX ->
+                                VigilPalette.InkSecondary.copy(alpha = dimFactor).toArgb()
+                            else -> rimCol.copy(alpha = (0.95f * dimFactor).coerceIn(0f, 1f)).toArgb()
                         }
                         subPaint.fitToBubble(tag, maxWidthPx = r * 1.42f, baseSizePx = baseSubPx, minSizePx = minSubPx)
                         drawContext.canvas.nativeCanvas.drawText(
@@ -1562,6 +1540,99 @@ internal fun TokenClusterInteractiveCanvas(
                         )
                     }
                 }
+            }
+
+            // 4. Luminous perimeter-to-perimeter forensic connection bridges (drawn ABOVE orbs so connected lines are unmistakable)
+            for (edge in filteredEdges) {
+                val a = liveBubbles[edge.fromId] ?: continue
+                val b = liveBubbles[edge.toId] ?: continue
+                val sa = toScreen(a.x, a.y)
+                val sb = toScreen(b.x, b.y)
+                val dx = sb.x - sa.x
+                val dy = sb.y - sa.y
+                val dist = hypot(dx, dy).coerceAtLeast(1f)
+                val ux = dx / dist
+                val uy = dy / dist
+                val ra = a.radius * scale
+                val rb = b.radius * scale
+                val startPt = if (dist > ra + rb + 4.dp.toPx()) {
+                    Offset(sa.x + ux * (ra + 1.5.dp.toPx()), sa.y + uy * (ra + 1.5.dp.toPx()))
+                } else {
+                    sa
+                }
+                val endPt = if (dist > ra + rb + 4.dp.toPx()) {
+                    Offset(sb.x - ux * (rb + 1.5.dp.toPx()), sb.y - uy * (rb + 1.5.dp.toPx()))
+                } else {
+                    sb
+                }
+                val isSel = !hasSelection || (edge.fromId in connectedIds && edge.toId in connectedIds)
+                val edgeColor = when (edge.kind) {
+                    HolderLinkKind.SAME_TX_BUNDLE, HolderLinkKind.DIRECT_TRANSFER -> VigilPalette.Danger
+                    HolderLinkKind.SHARED_FUNDER -> VigilPalette.Caution
+                }
+                val dashEffect = if (edge.kind == HolderLinkKind.SHARED_FUNDER) {
+                    PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                } else {
+                    null
+                }
+                // Outer luminous aura stroke
+                drawLine(
+                    color = edgeColor.copy(alpha = if (isSel) 0.34f else 0.08f),
+                    start = startPt,
+                    end = endPt,
+                    strokeWidth = (if (isSel) 6.5.dp else 3.dp).toPx(),
+                    cap = StrokeCap.Round,
+                    pathEffect = dashEffect,
+                )
+                // Razor-sharp core bridge line
+                drawLine(
+                    color = edgeColor.copy(alpha = if (isSel) 0.98f else 0.22f),
+                    start = startPt,
+                    end = endPt,
+                    strokeWidth = (if (isSel) 2.6.dp else 1.5.dp).toPx(),
+                    cap = StrokeCap.Round,
+                    pathEffect = dashEffect,
+                )
+                // Bright rim anchor dots & midpoint link bead
+                if (isSel) {
+                    val anchorR = 3.2.dp.toPx()
+                    drawCircle(color = edgeColor, radius = anchorR, center = startPt)
+                    drawCircle(color = Color.White.copy(alpha = 0.88f), radius = 1.4.dp.toPx(), center = startPt)
+                    drawCircle(color = edgeColor, radius = anchorR, center = endPt)
+                    drawCircle(color = Color.White.copy(alpha = 0.88f), radius = 1.4.dp.toPx(), center = endPt)
+                    val midPt = Offset((startPt.x + endPt.x) * 0.5f, (startPt.y + endPt.y) * 0.5f)
+                    drawCircle(color = Color(0xFF151210), radius = 4.2.dp.toPx(), center = midPt)
+                    drawCircle(color = edgeColor, radius = 2.6.dp.toPx(), center = midPt)
+                }
+            }
+
+            // 5. Draw Cluster Summary Pills ABOVE all orbs so labels are never clipped behind bubbles
+            for ((anchor, tag, col) in pendingHullLabels) {
+                val textW = hullLabelPaint.measureText(tag)
+                val padX = 8.dp.toPx()
+                val pillW = textW + padX * 2f
+                val pillH = 20.dp.toPx()
+                val pillTop = anchor.y - pillH * 0.72f
+                drawRoundRect(
+                    color = Color(0xEB151210),
+                    topLeft = Offset(anchor.x - pillW * 0.5f, pillTop),
+                    size = Size(pillW, pillH),
+                    cornerRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f),
+                )
+                drawRoundRect(
+                    color = col.copy(alpha = 0.55f),
+                    topLeft = Offset(anchor.x - pillW * 0.5f, pillTop),
+                    size = Size(pillW, pillH),
+                    cornerRadius = CornerRadius(pillH * 0.5f, pillH * 0.5f),
+                    style = Stroke(width = 0.9.dp.toPx()),
+                )
+                hullLabelPaint.color = col.toArgb()
+                drawContext.canvas.nativeCanvas.drawText(
+                    tag,
+                    anchor.x,
+                    pillTop + pillH * 0.70f,
+                    hullLabelPaint,
+                )
             }
         }
 
@@ -1667,14 +1738,8 @@ private fun DrawScope.drawSpatialDotGrid(
     viewCy: Float,
     gridSpacingPx: Float,
 ) {
-    // Rich dark Warm Carbon vignette backdrop
-    drawRect(
-        brush = Brush.radialGradient(
-            colors = listOf(Color(0xFF171310), Color(0xFF0E0C0B), Color(0xFF090807)),
-            center = Offset(viewCx, viewCy),
-            radius = maxOf(size.width, size.height) * 0.78f,
-        ),
-    )
+    // Pure matte obsidian canvas (zero un-dithered radial banding rings)
+    drawRect(color = Color(0xFF0B0A09))
 
     val step = (gridSpacingPx * scale).coerceIn(20f, 96f)
     val ox = ((viewCx + panOffset.x) % step + step) % step

@@ -43,6 +43,7 @@ function getMainnetRpcs(): string[] {
     list.push(custom);
   }
   list.push("https://solana-rpc.publicnode.com");
+  list.push("https://api.zan.top/solana-mainnet");
   list.push("https://api.mainnet-beta.solana.com");
   return Array.from(new Set(list));
 }

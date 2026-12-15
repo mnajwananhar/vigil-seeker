@@ -207,6 +207,7 @@ function getRpcUrls(network: "mainnet" | "devnet"): string[] {
   const list: string[] = [];
   if (custom && !custom.includes("api.mainnet-beta.solana.com")) list.push(custom);
   list.push("https://solana-rpc.publicnode.com");
+  list.push("https://api.zan.top/solana-mainnet");
   list.push("https://api.mainnet-beta.solana.com");
   return Array.from(new Set(list));
 }
@@ -291,10 +292,15 @@ async function rpcParallelSingles(
   rpcUrls: string[],
   calls: Array<{ method: string; params: unknown[] }>,
   timeoutMs = 4_500,
-  concurrency = 6
+  concurrency = 4,
+  maxFallbackRetries = 8
 ): Promise<Map<number, any>> {
   const out = new Map<number, any>();
-  if (calls.length === 0) return out;
+  if (calls.length === 0 || rpcUrls.length === 0) return out;
+  // Stripe calls across primary non-foundation RPCs (PublicNode + ZAN) to stay under per-host RPS limits
+  const stripePool = rpcUrls.filter((u) => !u.includes("api.mainnet-beta.solana.com"));
+  const activePool = stripePool.length > 0 ? stripePool : rpcUrls;
+  let fallbackUsed = 0;
   let cursor = 0;
   const workerCount = Math.min(concurrency, calls.length);
   await Promise.all(
@@ -302,7 +308,15 @@ async function rpcParallelSingles(
       while (cursor < calls.length) {
         const idx = cursor++;
         const c = calls[idx];
-        const res = await rpcSingle<any>(rpcUrls, c.method, c.params, timeoutMs);
+        const primaryUrl = activePool[idx % activePool.length];
+        let res = await rpcSingle<any>([primaryUrl], c.method, c.params, timeoutMs);
+        if ((res === undefined || res === null) && rpcUrls.length > 1 && fallbackUsed < maxFallbackRetries) {
+          fallbackUsed++;
+          const altUrl = activePool.length > 1
+            ? activePool[(idx + 1) % activePool.length]
+            : rpcUrls.find((u) => u !== primaryUrl) ?? primaryUrl;
+          res = await rpcSingle<any>([altUrl], c.method, c.params, timeoutMs);
+        }
         if (res !== undefined && res !== null) {
           out.set(idx, res);
         }
@@ -313,38 +327,21 @@ async function rpcParallelSingles(
 }
 
 /**
- * Smart RPC batcher:
- * - Uses bounded parallel single calls for `getTransaction` (avoids PublicNode 400 batch block)
- * - Uses chunked JSON-RPC batch arrays (max 6) for lightweight methods like `getSignaturesForAddress`
+ * Smart RPC executor:
+ * Public Mainnet RPCs (PublicNode / Solana Foundation) return HTTP 403 Forbidden to JSON-RPC
+ * array batches sent from Cloudflare Worker IPs, while serving single JSON-RPC POSTs at 200 OK.
+ * Always use bounded-concurrency parallel single calls with a strict fallback retry budget so
+ * Cloudflare Workers never hit 403 batch blocks or the 50-subrequest per-invocation cap.
  */
 async function rpcBatch(
   rpcUrls: string[],
   calls: Array<{ method: string; params: unknown[] }>,
   timeoutMs = 5_000,
-  chunkSize = 6
+  chunkSize = 5,
+  maxFallbackRetries = 3
 ): Promise<Map<number, any>> {
   if (calls.length === 0) return new Map();
-  if (calls.some((c) => c.method === "getTransaction")) {
-    return rpcParallelSingles(rpcUrls, calls, timeoutMs, chunkSize);
-  }
-  const out = new Map<number, any>();
-  const chunks: Array<Array<{ id: number; method: string; params: unknown[] }>> = [];
-  for (let i = 0; i < calls.length; i += chunkSize) {
-    chunks.push(
-      calls.slice(i, i + chunkSize).map((c, offset) => ({
-        id: i + offset,
-        method: c.method,
-        params: c.params,
-      }))
-    );
-  }
-  const results = await Promise.all(chunks.map((ch) => rpcBatchChunk(rpcUrls, ch, timeoutMs)));
-  for (const m of results) {
-    for (const [k, v] of m.entries()) {
-      out.set(k, v);
-    }
-  }
-  return out;
+  return rpcParallelSingles(rpcUrls, calls, timeoutMs, chunkSize, maxFallbackRetries);
 }
 
 export interface TxDirectionalFlow {
@@ -1476,7 +1473,7 @@ export function computeHolderClusters(params: {
  */
 export async function fetchTokenClusterMap(mintAddress: string): Promise<TokenClusterMapResponse> {
   const cleanMint = mintAddress.trim();
-  return withGraphCache(`token_cluster_v6_${cleanMint}`, 180_000, async () => {
+  return withGraphCache(`token_cluster_v9_${cleanMint}`, 180_000, async () => {
     const rpcs = getRpcUrls("mainnet");
 
     // 1. Fetch up to 36 top holders from CoinGecko Pro; supplement/fallback with live Solana RPC getTokenLargestAccounts (20)
@@ -1599,10 +1596,11 @@ export async function fetchTokenClusterMap(mintAddress: string): Promise<TokenCl
       .sort((a, b) => b.percentage - a.percentage)
       .map((h, idx) => ({ ...h, rank: idx + 1 }));
 
-    // 3. Real On-Chain Link Detection across top 20 non-LP/non-CEX wallet holders (only 2 batched RPC POSTs!)
+    // 3. Real On-Chain Link Detection across top 16 non-LP/non-CEX wallet holders
+    // Strictly <= 39 total subrequests worst-case (16 sigs + 14 txs + <=6 fallbacks + 3 setup) to stay safely under CF 50-subrequest limit
     const candidateWallets = resolvedHolders
       .filter((h) => !isNonSybilEntity(h.entityType))
-      .slice(0, 20);
+      .slice(0, 16);
     const candidateSet = new Set(candidateWallets.map((w) => w.ownerAddress));
 
     const rawEdges: Array<{
@@ -1615,20 +1613,24 @@ export async function fetchTokenClusterMap(mintAddress: string): Promise<TokenCl
     }> = [];
 
     if (candidateWallets.length >= 2) {
-      // Batch 1: Fetch up to 15 recent signatures for each of the top 20 wallets in 1 HTTP POST
-      const sigBatch = await rpcBatch(
+      // Pass 1: Parallel single getSignaturesForAddress on each holder's TOKEN ACCOUNT (ATA for this mint!)
+      // Single JSON-RPC POSTs bypass PublicNode 403 batch rejection on Cloudflare Worker IPs.
+      const sigBatch = await rpcParallelSingles(
         rpcs,
         candidateWallets.map((w) => ({
           method: "getSignaturesForAddress",
-          params: [w.ownerAddress, { limit: 15 }],
+          params: [w.tokenAccountAddress ?? w.ownerAddress, { limit: 15 }],
         })),
-        6_500
+        5_500,
+        5,
+        3
       );
 
       const sigToOwners = new Map<string, string[]>();
       const txSignaturesToFetch: Array<{ sig: string; owner: string }> = [];
       const seenTxSig = new Set<string>();
 
+      // Pass A: Oldest signature in window for each top holder (catches funding/distribution/bundle origins first)
       candidateWallets.forEach((w, idx) => {
         const rows = (sigBatch.get(idx) ?? []) as Array<{ signature?: string; err?: unknown }>;
         const valid = rows.filter((r) => typeof r?.signature === "string" && !r.err);
@@ -1638,18 +1640,27 @@ export async function fetchTokenClusterMap(mintAddress: string): Promise<TokenCl
           if (!list.includes(w.ownerAddress)) list.push(w.ownerAddress);
           sigToOwners.set(s, list);
         }
-        // Pick oldest signature in window (funding origin probe) + latest signature (recent transfer probe)
-        const picks: string[] = [];
-        if (valid.length > 0) picks.push(valid[valid.length - 1].signature!);
-        if (valid.length > 1) picks.push(valid[0].signature!);
-        for (const s of picks) {
-          if (txSignaturesToFetch.length < 26 && seenTxSig.add(s)) {
-            txSignaturesToFetch.push({ sig: s, owner: w.ownerAddress });
+        if (valid.length > 0 && txSignaturesToFetch.length < 14) {
+          const oldest = valid[valid.length - 1].signature!;
+          if (seenTxSig.add(oldest)) {
+            txSignaturesToFetch.push({ sig: oldest, owner: w.ownerAddress });
+          }
+        }
+      });
+      // Pass B: Latest signature if budget remains (up to 14 total getTransaction calls)
+      candidateWallets.forEach((w, idx) => {
+        if (txSignaturesToFetch.length >= 14) return;
+        const rows = (sigBatch.get(idx) ?? []) as Array<{ signature?: string; err?: unknown }>;
+        const valid = rows.filter((r) => typeof r?.signature === "string" && !r.err);
+        if (valid.length > 1) {
+          const newest = valid[0].signature!;
+          if (seenTxSig.add(newest)) {
+            txSignaturesToFetch.push({ sig: newest, owner: w.ownerAddress });
           }
         }
       });
 
-      // Layer 1: Shared Transaction Signature -> instant SAME_TX_BUNDLE proof (0 extra RPC calls)
+      // Layer 1: Shared Transaction Signature -> instant SAME_TX_BUNDLE / DIRECT_TRANSFER proof (0 extra RPC calls!)
       for (const [sig, owners] of sigToOwners.entries()) {
         if (owners.length < 2) continue;
         for (let i = 0; i < owners.length; i++) {
@@ -1658,7 +1669,7 @@ export async function fetchTokenClusterMap(mintAddress: string): Promise<TokenCl
               fromAddr: owners[i],
               toAddr: owners[j],
               kind: "SAME_TX_BUNDLE",
-              evidence: `Same transaction ${shortAddr(sig)}`,
+              evidence: `Shared token transaction ${shortAddr(sig)}`,
               sharedFunderAddress: null,
               sampleSignature: sig,
             });
@@ -1666,18 +1677,20 @@ export async function fetchTokenClusterMap(mintAddress: string): Promise<TokenCl
         }
       }
 
-      // Batch 2: Decode up to 16 selected transactions in 1 HTTP POST to detect DIRECT_TRANSFER & SHARED_FUNDER
+      // Pass 2: Decode up to 14 selected transactions (bounded concurrency 4, <=3 fallback retries)
       if (txSignaturesToFetch.length > 0) {
-        const txBatch = await rpcBatch(
+        const txBatch = await rpcParallelSingles(
           rpcs,
           txSignaturesToFetch.map((item) => ({
             method: "getTransaction",
             params: [item.sig, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }],
           })),
-          7_500
+          5_500,
+          4,
+          3
         );
 
-        const funderToOwners = new Map<string, Array<{ owner: string; sig: string }>>();
+        const funderToOwners = new Map<string, Array<{ owner: string; sig: string; viaToken: boolean }>>();
 
         txSignaturesToFetch.forEach((item, idx) => {
           const tx = txBatch.get(idx);
@@ -1685,7 +1698,7 @@ export async function fetchTokenClusterMap(mintAddress: string): Promise<TokenCl
           const info = extractTxParticipants(tx, item.owner);
           const holder = mergedByOwner.get(item.owner);
 
-          // Layer 2: Direct wallet-to-wallet transfer between two top holders
+          // Layer 2: Direct wallet-to-wallet transfer between two top holders (caught via token balance deltas & SOL deltas)
           for (const cp of info.directCounterparties) {
             if (cp !== item.owner && candidateSet.has(cp)) {
               rawEdges.push({
@@ -1699,32 +1712,47 @@ export async function fetchTokenClusterMap(mintAddress: string): Promise<TokenCl
             }
           }
 
-          // Layer 3: Record SOL funder (CEX gets labeled cleanly; private wallets checked for shared funding)
+          // Layer 3: Record SOL funder OR shared private token distributor (skipping CEX/DEX/LP/programs)
+          const potentialSources: Array<{ addr: string; viaToken: boolean }> = [];
           if (info.funder && info.funder !== item.owner && !INFRA_EXCLUSION_SET.has(info.funder)) {
-            const funderEntity = classifySolanaEntity(info.funder);
+            potentialSources.push({ addr: info.funder, viaToken: false });
+          }
+          for (const fl of info.directionalFlows) {
+            if (fl.direction === "IN" && fl.counterparty !== item.owner && !INFRA_EXCLUSION_SET.has(fl.counterparty)) {
+              if (!potentialSources.some((p) => p.addr === fl.counterparty)) {
+                potentialSources.push({ addr: fl.counterparty, viaToken: true });
+              }
+            }
+          }
+
+          for (const src of potentialSources) {
+            const funderEntity = classifySolanaEntity(src.addr);
             if (holder && !holder.funderAddress) {
-              holder.funderAddress = info.funder;
+              holder.funderAddress = src.addr;
               holder.funderLabel = funderEntity.label;
             }
             if (!isNonSybilEntity(funderEntity.entityType)) {
-              const list = funderToOwners.get(info.funder) ?? [];
+              const list = funderToOwners.get(src.addr) ?? [];
               if (!list.some((x) => x.owner === item.owner)) {
-                list.push({ owner: item.owner, sig: item.sig });
+                list.push({ owner: item.owner, sig: item.sig, viaToken: src.viaToken });
               }
-              funderToOwners.set(info.funder, list);
+              funderToOwners.set(src.addr, list);
             }
           }
         });
 
         for (const [funderAddr, fundedList] of funderToOwners.entries()) {
           if (fundedList.length < 2) continue;
+          const viaToken = fundedList.every((x) => x.viaToken);
           for (let i = 0; i < fundedList.length; i++) {
             for (let j = i + 1; j < fundedList.length; j++) {
               rawEdges.push({
                 fromAddr: fundedList[i].owner,
                 toAddr: fundedList[j].owner,
                 kind: "SHARED_FUNDER",
-                evidence: `Both funded by ${shortAddr(funderAddr)}`,
+                evidence: viaToken
+                  ? `Both received tokens from ${shortAddr(funderAddr)}`
+                  : `Both funded by ${shortAddr(funderAddr)}`,
                 sharedFunderAddress: funderAddr,
                 sampleSignature: fundedList[i].sig,
               });

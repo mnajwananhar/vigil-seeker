@@ -107,7 +107,6 @@ import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.ui.theme.VigilSpacing
-import com.vigilseeker.app.util.CsvStatementExporter
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.VigilClipboard
@@ -532,15 +531,6 @@ fun VaultScreen(
                                 HapticEngine.pulseTick(ctx)
                                 selectedTxDetail = tx
                             },
-                            onExportCsv = { rowsToExport ->
-                                val ok = CsvStatementExporter.shareWalletHistoryCsv(
-                                    context = ctx,
-                                    walletAddress = state.walletAddress.orEmpty(),
-                                    cluster = state.solanaCluster,
-                                    items = rowsToExport,
-                                )
-                                if (!ok) onCopyFeedback("Could not export CSV statement")
-                            },
                             currency = state.displayCurrency,
                             usdToFiatRate = state.usdToDisplayRate,
                         )
@@ -606,7 +596,6 @@ internal fun WalletHistoryFeedSection(
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onSelectItem: (WalletHistoryItem) -> Unit,
-    onExportCsv: ((List<WalletHistoryItem>) -> Unit)? = null,
     currency: DisplayCurrency = DisplayCurrency.USD,
     usdToFiatRate: Double = 1.0,
 ) {
@@ -628,7 +617,7 @@ internal fun WalletHistoryFeedSection(
         ) {
             Row(
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -645,33 +634,6 @@ internal fun WalletHistoryFeedSection(
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                        )
-                    }
-                }
-            }
-            if (onExportCsv != null && filtered.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    onClick = { onExportCsv(filtered) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = VigilPalette.SurfaceMid,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_v_share),
-                            contentDescription = "Export CSV",
-                            tint = VigilPalette.Volt,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = "CSV",
-                            color = VigilPalette.InkPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
                         )
                     }
                 }
@@ -1560,14 +1522,13 @@ private fun ConnectedSeekerPassHero(
                     modifier = Modifier
                         .matchParentSize()
                         .background(
-                            Brush.radialGradient(
+                            Brush.linearGradient(
                                 colors = listOf(
-                                    Color(0x29FF6A2B),
-                                    Color(0x0AFF6A2B),
-                                    Color.Transparent,
+                                    Color(0x00FF6A2B),
+                                    Color(0x14FF6A2B),
                                 ),
-                                center = Offset(920f, 60f),
-                                radius = 720f,
+                                start = Offset(0f, 360f),
+                                end = Offset(980f, 0f),
                             ),
                         ),
                 )
@@ -1692,10 +1653,10 @@ private fun ConnectedSeekerPassHero(
                                 VigilAnimatedMetricText(
                                     text = heroBalanceString,
                                     style = TextStyle(
-                                        fontFamily = VigilFonts.Display,
+                                        fontFamily = if (state.hideBalances) VigilFonts.Body else VigilFonts.Display,
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = heroWholeSize,
-                                        letterSpacing = (-1.2).sp,
+                                        fontSize = if (state.hideBalances) 34.sp else heroWholeSize,
+                                        letterSpacing = if (state.hideBalances) 3.sp else (-1.2).sp,
                                         fontFeatureSettings = "tnum",
                                     ),
                                     color = VigilPalette.InkPrimary,
@@ -2498,10 +2459,10 @@ private fun HoldingRow(
                 text = PriceFormatter.formatCompactDisplay(holding.valueUsd, currency, usdToFiatRate, masked = masked),
                 color = VigilPalette.InkPrimary,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontFamily = VigilFonts.Display,
+                    fontFamily = if (masked) VigilFonts.Body else VigilFonts.Display,
                     fontSize = 16.5.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
+                    letterSpacing = if (masked) 1.5.sp else (-0.3).sp,
                     fontFeatureSettings = "tnum",
                 ),
             )
