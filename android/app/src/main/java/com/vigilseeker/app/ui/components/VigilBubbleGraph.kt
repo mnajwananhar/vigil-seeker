@@ -904,7 +904,12 @@ internal fun WalletFlowInteractiveCanvas(
 
             // 2. Volume-weighted curved conduits + directional arrowheads + animated light pulses
             val hasSelection = selectedNodeId != null
-            for (edge in filteredEdges) {
+            val orderedEdges = filteredEdges.sortedByDescending { it.usdValue * 1000.0 + it.txCount }
+            val placedBadgeCenters = ArrayList<Offset>(12)
+            val minBadgeGapPx = (if (interactiveFullMode) 34.dp else 44.dp).toPx()
+            val edgeClearancePx = 22.dp.toPx()
+            val orbClearancePx = 10.dp.toPx()
+            for (edge in orderedEdges) {
                 val pFrom = liveBubbles[edge.fromId] ?: continue
                 val pTo = liveBubbles[edge.toId] ?: continue
                 val sFrom = toScreen(pFrom.x, pFrom.y)
@@ -927,8 +932,32 @@ internal fun WalletFlowInteractiveCanvas(
                 }
                 val strokeW = ((1.2f + edge.weight.coerceIn(0.15f, 1f) * 2.4f) * (if (isEdgeFocused && hasSelection) 1.2f else 1f)).dp.toPx()
 
-                val edgeBadge = if ((hasSelection && isEdgeFocused) || (scale >= 1.32f && edge.hop == 1)) {
+                val rawBadge = if ((hasSelection && isEdgeFocused) || (scale >= 1.32f && edge.hop == 1)) {
                     formatEdgeCompactLabel(edge, displayCurrency, usdToDisplayRate)
+                } else null
+
+                val edgeBadge = if (!rawBadge.isNullOrBlank()) {
+                    val edx = sTo.x - sFrom.x
+                    val edy = sTo.y - sFrom.y
+                    val elen = hypot(edx, edy).coerceAtLeast(1f)
+                    val fromR = pFrom.radius * scale
+                    val toR = pTo.radius * scale
+                    if (elen > fromR + toR + edgeClearancePx) {
+                        val emidX = (sFrom.x + sTo.x) * 0.5f
+                        val emidY = (sFrom.y + sTo.y) * 0.5f
+                        val eCurve = (elen * 0.13f).coerceIn(10f, 38f)
+                        val ctrlX = emidX - (edy / elen) * eCurve
+                        val ctrlY = emidY + (edx / elen) * eCurve
+                        val bx = 0.25f * sFrom.x + 0.5f * ctrlX + 0.25f * sTo.x
+                        val by = 0.25f * sFrom.y + 0.5f * ctrlY + 0.25f * sTo.y
+                        val clearOfEndpoints = hypot(bx - sFrom.x, by - sFrom.y) > fromR + orbClearancePx &&
+                            hypot(bx - sTo.x, by - sTo.y) > toR + orbClearancePx
+                        val clearOfOtherBadges = placedBadgeCenters.none { hypot(it.x - bx, it.y - by) < minBadgeGapPx }
+                        if (clearOfEndpoints && clearOfOtherBadges) {
+                            placedBadgeCenters.add(Offset(bx, by))
+                            rawBadge
+                        } else null
+                    } else null
                 } else null
 
                 drawDirectedFlowEdge(
@@ -1055,7 +1084,8 @@ internal fun WalletFlowInteractiveCanvas(
                     .align(Alignment.TopStart)
                     .padding(10.dp),
             ) {
-                val depthText = if (flowMap.hop2NodeCount > 0) "${filteredNodes.size} wallets, 2 layers" else "${filteredNodes.size} wallets"
+                val maxLayer = (filteredNodes.maxOfOrNull { it.hop } ?: 1).coerceAtLeast(1)
+                val depthText = if (maxLayer >= 2) "${filteredNodes.size} wallets, $maxLayer layers" else "${filteredNodes.size} wallets"
                 Text(
                     text = depthText,
                     color = VigilPalette.InkSecondary,
@@ -1978,10 +2008,12 @@ internal fun WalletFlowSummaryCard(
                     value = "${flowMap.nodes.size}",
                     tint = VigilPalette.InkPrimary,
                 )
-                if (flowMap.hop2NodeCount > 0) {
+                val maxLayer = (flowMap.nodes.maxOfOrNull { it.hop } ?: 1).coerceAtLeast(1)
+                val deeperCount = maxOf(flowMap.hop2NodeCount, flowMap.nodes.count { it.hop >= 2 })
+                if (deeperCount > 0) {
                     FlowMetricChip(
-                        label = "Layer 2",
-                        value = "+${flowMap.hop2NodeCount}",
+                        label = "Layer $maxLayer",
+                        value = "+$deeperCount",
                         tint = VigilPalette.Caution,
                     )
                 }

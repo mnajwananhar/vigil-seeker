@@ -347,8 +347,10 @@ fun VigilFullScreenGraphStudio(
                                         )
                                         StudioMetricGlassChip("In", PriceFormatter.formatCompactDisplay(flowMap.totalInflowUsd, state.displayCurrency, state.usdToDisplayRate), VigilPalette.Safe)
                                         StudioMetricGlassChip("Out", PriceFormatter.formatCompactDisplay(flowMap.totalOutflowUsd, state.displayCurrency, state.usdToDisplayRate), VigilPalette.Volt)
-                                        if (flowMap.hop2NodeCount > 0) {
-                                            StudioMetricGlassChip("Layer 2", "+${flowMap.hop2NodeCount}", VigilPalette.Caution)
+                                        val maxLayer = (flowMap.nodes.maxOfOrNull { it.hop } ?: 1).coerceAtLeast(1)
+                                        val deeperCount = maxOf(flowMap.hop2NodeCount, flowMap.nodes.count { it.hop >= 2 })
+                                        if (deeperCount > 0) {
+                                            StudioMetricGlassChip("Layer $maxLayer", "+$deeperCount", VigilPalette.Caution)
                                         }
                                         if (flowMap.filteredDustCount > 0) {
                                             StudioMetricGlassChip("Dust hidden", "${flowMap.filteredDustCount}", VigilPalette.InkMuted)

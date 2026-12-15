@@ -808,7 +808,7 @@ fun WatchedWalletDetailScreen(
                             item(key = "detail_tokens_search") {
                                 WalletTokenSearchField(
                                     query = detailTokenSearch,
-                                    totalTokenCount = totalDetailCount,
+                                    totalTokenCount = if (cleanHoldings.isNotEmpty()) cleanHoldings.size else totalDetailCount,
                                     onQueryChange = { detailTokenSearch = it },
                                 )
                             }
