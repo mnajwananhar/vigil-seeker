@@ -1,154 +1,132 @@
-# VIGIL v4.1 — Liquid-Glass On-Chain Liquidity & Rug-Radar Companion for Solana Seeker
+# VIGIL
 
-> **Track:** Long Tail Hackathon — Seeker Mobile Apps with CoinGecko Data  
-> **Built natively for Android & Solana Seeker** from the official Solana Mobile `kotlin-compose-minimal` template (`Kotlin`, `Jetpack Compose`, `Coil`, `Seeker Connect 0.2.0`).
+Android security bodyguard and daily Solana trading app built natively for Solana Seeker (Kotlin + Jetpack Compose).
 
-**VIGIL v4.1** turns a Solana Seeker phone into a pocket-ready **Solana DEX liquidity & rug-risk radar** crafted in a luminous **Liquid-Glass** native mobile finance design system (pearl-glacier atmospheric mist canvas, translucent `vigilGlass` frosted cards with specular top-left light rims, floating frosted bottom dock with scroll-edge fade mist, editorial Cobalt hairline underline tabs, Deep Cobalt `#0052FF` accent, tabular `Plus Jakarta Sans`, **100% live CoinGecko/GeckoTerminal/DexScreener token logos + real DEX micro-badges**, **custom semantic vector safety icons**, official **CoinGecko & GeckoTerminal brand attribution marks**, and a **brushed anodized titanium Solana Seeker Pass** card). Launch straight into live Solana Markets to inspect CoinGecko & GeckoTerminal telemetry driving a unified **0–100 Safety Score Engine**, **interactive touch-scrubbing `1H` | `24H` | `7D` OHLCV area charts**, a **CoinGecko Global vs Solana DEX price-spread detector**, a **live Solana Mainnet Portfolio X-Ray**, **native Seeker Connect (MWA 2.0)** Base58 signing & Devnet SPL Memo stamping, a **Liquid-Glass Alert Trigger Studio** with live spot delta + one-thumb presets + clean native heads-up Android alerts (custom Cobalt V-shield icon + threat haptics + shake-to-refresh), on-chain **Token-2022 Seeker Genesis Token (SGT)** verification, and a pinnable **frosted translucent glass 4×2 Android Home Screen Widget** with circular `SOL` & `SKR` logos and top-risk alert strip.
+On desktop, Solana traders have browser extensions to catch fake sites and bad tokens. On mobile, you get a contract address or claim link on X, Telegram, or WhatsApp and have to bounce between four tabs just to check it. Most people do not bother and end up signing blind.
+
+VIGIL fixes that at the Android OS level.
+
+- **Demo Video (2m 54s):** [Watch on X](https://x.com/dejanmna90jm/status/2132969547426926933)
+- **Installable APK:** [GitHub Releases](https://github.com/mnajwananhar/vigil-seeker/releases/latest) or [`release/vigil-seeker-v1.0.0.apk`](release/vigil-seeker-v1.0.0.apk)
 
 ---
 
-## Screenshots (Live on Android Emulator + Official Fake Wallet)
+## Three Core Pillars
 
-| Android Home Screen Widget | Interactive OHLCV & Global–DEX Spread | Mainnet Portfolio X-Ray (`toly.sol`) |
+### 1. Scan Any Screen (OS-Level Android Overlay)
+Turn on Screen Radar once inside **Settings -> Quick Scan, Widget & Alerts**. After that, VIGIL works over X, Telegram, WhatsApp, Chrome, or Gallery without copying text or switching apps.
+- **Hold Power 2s (Android Digital Assistant):** Freezes the current screen, reads QR codes, Solana contract addresses (including wrapped multi-line CAs), `.skr` names, and URLs via `AssistStructure` and ML Kit OCR/Barcode, runs a live 0.1 SOL round-trip exit test on Jupiter plus CoinGecko fair-price checks, and floats the audit right over the app.
+- **Quick Settings Tile (`VIGIL Scan`):** Swipe down the Android control panel and tap the VIGIL tile to scan the screen on any Android phone.
+
+| Floating Audit over X (`Hold Power 2s`) | Phishing Blocked over X (`Quick Tile`) |
+| :---: | :---: |
+| ![Floating Bonk Audit](docs/screenshots/01_scan_bonk_over_x.png) | ![Floating Phishing Block](docs/screenshots/02_scan_phishing_x.png) |
+
+### 2. On-Chain Bubble Forensics & 3-Layer Wallet Watch
+- **Token Safety & Bubble Map:** Open any token to check live exit cost, mint/freeze authority, CoinGecko fair-price spread, and an interactive holder graph of the top 32 holders (transfers and shared funders checked across the top 16 non-pool wallets). Tap **Connected only** to hide independent wallets and isolate linked insider rings.
+- **Wallet Watch:** Follow any Solana wallet or `.skr` domain, search across 100+ held tokens with live USD pricing, open **Flow Map**, and tap **Trace deeper** to expand funding trees up to Layer 3. Set price alerts, exit plans, and background push notifications.
+
+| Live Safety & Exit Simulation | Bubble Map (`Connected only`) | Wallet Watch (`106 Tokens`) | Layer 3 Funding Flow |
+| :---: | :---: | :---: | :---: |
+| ![Token Safety](docs/screenshots/03_token_safety.png) | ![Bubble Forensics](docs/screenshots/04_bubble_forensics.png) | ![Wallet Watch](docs/screenshots/05_wallet_watch.png) | ![Watch Layer 3](docs/screenshots/06_watch_layer3.png) |
+
+### 3. Phone-to-Phone NFC Tap-to-Pay & Send Guard
+- **NFC Tap-to-Pay:** Open **Receive**, optionally enter a USD amount (`$5` converts live to SOL or USDC), and VIGIL broadcasts a Solana Pay URI over Android Host Card Emulation (`AID D2760000850101`) alongside a dynamic QR code. Touch two phones top-to-top to hand the payment straight into the sender's Send screen.
+- **Send Guard & Receipt:** Validates recipient accounts on-chain, blocks over-balance transfers, highlights the first 6 and last 6 characters (`6+6`) before signing via Mobile Wallet Adapter, and shows a confirmed receipt with a Solscan link.
+
+| Receive (`$5` QR + Active NFC) | Send Guard Review (`6+6`) | Confirmed MWA Receipt |
 | :---: | :---: | :---: |
-| ![Home Widget](docs/screenshots/00_home_widget.png) | ![Token Audit & Spread](docs/screenshots/02_token_audit.png) | ![Mainnet X-Ray](docs/screenshots/03_mainnet_xray.png) |
+| ![Receive NFC QR](docs/screenshots/07_receive_nfc_qr.png) | ![Send Review 6+6](docs/screenshots/08_send_guard_review.png) | ![Confirmed Receipt](docs/screenshots/09_confirmed_receipt.png) |
 
-| Live CoinGecko DEX Radar | Native Heads-Up Sentinel Alert | Seeker Guardian & SGT Verifier |
+---
+
+## Full App Walkthrough
+
+Outside the three core pillars, VIGIL covers the rest of your daily mobile workflow across five tabs:
+
+- **News:** Live Solana and crypto news feed with ticker tags and search.
+- **Markets:** CoinGecko Pro & GeckoTerminal Trending, Volume, New, Watchlist, and **24/7 Tokenized Stocks on Solana** (Circle, Apple, NVIDIA, SpaceX, Coinbase, Tesla, SP500) with safety seals on every row.
+- **Wallet:** Real Mobile Wallet Adapter 2.1.1 + Seeker Connect (Solflare, Phantom, Seed Vault), **Hide balances**, Jupiter **Swap**, multi-token **Batch Sell**, **SOL Liquid Staking (`Earn`)**, and **Manage token accounts** (reclaim rent from empty accounts and burn dust).
+- **Security & Widget:** **Link & Blink Firewall** that intercepts phishing clones before Chrome opens, **6-digit PIN App Lock** + biometrics + Android `FLAG_SECURE`, Mainnet/Devnet switch, and a pinnable **Android Home Screen Widget**.
+
+| Solana News | CoinGecko Markets | Tokenized Stocks |
 | :---: | :---: | :---: |
-| ![Radar Live](docs/screenshots/01_radar_live.png) | ![Heads-Up Alert](docs/screenshots/04_guards_alert.png) | ![Seeker Guardian](docs/screenshots/05_seeker_guardian.png) |
+| ![Solana News](docs/screenshots/10_solana_news.png) | ![Markets Trending](docs/screenshots/11_markets_trending.png) | ![Tokenized Stocks](docs/screenshots/12_tokenized_stocks.png) |
+
+| Connected Wallet | Jupiter Swap | SOL Liquid Staking |
+| :---: | :---: | :---: |
+| ![Wallet Home](docs/screenshots/13_wallet_home.png) | ![Jupiter Swap](docs/screenshots/14_swap_jupiter.png) | ![SOL Earn](docs/screenshots/15_sol_earn.png) |
+
+| Link & Blink Firewall | PIN Lock & `FLAG_SECURE` | Android Home Widget |
+| :---: | :---: | :---: |
+| ![Link Firewall](docs/screenshots/16_link_firewall.png) | ![Security PIN](docs/screenshots/17_security_pin.png) | ![Home Widget](docs/screenshots/18_home_widget.png) |
 
 ---
 
-## Installable APK & Demo Video
+## How CoinGecko Data Is Used
 
-- **Installable Signed Android APK (`2.41 MB` R8-optimized native release with Liquid-Glass UI, Coil real token logos, official DEX & CoinGecko/GeckoTerminal brand icons, brushed titanium Seeker Pass art, custom fonts & native vector icons):**  
-  Included at [`release/vigil-seeker-v4.0.0.apk`](release/vigil-seeker-v4.0.0.apk) *(attach to your GitHub Release before submitting on Superteam Earn)*.
-- **Full Feature-by-Feature Launch Film (`1920x1080`, 60fps CFR BT.709 H.264, `2m 51s`, `40.7 MB`, Host-GPU Live Emulator + Fake Wallet, `-14.0 LUFS` Broadcast Audio):**  
-  Included at [`demo/vigil-seeker-demo.mp4`](demo/vigil-seeker-demo.mp4) *(10-act dark-to-light 60fps editorial walkthrough film in `Instrument Serif` + `Plus Jakarta Sans` explaining every tab, feature, and button with full uncropped handset framing, 3 selective gentle focuses, 1-shot tap ripples, local Qwen3-TTS narration, and 100% Whisper word-synced subtitles from Home Screen icon launch through frosted-glass 4×2 Home Widget payoff)*.
+All CoinGecko Pro and GeckoTerminal requests route through our hosted Cloudflare Workers proxy (source in `proxy/`). The CoinGecko API key lives only in Cloudflare Workers secrets (`COINGECKO_TIER=pro`), with zero keys inside the APK or this repository.
 
----
-
-## How CoinGecko API is Used
-
-CoinGecko and GeckoTerminal power VIGIL's core analytical engine across every screen — never just passive price text:
-
-1. **Key-Free APK Security Architecture (Hosted Cloudflare Workers Proxy):**
-   - **Zero CoinGecko API keys are ever bundled inside the Android APK or committed to GitHub.**
-   - All market and on-chain DEX requests route by default through our live hosted **Cloudflare Workers** backend proxy (`https://vigil-coingecko-proxy.mnajwananhardej.workers.dev`, source in `proxy/src/worker.ts` + `proxy/wrangler.toml`), which holds `COINGECKO_API_KEY` strictly as an encrypted server-side Cloudflare secret (`wrangler secret put COINGECKO_API_KEY`), enforces response caching (`CACHE_TTL_MS`), and queries **CoinGecko Analyst / Pro** (`pro-api.coingecko.com/api/v3` + `/onchain/...`).
-   - Reviewers can also run `proxy/` locally on Node.js (`proxy/src/server.ts`) or point **Seeker → Developer & proxy** to their own endpoint; if any proxy is unreachable, the app falls back gracefully to keyless public CoinGecko & GeckoTerminal feeds.
-2. **Endpoints Consumed:**
-   - **Market Overview & 7-Day Sparklines:** `GET /coins/markets?vs_currency=usd&ids=solana,jupiter-exchange-solana,bonk,seeker&sparkline=true&price_change_percentage=24h` — powers live `SOL`, `SKR`, `JUP`, `BONK`, and the Android Home Screen Widget (`GET /api/v1/widget`).
-   - **Solana Trending DEX Pools:** `GET /networks/solana/trending_pools?include=base_token,dex` — feeds the live Radar feed across PumpSwap, Raydium, Meteora, and Orca.
-   - **Multi-Timeframe OHLCV Candles (`1H` | `24H` | `7D`):** `GET /networks/solana/pools/{pool}/ohlcv/{minute|hour}` — rendered natively in Jetpack Compose `Canvas` with **live finger touch-scrubbing crosshair**, exact candle price, and UTC timestamps.
-   - **CoinGecko Global vs Solana DEX Spread Detector:** Cross-references CoinGecko global spot price (`/simple/price`) against live GeckoTerminal Solana DEX pool execution price (`dexSpreadPct`) to detect on-chain price dislocations (`DEX_PRICE_DISLOCATION` signal).
-   - **Mainnet Portfolio X-Ray (`GET /api/v1/wallet/:address/xray`):** Queries live Solana Mainnet RPC SPL token accounts (e.g., `toly.sol`) and batch-audits holdings via GeckoTerminal `/networks/solana/tokens/multi/{mints}` + CoinGecko `SOL/USD`, computing total USD value, portfolio health score, and flagging high-risk meme holdings with 1-tap drill-down into each token's full risk dossier.
-   - **Instant Mint & Symbol Search:** `GET /search/pools?query={q}&network=solana&include=base_token,dex` — instant pool lookup by ticker (e.g., `BONK`) or Solana mint address.
-3. **Deterministic 8-Signal Liquidity & Rug-Risk Engine (`proxy/src/riskEngine.ts` & `RiskScorer.kt`):**
-   - Computes a transparent `0–100` risk score (`healthScore = 100 - riskScore`) from live CoinGecko/GeckoTerminal attributes:
-     - Pool liquidity depth (`reserve_in_usd`)
-     - Pool deployment age (`pool_created_at`)
-     - FDV-to-liquidity overhang (`fdv_usd / reserve_in_usd`)
-     - 1h buy/sell order-flow skew (`transactions.h1.buys` vs `sells`)
-     - Active 1h / 24h drawdown velocity
-     - Abnormal 24h volume-to-liquidity turnover on shallow pools
-     - Unindexed long-tail status (`coingecko_coin_id == null`)
-     - CoinGecko Global vs Solana DEX price dislocation (`|dexSpreadPct| >= 4%`)
-4. **Mandatory Data Attribution:**
-   - Every data-bearing screen, audit sheet, and the Android Home Screen Widget displays CoinGecko & GeckoTerminal attribution linking directly to [CoinGecko API](https://www.coingecko.com/en/api) and [GeckoTerminal](https://www.geckoterminal.com).
+- **Markets & Tokenized Stocks (`/api/v1/markets`, `/api/v1/feed`):** Pulls GeckoTerminal `/onchain/networks/solana/trending_pools` and `/new_pools` for Solana DEX radar, plus CoinGecko `/coins/markets?category=xstocks-ecosystem` and `prestocks-ecosystem` for 24/7 tokenized Solana stocks.
+- **Fair-Price Check & OHLCV Charts:** Compares CoinGecko `/simple/price` global spot prices against live Solana DEX quotes inside every token dossier and floating screen audit, and renders `/onchain/networks/solana/pools/{pool}/ohlcv` charts natively in Jetpack Compose.
+- **Portfolio & Whale Valuations (`/api/v1/tokens/multi`, `/api/v1/wallet/:address/xray`):** Prices 100+ SPL tokens in connected wallets and watched whale wallets in real time.
+- **News & Home Widget (`/api/v1/news`, `/api/v1/widget`):** Feeds Solana news articles and `SOL`, `JUP`, `BONK`, `SKR` prices with 7-day sparklines to the native Android Home Screen Widget.
 
 ---
 
-## How Solana Mobile is Used
+## How Solana Mobile Is Used
 
-1. **Official Solana Mobile Template & Native Android Craft:**
-   - Scaffolded directly via `npx solana-mobile@latest create -t kotlin-compose-minimal`.
-   - 100% native **Kotlin + Jetpack Compose** (no WebView/PWA wrapper), R8-minified to `2.4 MB` including 9 self-hosted TTF fonts (`Space Grotesk`, `Plus Jakarta Sans`, `IBM Plex Mono`), 25+ custom `VectorDrawable` icons/emblems (including semantic risk icons and custom monochrome V-shield status-bar icon), bespoke adaptive launcher icon, brushed anodized titanium Seeker Pass texture, official CoinGecko/GeckoTerminal/DEX brand marks, and dApp Store readiness.
-2. **Seeker Connect (`com.solanamobile:seeker-connect:0.2.0` / MWA 2.0):**
-   - Official `SeekerConnectButton`, `SeekerConnectDialogs`, `MwaSeekerLink`, and `SharedPreferencesAuthorizationCache`.
-   - **`connect()`**: Authorizes Seed Vault, Phantom, Solflare, or the official Solana Mobile **Fake Wallet** on Android emulators.
-   - **`signMessages()`**: Signs structured, timestamped **VIGIL Risk Attestations** binding live CoinGecko SOL/USD + token risk score to the connected wallet (zero SOL required).
-   - **`signAndSendTransactions()`**: Constructs a pure-Kotlin Solana Legacy **SPL Memo v2** transaction (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) via live Devnet `getLatestBlockhash`, broadcasts through Seeker Connect, and links to Solana Explorer (Devnet), paired with a 1-tap Devnet SOL faucet helper.
-3. **Seeker Hardware & Seeker Genesis Token (SGT) Verification:**
-   - Queries Solana Token-2022 accounts (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`) for membership in the official **Seeker Genesis Token (SGT)** group (`GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te`) and inspects device hardware (`Build.MANUFACTURER` / `Build.MODEL`) alongside live **SKR** CoinGecko pricing.
-   - Verified Seeker / SGT holders unlock **Seeker Guardian Tier** (`12` Guard Sentinel slots vs `4` Standard). Includes a transparent **"Preview Seeker Guardian (Emulator)"** toggle in the Seeker tab so reviewers on standard emulators can inspect both tiers.
-4. **Phone-Only Native Utility:**
-   - **Android Home Screen Widget (`VigilHomeWidgetProvider.kt`):** Pin directly from the Seeker tab (`AppWidgetManager.requestPinAppWidget`) for always-on SOL/SKR/threat glanceability with a live `REFRESH` action and 1-tap launch.
-   - **Tactile Threat Haptics (`HapticEngine.kt`):** Distinct Android `VibrationEffect` waveforms calibrated for Low, Moderate, High, and Critical risk tiers.
-   - **Shake-to-Refresh Radar (`ShakeDetector.kt`):** Native Android `SensorManager` accelerometer gesture refreshes live CoinGecko pools on a physical shake.
-   - **Native Android Heads-Up Alerts (`NotificationHelper.kt`):** Arms persistent price-drop and risk-score thresholds firing real high-priority Android heads-up notifications + haptics.
+- **Mobile Wallet Adapter 2.1.1 & Seeker Connect:** Connects Solflare, Phantom, or Seed Vault with zero seed phrase imports. Signs and sends real SOL transfers, Jupiter swaps, batch sells, liquid staking, token account closures, and Jupiter Trigger exit plans on Mainnet or Devnet.
+- **Phone-Only Hardware Features:** Android `VoiceInteractionService` (Hold Power 2s), `TileService` (Quick Settings scan tile), `HostApduService` + `NfcAdapter.ReaderMode` (phone-to-phone NFC Solana Pay), `AppWidgetProvider` (Home Screen Widget), `WorkManager` background push alerts, and `BiometricPrompt` + `FLAG_SECURE`.
+- **On-Chain Forensics:** Live Solana RPC account & ATA history striping (PublicNode + ZAN) powering Token Bubble Maps and 3-layer Wallet Watch funding trees.
+- **Seeker Features:** Bidirectional `.skr` domain resolution (`/api/v1/skr/resolve`, `/api/v1/skr/reverse`), Token-2022 **Seeker Genesis Token (SGT)** verification (`GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te`), and signed release build config ready for the Solana dApp Store.
 
 ---
 
-## Setup & Running Locally
+## Run & Test Locally
 
-### Prerequisites
-- Node.js 20+
-- JDK 17 or 21 + Android SDK (API 37)
-- Android device or emulator with Solana Mobile **Fake Wallet** (`npx solana-mobile@latest device install fakewallet`)
+### Option A: Install the APK (Fastest for Judges)
+Download the signed APK from [GitHub Releases](https://github.com/mnajwananhar/vigil-seeker/releases/latest) (or [`release/vigil-seeker-v1.0.0.apk`](release/vigil-seeker-v1.0.0.apk)). It connects to our hosted proxy out of the box, so you only need **Solflare**, **Phantom**, or **Seed Vault** installed on an Android phone or Seeker.
 
-### 1. CoinGecko Backend Proxy (Hosted Live + Local Option)
-The signed APK already points out of the box to our live hosted **Cloudflare Workers** proxy (`https://vigil-coingecko-proxy.mnajwananhardej.workers.dev`, verify via `/api/v1/health`) holding our CoinGecko Analyst Pro key strictly as an encrypted server-side secret. To self-host on Cloudflare Workers or run locally:
+```bash
+adb install -r release/vigil-seeker-v1.0.0.apk
+```
+
+Quick test flow (safe on Devnet, no real funds needed):
+1. **Screen Scan:** Open **Settings -> Quick Scan, Widget & Alerts**, set VIGIL as Digital Assistant (enable screen context & screenshot) or tap **Add tile**. Open X or Chrome on any Solana CA or URL, hold Power 2s (or tap **VIGIL Scan** in Quick Settings), and inspect the floating audit.
+2. **Markets & Bubble Forensics:** On **Markets**, browse **Trending** and **Stocks**. Open any token, check **Exit simulation**, switch to **Holders**, open **Full screen**, and toggle **Connected only**.
+3. **Wallet Watch:** Open **Alerts -> Wallet Watch**, inspect a whale wallet, open **Flow Map**, and tap **Trace deeper**.
+4. **Real Connect & Sign on Devnet:** Go to **Settings -> Network -> Solana Devnet**, then open **Wallet -> Connect wallet**. Test **Receive** (`$5` dynamic QR / NFC), **Send** (verify Send Guard `6+6` review and sign a Devnet transfer), **Hide balances**, **Swap**, and **Earn**.
+
+### Option B: Build from Source
+
+**1. Backend Proxy (`proxy/`)**
 ```bash
 cd proxy
 cp .env.example .env
-# Optional: set COINGECKO_API_KEY and COINGECKO_TIER=pro (or demo) in proxy/.env
+# Add your COINGECKO_API_KEY in proxy/.env if running locally
 npm install
-npm run build
 npm test
+npm run build
 npm start
 ```
-To deploy your own Cloudflare Workers edge instance:
+To deploy to Cloudflare Workers:
 ```bash
 cd proxy
-wrangler deploy
-wrangler secret put COINGECKO_API_KEY
+npx wrangler deploy
+npx wrangler secret put COINGECKO_API_KEY
 ```
-*(You can also 1-click deploy `proxy/` to Render using the included `render.yaml`, or forward local port 3001 via `adb reverse tcp:3001 tcp:3001` and enter your URL in **Seeker → Developer & proxy**.)*
 
-### 2. Build & Run the Android App
+**2. Android App (`android/`, requires JDK 17+ and Android SDK API 37)**
 ```bash
 cd android
-# Ensure local.properties points to your Android SDK path
-./gradlew testDebugUnitTest assembleRelease
-adb install -r -g app/build/outputs/apk/release/app-release.apk
-```
-
-### 3. Test All v4.1 Features on Emulator + Fake Wallet
-1. Install Fake Wallet: `npx solana-mobile@latest device install fakewallet --grant`
-2. Open **VIGIL** from the Android launcher → on **Markets**, switch the editorial underline filters (`All` / `Safe` / `Caution` / `High Risk`), search `BONK`, and tap `JUP` → switch `1H` / `24H` / `7D` → **drag across the OHLCV chart to scrub candles** → inspect the **CoinGecko Global vs Solana DEX Spread** bar → tap **Set -10% price alert**.
-3. On **Wallet**, tap **Try toly.sol** to run a live Solana Mainnet SPL Portfolio X-Ray → tap any flagged holding (e.g., `MUSK`) to open its Risk Dossier. Then tap **Connect with Seeker** → approve in Fake Wallet → tap **Sign proof** to log a Base58 Risk Attestation.
-4. On **Alerts**, use the Liquid-Glass Trigger Studio (`Price drop` / `Price target` / `Safety risk` editorial underline tabs + one-thumb presets) and tap the top-right notification bell icon to preview a clean native Android heads-up notification with custom Cobalt V-shield + haptics.
-5. On **Seeker**, inspect SGT Token-2022 status, live `SKR` price, toggle **Preview Guardian mode** inside **Developer & proxy** to unlock 12 alert slots on the brushed titanium Seeker Pass, then tap **Pin home screen widget** → confirm **Add to home screen** → test live `Sync` and 1-tap launch from the frosted translucent glass 4×2 Home Widget.
-
----
-
-## Project Structure
-
-```text
-vigil-seeker/
-├── proxy/                  # CoinGecko & GeckoTerminal Proxy (Cloudflare Workers + Express Node) + 8-Signal Risk Engine
-│   ├── src/                # worker.ts, server.ts, coingecko.ts, riskEngine.ts, solanaRpc.ts, runtimeEnv.ts, types.ts
-│   ├── test/               # Automated unit tests (4/4 passing)
-│   ├── wrangler.toml       # Cloudflare Workers deployment config (zero secrets)
-│   └── .env.example        # Environment template (zero real keys)
-├── android/                # Native Kotlin + Jetpack Compose + Seeker Connect Android App
-│   └── app/src/main/java/com/vigilseeker/app/
-│       ├── MainActivity.kt
-│       ├── VigilViewModel.kt
-│       ├── data/           # VigilApiClient, SolanaRpcClient, RiskScorer, GuardAlertStore
-│       ├── widget/         # VigilHomeWidgetProvider (Native Android AppWidget)
-│       ├── util/           # HapticEngine, ShakeDetector, NotificationHelper
-│       └── ui/             # Native Flagship Finance Theme, Coil Token Logos, Interactive OHLCV Area Chart, 4 screens
-├── release/                # Signed R8-minified APK (vigil-seeker-v4.0.0.apk, 2.4 MB)
-├── docs/screenshots/       # 6 verified live emulator screenshots
-├── demo/                   # 1080p cinematic feature-by-feature demo video
-├── render.yaml             # 1-click Render deployment blueprint for proxy/
-└── .env.example
+./gradlew testDebugUnitTest assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ---
 
-## Data Attribution
+## Attribution
 
-- Market data powered by [CoinGecko](https://www.coingecko.com/en/api).
-- On-chain Solana DEX pool data provided by [GeckoTerminal](https://www.geckoterminal.com).
+- Market, tokenized stock, global spot, and news data powered by [CoinGecko](https://www.coingecko.com/en/api).
+- On-chain Solana DEX pools, OHLCV candles, and multi-token pricing provided by [GeckoTerminal](https://www.geckoterminal.com).
