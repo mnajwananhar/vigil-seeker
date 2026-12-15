@@ -492,7 +492,8 @@ fun AlertTargetPreviewChart(
 }
 
 /**
- * 210-degree Mechanical Portfolio Health Arc Gauge (rendered ONLY when wallet has real holdings > 0).
+ * Precision 280-degree Portfolio Safety Seal Ring matching TokenDossierSheet 1:1
+ * (uses bespoke VIGIL Safety Seal mascot instead of numeric score; rendered ONLY when holdings > 0).
  */
 @Composable
 fun VigilPortfolioHealthGauge(
@@ -506,20 +507,28 @@ fun VigilPortfolioHealthGauge(
     modifier: Modifier = Modifier,
 ) {
     val clamped = healthScore.coerceIn(0, 100)
-    val tone = when {
-        highRiskCount >= 2 || clamped < 55 -> VigilPalette.Danger
-        highRiskCount == 1 || clamped < 80 -> VigilPalette.Caution
-        else -> VigilPalette.Safe
+    val riskLevel = when {
+        highRiskCount >= 2 || clamped < 55 -> RiskLevel.CRITICAL
+        highRiskCount == 1 || clamped < 80 -> RiskLevel.MODERATE
+        else -> RiskLevel.LOW
+    }
+    val tone = when (riskLevel) {
+        RiskLevel.LOW -> VigilPalette.Safe
+        RiskLevel.MODERATE -> VigilPalette.Caution
+        RiskLevel.HIGH, RiskLevel.CRITICAL -> VigilPalette.Danger
     }
     val statusText = when {
         highRiskCount >= 2 -> "$highRiskCount risky tokens found"
         highRiskCount == 1 -> "1 flagged holding"
+        riskLevel == RiskLevel.CRITICAL -> "Portfolio needs review"
+        riskLevel == RiskLevel.MODERATE -> "Review holdings"
         else -> "Holdings clear"
     }
     var armed by remember(clamped) { mutableStateOf(false) }
     LaunchedEffect(clamped) { armed = true }
+    val targetSweep = ((clamped / 100f) * 280f).coerceIn(22f, 280f)
     val sweepAnim by animateFloatAsState(
-        targetValue = if (armed) (clamped / 100f) * 210f else 12f,
+        targetValue = if (armed) targetSweep else 22f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
         label = "portfolio_health_arc",
     )
@@ -527,21 +536,21 @@ fun VigilPortfolioHealthGauge(
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(
-            modifier = Modifier.size(80.dp),
+            modifier = Modifier.size(84.dp),
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
-                val sw = 6.5.dp.toPx()
-                val inset = sw / 2f + 2.dp.toPx()
+                val sw = 4.dp.toPx()
+                val inset = sw / 2f + 1.dp.toPx()
                 val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
                 val topLeft = Offset(inset, inset)
                 drawArc(
                     color = VigilPalette.SurfaceHigh,
-                    startAngle = 165f,
-                    sweepAngle = 210f,
+                    startAngle = 130f,
+                    sweepAngle = 280f,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
@@ -549,7 +558,7 @@ fun VigilPortfolioHealthGauge(
                 )
                 drawArc(
                     color = tone,
-                    startAngle = 165f,
+                    startAngle = 130f,
                     sweepAngle = sweepAnim,
                     useCenter = false,
                     topLeft = topLeft,
@@ -557,21 +566,15 @@ fun VigilPortfolioHealthGauge(
                     style = Stroke(width = sw, cap = StrokeCap.Round),
                 )
             }
-            Text(
-                text = "$clamped",
-                color = tone,
-                fontFamily = VigilFonts.Display,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 21.sp,
-            )
+            VigilSafetySealImage(riskLevel = riskLevel, size = 60.dp)
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 text = statusText,
                 color = tone,
                 fontFamily = VigilFonts.Display,
                 fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
+                fontSize = 18.sp,
             )
             Text(
                 text = if (masked) {

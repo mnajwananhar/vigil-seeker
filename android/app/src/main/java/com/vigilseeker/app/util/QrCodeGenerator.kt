@@ -24,6 +24,46 @@ object QrCodeGenerator {
 
     private val BASE58_REGEX = Regex("^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 
+    const val DEFAULT_PAY_BASE_URL = "https://vigil.dejanmna.my.id"
+
+    fun buildShareablePayUrl(
+        recipientWallet: String,
+        tokenAmount: Double,
+        tokenSymbol: String,
+        referencePubkey: String? = null,
+        billTitle: String? = null,
+        participantLabel: String? = null,
+        fiatDisplay: String? = null,
+        cluster: String = "mainnet",
+        baseUrl: String = DEFAULT_PAY_BASE_URL,
+    ): String {
+        val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { DEFAULT_PAY_BASE_URL }
+        fun enc(v: String): String = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+        val params = mutableListOf("to=${enc(recipientWallet.trim())}")
+        if (tokenAmount > 0.0) {
+            val formattedAmt = java.math.BigDecimal.valueOf(tokenAmount).stripTrailingZeros().toPlainString()
+            params += "a=${enc(formattedAmt)}"
+        }
+        val cleanSym = tokenSymbol.trim().uppercase(java.util.Locale.US).ifBlank { "SOL" }
+        params += "t=${enc(cleanSym)}"
+        if (!referencePubkey.isNullOrBlank()) {
+            params += "ref=${enc(referencePubkey.trim())}"
+        }
+        if (!billTitle.isNullOrBlank()) {
+            params += "l=${enc(billTitle.trim().take(64))}"
+        }
+        if (!participantLabel.isNullOrBlank()) {
+            params += "p=${enc(participantLabel.trim().take(40))}"
+        }
+        if (!fiatDisplay.isNullOrBlank()) {
+            params += "f=${enc(fiatDisplay.trim().take(32))}"
+        }
+        if (cluster.equals("devnet", ignoreCase = true)) {
+            params += "c=devnet"
+        }
+        return "$cleanBase/pay?${params.joinToString("&")}"
+    }
+
     fun buildSolanaPayUri(
         recipient: String,
         amountSol: Double?,

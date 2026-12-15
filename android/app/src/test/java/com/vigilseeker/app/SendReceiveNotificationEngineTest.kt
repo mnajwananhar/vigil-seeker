@@ -10,7 +10,6 @@ import com.vigilseeker.app.util.ParsedSolanaTarget
 import com.vigilseeker.app.util.QrCodeGenerator
 import com.vigilseeker.app.util.SolanaInputParser
 import com.vigilseeker.app.util.SolanaMath
-import com.vigilseeker.app.util.SplitBillMath
 import com.vigilseeker.app.util.WalletWatchEvaluator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,7 +41,7 @@ class SendReceiveNotificationEngineTest {
         assertEquals(0.025, parsedUri.amountSol ?: 0.0, 1e-6)
         assertEquals(refA, parsedUri.reference)
 
-        val shareLink = SplitBillMath.buildShareablePayUrl(
+        val shareLink = QrCodeGenerator.buildShareablePayUrl(
             recipientWallet = recipient,
             tokenAmount = 0.025,
             tokenSymbol = "SOL",

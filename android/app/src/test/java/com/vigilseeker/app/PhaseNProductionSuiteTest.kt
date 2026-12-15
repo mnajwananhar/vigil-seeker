@@ -4,17 +4,12 @@ import com.funkatronics.encoders.Base58
 import com.vigilseeker.app.data.DustTokenAccountItem
 import com.vigilseeker.app.data.EmptyTokenAccountItem
 import com.vigilseeker.app.data.SolanaRpcClient
-import com.vigilseeker.app.data.SplitBillMode
-import com.vigilseeker.app.data.SplitBillParticipant
-import com.vigilseeker.app.data.SplitBillSession
-import com.vigilseeker.app.data.SplitPaymentStatus
 import com.vigilseeker.app.data.WalletHistoryItem
 import com.vigilseeker.app.data.WalletTxKind
 import com.vigilseeker.app.util.CsvStatementExporter
 import com.vigilseeker.app.util.ParsedSolanaTarget
 import com.vigilseeker.app.util.QrCodeGenerator
 import com.vigilseeker.app.util.SolanaInputParser
-import com.vigilseeker.app.util.SplitBillMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -285,54 +280,17 @@ class PhaseNProductionSuiteTest {
     }
 
     @Test
-    fun splitBillMathGuaranteesExactPennyAndRupiahConservation() {
-        // $10.00 split 3 ways -> [$3.34, $3.33, $3.33] summing to exact $10.00 (host absorbs extra cent)
-        val usdShares = SplitBillMath.splitEqually(BigDecimal("10.00"), 3, "USD")
-        assertEquals(3, usdShares.size)
-        assertEquals(BigDecimal("3.34"), usdShares[0])
-        assertEquals(BigDecimal("3.33"), usdShares[1])
-        assertEquals(BigDecimal("3.33"), usdShares[2])
-        assertEquals(BigDecimal("10.00"), usdShares.reduce { a, b -> a.add(b) })
-
-        // Rp 100,000 + 10% tip = Rp 110,000 split 3 ways -> [36667, 36667, 36666] summing to exact 110000
-        val idrTotal = SplitBillMath.computeTotalWithTip(BigDecimal("100000"), 10, "IDR")
-        assertEquals(BigDecimal("110000"), idrTotal)
-        val idrShares = SplitBillMath.splitEqually(idrTotal, 3, "IDR")
-        assertEquals(BigDecimal("36667"), idrShares[0])
-        assertEquals(BigDecimal("36667"), idrShares[1])
-        assertEquals(BigDecimal("36666"), idrShares[2])
-        assertEquals(BigDecimal("110000"), idrShares.reduce { a, b -> a.add(b) })
-
-        // Custom exact split validation (under-allocated, over-allocated, exact match)
-        val remUnder = SplitBillMath.computeCustomRemaining(
-            BigDecimal("100.00"),
-            listOf(BigDecimal("40.00"), BigDecimal("35.00")),
-            "USD",
-        )
-        assertEquals(BigDecimal("25.00"), remUnder)
-        val remExact = SplitBillMath.computeCustomRemaining(
-            BigDecimal("100.00"),
-            listOf(BigDecimal("40.00"), BigDecimal("35.00"), BigDecimal("25.00")),
-            "USD",
-        )
-        assertEquals(0, remExact.compareTo(BigDecimal.ZERO))
-    }
-
-    @Test
-    fun splitBillShareableHttpsLinkRoundTripsAndDualLayerAutoDetectionWorks() {
+    fun shareableHttpsPayLinkRoundTripsIntoSolanaPayUri() {
         val host = deterministicPubkey(51)
         val ref1 = SolanaRpcClient.generateSolanaPayReferencePubkey()
-        val ref2 = SolanaRpcClient.generateSolanaPayReferencePubkey()
 
-        // 1. Clickable HTTPS /pay link parses back cleanly into SolanaPayUri (for Android App Links)
-        val payUrl = SplitBillMath.buildShareablePayUrl(
+        val payUrl = QrCodeGenerator.buildShareablePayUrl(
             recipientWallet = host,
             tokenAmount = 1.81,
             tokenSymbol = "USDC",
             referencePubkey = ref1,
-            billTitle = "Dinner",
-            participantLabel = "Friend 1",
-            fiatDisplay = "Rp 33.333",
+            billTitle = "Payment Request",
+            fiatDisplay = "\$1.81",
             cluster = "mainnet",
         )
         assertTrue(payUrl.startsWith("https://vigil.dejanmna.my.id/pay?"))
@@ -342,67 +300,6 @@ class PhaseNProductionSuiteTest {
         assertEquals(1.81, parsed?.amountSol ?: 0.0, 1e-6)
         assertEquals(SolanaRpcClient.MAINNET_USDC_MINT, parsed?.splToken)
         assertEquals(ref1, parsed?.reference)
-        assertEquals("Dinner (Friend 1)", parsed?.memo)
-
-        // 2. Dual-layer auto-detection: Layer 2 catches direct Phantom/Solflare transfer WITHOUT reference key
-        val createdAt = 1_765_000_000_000L
-        val session = SplitBillSession(
-            id = "split_test",
-            title = "Dinner",
-            hostWalletAddress = host,
-            cluster = "mainnet",
-            currencyCode = "IDR",
-            subtotalFiat = 100_000.0,
-            tipPercent = 0,
-            totalFiat = 100_000.0,
-            tokenSymbol = "USDC",
-            splitMode = SplitBillMode.EQUAL,
-            includeHostShare = true,
-            participants = listOf(
-                SplitBillParticipant(1, "You", "", isHost = true, fiatAmount = 33_334.0, tokenAmount = 1.81, status = SplitPaymentStatus.CASH, isPaid = true),
-                SplitBillParticipant(2, "Friend 1", ref1, isHost = false, fiatAmount = 33_333.0, tokenAmount = 1.81, status = SplitPaymentStatus.UNPAID, isPaid = false),
-                SplitBillParticipant(3, "Friend 2", ref2, isHost = false, fiatAmount = 33_333.0, tokenAmount = 1.81, status = SplitPaymentStatus.UNPAID, isPaid = false),
-            ),
-            createdAtMs = createdAt,
-        )
-
-        val oldTxBeforeBill = SolanaRpcClient.IncomingSplitTransfer(
-            signature = "sig_old_before_bill_111111111111111111111111111111111111",
-            receivedAmount = 1.81,
-            blockTimeMs = createdAt - 600_000L, // 10 min before bill created -> MUST BE IGNORED
-        )
-        val phantomDirectTx = SolanaRpcClient.IncomingSplitTransfer(
-            signature = "sig_phantom_direct_2222222222222222222222222222222222222",
-            receivedAmount = 1.81,
-            blockTimeMs = createdAt + 15_000L,
-            accountKeys = emptySet(), // No reference key attached!
-        )
-
-        // First payment should settle ONLY 1 friend (Friend 1), never double-marking Friend 2
-        val firstPass = SplitBillMath.matchIncomingTransfersToUnpaid(
-            session = session,
-            referenceHits = emptyMap(),
-            incomingTransfers = listOf(oldTxBeforeBill, phantomDirectTx),
-            alreadyClaimedSignatures = emptySet(),
-            preferredReference = ref1,
-        )
-        assertEquals(1, firstPass.size)
-        assertEquals(ref1 to phantomDirectTx.signature, firstPass[0])
-
-        // Second distinct payment (with reference key or direct transfer) settles Friend 2 cleanly
-        val secondPass = SplitBillMath.matchIncomingTransfersToUnpaid(
-            session = session.copy(
-                participants = session.participants.map {
-                    if (it.referencePubkey == ref1) it.copy(status = SplitPaymentStatus.ON_CHAIN, isPaid = true, signature = phantomDirectTx.signature)
-                    else it
-                },
-            ),
-            referenceHits = mapOf(ref2 to "sig_vigil_ref_333333333333333333333333333333333333333333"),
-            incomingTransfers = listOf(phantomDirectTx),
-            alreadyClaimedSignatures = setOf(phantomDirectTx.signature),
-        )
-        assertEquals(1, secondPass.size)
-        assertEquals(ref2, secondPass[0].first)
     }
 
     @Test
@@ -450,7 +347,6 @@ class PhaseNProductionSuiteTest {
             "java/com/vigilseeker/app/ui/screens/WalletWatchSection.kt",
             "java/com/vigilseeker/app/ui/components/PayReceiveSheets.kt",
             "java/com/vigilseeker/app/ui/components/SetExitPlanSheet.kt",
-            "java/com/vigilseeker/app/ui/components/SplitBillExperience.kt",
             "java/com/vigilseeker/app/ui/components/WalletCleanupSheet.kt",
             "java/com/vigilseeker/app/ui/components/WidgetPreviewSheet.kt",
         )

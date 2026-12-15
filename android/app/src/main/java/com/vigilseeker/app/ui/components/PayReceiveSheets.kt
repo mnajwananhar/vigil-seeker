@@ -84,7 +84,6 @@ import com.vigilseeker.app.VigilViewModel
 import com.vigilseeker.app.data.DisplayCurrency
 import com.vigilseeker.app.data.ReceivedPaymentNotice
 import com.vigilseeker.app.data.SolanaRpcClient
-import com.vigilseeker.app.data.SplitBillSession
 import com.vigilseeker.app.nfc.SolanaPayNfcService
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
@@ -92,7 +91,6 @@ import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.QrCodeGenerator
-import com.vigilseeker.app.util.SplitBillMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -102,10 +100,7 @@ import java.math.RoundingMode
 import java.util.Locale
 
 /**
- * Full-screen Receive QR, NFC Tap-to-Pay & Persistent Multi-Step Split Bill Tracker.
- * - Mode 0 (Standard QR): Request any SOL or USDC amount with live CoinGecko FX.
- * - Mode 1 (Split bill): Guided 2-step Split Bill wizard (Title, Tip/Tax, Address Book contacts,
- *   Equal penny-exact or Custom shares) + persistent live on-chain Solana Pay collection tracker.
+ * Full-screen Receive QR, Clickable Solana Pay Link & NFC Tap-to-Pay with live on-chain receipt detection.
  */
 @Composable
 fun VigilReceiveSheet(
@@ -113,11 +108,6 @@ fun VigilReceiveSheet(
     defaultCurrencyCode: String = "USD",
     onDismiss: () -> Unit,
     onOpenWallet: () -> Unit,
-    onCreateSplitSession: (SplitBillSession) -> Unit,
-    onSelectSplitSession: (String?) -> Unit,
-    onCheckSplitPayments: (sessionId: String, preferredReference: String?) -> Unit,
-    onToggleSplitCashPaid: (sessionId: String, referencePubkey: String) -> Unit,
-    onDeleteSplitSession: (String) -> Unit,
     onPollStandardReceive: (referencePubkey: String, sinceMs: Long, expectedSymbol: String) -> Unit = { _, _, _ -> },
     onClearReceivedNotice: () -> Unit = {},
     onRestoreNfcReader: () -> Unit = {},
@@ -130,7 +120,6 @@ fun VigilReceiveSheet(
     val latestPollStandardReceive by rememberUpdatedState(onPollStandardReceive)
     val latestRestoreNfcReader by rememberUpdatedState(onRestoreNfcReader)
 
-    var activeMode by remember { mutableIntStateOf(0) } // 0 = Standard QR, 1 = Split bill
     val selectedCurrency = "USD"
     var requestTokenIsUsdc by remember { mutableStateOf(false) }
     var fiatInput by remember { mutableStateOf("") }
@@ -138,7 +127,6 @@ fun VigilReceiveSheet(
     var appliedTokenIsUsdc by remember { mutableStateOf(false) }
     var appliedFiatInput by remember { mutableStateOf("") }
     var editingRequestAmount by remember { mutableStateOf(false) }
-    var splitActiveSolanaPayUri by remember { mutableStateOf<String?>(null) }
     var requestGenerationNonce by remember { mutableIntStateOf(0) }
 
     val solPriceUsd = state.market.solPriceUsd.takeIf { it > 0.0 } ?: 0.0
@@ -220,7 +208,7 @@ fun VigilReceiveSheet(
         state.proxyUrl,
     ) {
         if (walletAddr != null && standardTokenAmt > 0.0) {
-            SplitBillMath.buildShareablePayUrl(
+            QrCodeGenerator.buildShareablePayUrl(
                 recipientWallet = walletAddr,
                 tokenAmount = standardTokenAmt,
                 tokenSymbol = if (appliedTokenIsUsdc) "USDC" else "SOL",
@@ -239,7 +227,6 @@ fun VigilReceiveSheet(
     LaunchedEffect(
         lifecycleOwner,
         walletAddr,
-        activeMode,
         editingRequestAmount,
         standardReferencePubkey,
         appliedTokenIsUsdc,
@@ -249,7 +236,6 @@ fun VigilReceiveSheet(
         state.lastReceivedPaymentNotice?.signatureBase58,
     ) {
         if (walletAddr == null ||
-            activeMode != 0 ||
             editingRequestAmount ||
             state.isAppLocked ||
             standardReferencePubkey == null ||
@@ -269,8 +255,7 @@ fun VigilReceiveSheet(
 
     val activeNfcUri = when {
         state.isAppLocked -> null
-        activeMode == 0 && state.lastReceivedPaymentNotice != null -> null
-        activeMode == 1 -> splitActiveSolanaPayUri
+        state.lastReceivedPaymentNotice != null -> null
         else -> standardReceiveUri
     }
     val nfcAdapter = remember(appCtx) { runCatching { NfcAdapter.getDefaultAdapter(appCtx) }.getOrNull() }
@@ -373,7 +358,7 @@ fun VigilReceiveSheet(
         fiatInput = if (fiatInput.length <= 1) "" else fiatInput.dropLast(1)
     }
 
-    val activeReceivedNotice = if (activeMode == 0) state.lastReceivedPaymentNotice else null
+    val activeReceivedNotice = state.lastReceivedPaymentNotice
 
     VigilAmbientSurface {
         Column(
@@ -416,9 +401,9 @@ fun VigilReceiveSheet(
                     VigilSubScreenHeader(
                         title = "Receive",
                         subtitle = if (state.solanaCluster == "devnet") {
-                            "Solana Devnet address, QR & split bill"
+                            "Solana Devnet address, QR & NFC tap"
                         } else {
-                            "Solana Pay QR, NFC tap & live split bill"
+                            "Solana Pay QR, payment link & NFC tap"
                         },
                         onBack = onDismiss,
                     )
@@ -451,7 +436,7 @@ fun VigilReceiveSheet(
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = "Generate your Solana Pay QR code or split a bill with live on-chain verification.",
+                        text = "Generate your Solana Pay QR code, payment link, and NFC tap request.",
                         color = VigilPalette.InkSecondary,
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
@@ -473,19 +458,7 @@ fun VigilReceiveSheet(
                     }
                 }
             } else {
-                VigilEditorialTabs(
-                    tabs = listOf("Standard QR", "Split bill"),
-                    selectedIndex = activeMode,
-                    onSelect = { idx ->
-                        HapticEngine.pulseTick(ctx)
-                        activeMode = idx
-                        editingRequestAmount = false
-                        if (idx != 0) onClearReceivedNotice()
-                    },
-                    scrollable = false,
-                )
-
-                val shouldRenderQr = activeMode == 0 && !editingRequestAmount && state.lastReceivedPaymentNotice == null
+                val shouldRenderQr = !editingRequestAmount && state.lastReceivedPaymentNotice == null
                 val qrBitmap by produceState<Bitmap?>(
                     initialValue = null,
                     key1 = if (shouldRenderQr) standardReceiveUri else null,
@@ -500,9 +473,7 @@ fun VigilReceiveSheet(
                 }
                 val qrImageBitmap = remember(qrBitmap) { qrBitmap?.asImageBitmap() }
 
-                if (activeMode == 0) {
-                    // ---- MODE 0: STANDARD QR ----
-                    AnimatedVisibility(
+                AnimatedVisibility(
                         visible = !editingRequestAmount,
                         enter = fadeIn(tween(150)) + expandVertically(tween(170)),
                         exit = fadeOut(tween(110)) + shrinkVertically(tween(140)),
@@ -861,22 +832,6 @@ fun VigilReceiveSheet(
                             }
                         }
                     }
-                } else {
-                    // ---- MODE 1: PERSISTENT MULTI-STEP SPLIT BILL EXPERIENCE ----
-                    SplitBillExperience(
-                        state = state,
-                        walletAddr = walletAddr,
-                        defaultCurrencyCode = defaultCurrencyCode,
-                        isNfcReady = isNfcReady,
-                        onCreateSession = onCreateSplitSession,
-                        onSelectSession = onSelectSplitSession,
-                        onCheckPaymentsNow = onCheckSplitPayments,
-                        onToggleCashPaid = onToggleSplitCashPaid,
-                        onDeleteSession = onDeleteSplitSession,
-                        onActiveSolanaPayUriChanged = { splitActiveSolanaPayUri = it },
-                        onFeedback = onCopyFeedback,
-                    )
-                }
             }
 
                 CoinGeckoFooter()

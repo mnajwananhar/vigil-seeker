@@ -857,11 +857,6 @@ class MainActivity : FragmentActivity() {
                                             viewModel.dismissReceiveSheet()
                                             viewModel.selectTab(VigilTab.VAULT)
                                         },
-                                        onCreateSplitSession = viewModel::createSplitBillSession,
-                                        onSelectSplitSession = viewModel::selectSplitBillSession,
-                                        onCheckSplitPayments = viewModel::checkSplitBillPaymentsNow,
-                                        onToggleSplitCashPaid = viewModel::toggleSplitParticipantCashPaid,
-                                        onDeleteSplitSession = viewModel::deleteSplitBillSession,
                                         onPollStandardReceive = viewModel::pollStandardReceivePayment,
                                         onClearReceivedNotice = viewModel::clearReceivedPaymentNotice,
                                         onCopyFeedback = { msg -> viewModel.showSnackbar(msg) },

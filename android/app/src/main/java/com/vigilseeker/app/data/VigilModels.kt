@@ -430,65 +430,6 @@ data class LinkInspectionReport(
     val checks: List<SecurityCheckItem> = emptyList(),
 )
 
-enum class SplitBillMode {
-    EQUAL,
-    CUSTOM,
-}
-
-enum class SplitPaymentStatus {
-    UNPAID,
-    ON_CHAIN,
-    CASH,
-}
-
-@Immutable
-data class SplitBillParticipant(
-    val index: Int,
-    val label: String,
-    val referencePubkey: String,
-    val isHost: Boolean = false,
-    val fiatAmount: Double = 0.0,
-    val tokenAmount: Double = 0.0,
-    val status: SplitPaymentStatus = SplitPaymentStatus.UNPAID,
-    val isPaid: Boolean = false,
-    val signature: String? = null,
-    val paidAtMs: Long? = null,
-)
-
-@Immutable
-data class SplitBillSession(
-    val id: String,
-    val title: String,
-    val hostWalletAddress: String,
-    val cluster: String,
-    val currencyCode: String,
-    val subtotalFiat: Double,
-    val tipPercent: Int,
-    val totalFiat: Double,
-    val tokenSymbol: String,
-    val splitMode: SplitBillMode,
-    val includeHostShare: Boolean,
-    val participants: List<SplitBillParticipant>,
-    val createdAtMs: Long,
-) {
-    val collectableParticipants: List<SplitBillParticipant>
-        get() = participants.filter { !it.isHost }
-    val paidCount: Int
-        get() = collectableParticipants.count { it.isPaid }
-    val totalCollectableCount: Int
-        get() = collectableParticipants.size
-    val collectedTokenAmount: Double
-        get() = collectableParticipants.filter { it.isPaid }.sumOf { it.tokenAmount }
-    val totalCollectableTokenAmount: Double
-        get() = collectableParticipants.sumOf { it.tokenAmount }
-    val collectedFiatAmount: Double
-        get() = collectableParticipants.filter { it.isPaid }.sumOf { it.fiatAmount }
-    val totalCollectableFiatAmount: Double
-        get() = collectableParticipants.sumOf { it.fiatAmount }
-    val isFullySettled: Boolean
-        get() = collectableParticipants.isNotEmpty() && collectableParticipants.all { it.isPaid }
-}
-
 enum class SafeHavenTarget(val symbol: String, val mint: String, val decimals: Int) {
     USDC("USDC", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", 6),
     SOL("SOL", "So11111111111111111111111111111111111111112", 9),

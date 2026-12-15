@@ -1366,7 +1366,7 @@ class SolanaRpcClient {
             listOf(cleanHost)
         }
 
-        val cutoffMs = (sinceMs - 60_000L).coerceAtLeast(0L)
+        val cutoffMs = (sinceMs - 3_000L).coerceAtLeast(0L)
         val candidateSigs = LinkedHashSet<String>()
         for (watchAddr in watchAddresses) {
             val sigArr = runCatching {

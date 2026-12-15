@@ -550,5 +550,30 @@ class DeepAuditRegressionTest {
         val assistSrc = File(appMainDir(), "java/com/vigilseeker/app/assist/VigilVoiceInteractionService.kt").readText()
         assertTrue(assistSrc.contains("warmUpMlKitModelsAsync"))
         assertTrue(assistSrc.contains("bgExecutor"))
+
+        // 6. Wallet Portfolio Health gauge matches Token Safety Seal 1:1 (bespoke mascot seal, zero numeric score)
+        val componentsSrc = File(appMainDir(), "java/com/vigilseeker/app/ui/components/VigilV6Components.kt").readText()
+        val gaugeStart = componentsSrc.indexOf("fun VigilPortfolioHealthGauge")
+        assertTrue("Expected VigilPortfolioHealthGauge in VigilV6Components.kt", gaugeStart >= 0)
+        val gaugeSection = componentsSrc.substring(gaugeStart, (gaugeStart + 3200).coerceAtMost(componentsSrc.length))
+        assertTrue(
+            "Wallet health gauge must render bespoke VigilSafetySealImage matching Token screen",
+            gaugeSection.contains("VigilSafetySealImage(riskLevel = riskLevel, size = 60.dp)"),
+        )
+        assertFalse(
+            "Wallet health gauge must not render raw numeric score inside ring",
+            gaugeSection.contains("text = \"\$clamped\""),
+        )
+
+        // 7. Single modular NotificationHelper builder using unified brand logo color (#FF6A2B)
+        val notifSrc = File(appMainDir(), "java/com/vigilseeker/app/util/NotificationHelper.kt").readText()
+        assertEquals(
+            "All notifications must share 1 modular NotificationCompat.Builder factory",
+            1,
+            Regex("NotificationCompat\\.Builder\\(").findAll(notifSrc).count(),
+        )
+        assertTrue(notifSrc.contains("BRAND_VERMILION = 0xFFFF6A2B.toInt()"))
+        assertFalse("NotificationHelper must not tint app badge green", notifSrc.contains("0xFF1FC98E"))
+        assertFalse("NotificationHelper must not tint app badge red", notifSrc.contains("0xFFFF4D5E"))
     }
 }

@@ -67,8 +67,6 @@ import com.vigilseeker.app.data.SendTransferReceipt
 import com.vigilseeker.app.data.SgtVerification
 import com.vigilseeker.app.data.SolanaPayDraft
 import com.vigilseeker.app.data.SolanaRpcClient
-import com.vigilseeker.app.data.SplitBillSession
-import com.vigilseeker.app.data.SplitPaymentStatus
 import com.vigilseeker.app.data.SwapOrderMode
 import com.vigilseeker.app.data.SwapPickerSide
 import com.vigilseeker.app.data.SwapReceiptState
@@ -103,7 +101,6 @@ import com.vigilseeker.app.util.ParsedSolanaTarget
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaInputParser
 import com.vigilseeker.app.util.SolanaMath
-import com.vigilseeker.app.util.SplitBillMath
 import com.vigilseeker.app.util.WalletWatchEvaluator
 import com.vigilseeker.app.widget.VigilHomeWidgetProvider
 import com.vigilseeker.app.widget.VigilWidgetActionReceiver
@@ -400,10 +397,6 @@ data class VigilUiState(
     val displayCurrency: DisplayCurrency = DisplayCurrency.USD,
     val usdToFiatRates: Map<String, Double> = mapOf("USD" to 1.0),
     val addressBookContacts: List<AddressBookContact> = emptyList(),
-    val splitBillSessions: List<SplitBillSession> = emptyList(),
-    val activeSplitBillId: String? = null,
-    val isCheckingSplitPayments: Boolean = false,
-    val lastSplitPaymentCheckMs: Long = 0L,
     val showOnboarding: Boolean = false,
     val pendingTxAuthSummary: String? = null,
     val sendPreselectedMint: String? = null,
@@ -626,7 +619,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     private var activeTxJob: Job? = null
     private var searchJob: Job? = null
     private var alertSearchJob: Job? = null
-    private var splitBillCheckJob: Job? = null
     private var standardReceivePollJob: Job? = null
     private var foregroundWalletPulseJob: Job? = null
     private var lastObservedHeadSigKey: String? = null
@@ -731,7 +723,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 displayCurrency = DisplayCurrency.USD,
                 usdToFiatRates = mapOf("USD" to 1.0),
                 addressBookContacts = store.loadAddressBookContacts(),
-                splitBillSessions = store.loadSplitBillSessions(),
                 showOnboarding = !securityStore.hasCompletedOnboarding(),
                 swapSlippageBps = securityStore.loadDefaultSlippageBps(),
                 sgt = SgtVerification(
@@ -848,15 +839,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 amountStr = current.buySolInput,
                 slippageBps = current.swapSlippageBps,
             )
-        }
-        // Automatically detect any incoming Split Bill payments received while app was in background
-        if (current.walletAddress != null && current.splitBillSessions.any {
-                it.hostWalletAddress == current.walletAddress &&
-                    it.cluster == current.solanaCluster &&
-                    !it.isFullySettled
-            }
-        ) {
-            checkSplitBillPaymentsNow()
         }
         startForegroundWalletPulse(checkImmediatelyOnResume = wasBackgrounded)
         if (current.activeTab == VigilTab.ALERTS &&
@@ -1302,7 +1284,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         cleanupScanJob?.cancel()
         ownGuardSeedJob?.cancel()
         standardReceivePollJob?.cancel()
-        splitBillCheckJob?.cancel()
         safeHavenQuoteJob?.cancel()
         ataCheckJob?.cancel()
         sendFirewallJob?.cancel()
@@ -4888,201 +4869,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun createSplitBillSession(session: SplitBillSession) {
-        val next = (listOf(session) + _uiState.value.splitBillSessions.filterNot { it.id == session.id }).take(20)
-        store.saveSplitBillSessions(next)
-        _uiState.update {
-            it.copy(
-                splitBillSessions = next,
-                activeSplitBillId = session.id,
-            )
-        }
-    }
-
-    fun selectSplitBillSession(sessionId: String?) {
-        _uiState.update { it.copy(activeSplitBillId = sessionId) }
-        if (!sessionId.isNullOrBlank()) {
-            checkSplitBillPaymentsNow(sessionId = sessionId)
-        }
-    }
-
-    /**
-     * Dual-Layer On-Chain Split Bill Auto-Detection:
-     *   Layer 1: Exact Solana Pay `reference` pubkey lookup per unpaid participant.
-     *   Layer 2: Direct incoming SOL / USDC ATA transfer scan on host wallet (catches Phantom,
-     *            Solflare, Backpack, exchange, and manual transfers that omit `reference`).
-     */
-    fun checkSplitBillPaymentsNow(
-        sessionId: String? = null,
-        preferredReference: String? = null,
-    ) {
-        if (splitBillCheckJob?.isActive == true) return
-        val snapshot = _uiState.value
-        val wallet = snapshot.walletAddress ?: return
-        val cluster = snapshot.solanaCluster
-        val targets = snapshot.splitBillSessions.filter { s ->
-            s.hostWalletAddress == wallet &&
-                s.cluster == cluster &&
-                !s.isFullySettled &&
-                (sessionId == null || s.id == sessionId)
-        }
-        if (targets.isEmpty()) return
-
-        splitBillCheckJob = viewModelScope.launch {
-            _uiState.update { it.copy(isCheckingSplitPayments = true) }
-            try {
-                val rpcUrl = if (cluster == "devnet") SolanaRpcClient.DEVNET_RPC else SolanaRpcClient.MAINNET_RPC
-                val claimedAcrossAll = _uiState.value.splitBillSessions
-                    .flatMap { it.participants }
-                    .mapNotNull { it.signature?.takeIf { sig -> sig.isNotBlank() } }
-                    .toMutableSet()
-
-                var detectedAny = false
-                for (session in targets) {
-                    val unpaid = session.collectableParticipants.filter { !it.isPaid && it.referencePubkey.length >= 32 }
-                    if (unpaid.isEmpty()) continue
-
-                    // Layer 1: Solana Pay exact reference pubkey check
-                    val refHits = LinkedHashMap<String, String>()
-                    for (slot in unpaid) {
-                        val hitSig = runCatching {
-                            rpcClient.findConfirmedSignatureForReference(slot.referencePubkey, rpcUrl)
-                        }.getOrNull()
-                        if (!hitSig.isNullOrBlank() && hitSig !in claimedAcrossAll) {
-                            refHits[slot.referencePubkey] = hitSig
-                        }
-                    }
-
-                    // Layer 2: Direct incoming SOL / USDC ATA transfer fallback for still-unpaid slots
-                    val incomingTransfers = if (refHits.size < unpaid.size) {
-                        runCatching {
-                            rpcClient.fetchRecentIncomingTransfersForSplit(
-                                hostWalletAddress = session.hostWalletAddress,
-                                tokenSymbol = session.tokenSymbol,
-                                cluster = session.cluster,
-                                sinceMs = session.createdAtMs,
-                                excludeSignatures = claimedAcrossAll,
-                            )
-                        }.getOrDefault(emptyList())
-                    } else {
-                        emptyList()
-                    }
-
-                    val matches = SplitBillMath.matchIncomingTransfersToUnpaid(
-                        session = session,
-                        referenceHits = refHits,
-                        incomingTransfers = incomingTransfers,
-                        alreadyClaimedSignatures = claimedAcrossAll,
-                        preferredReference = preferredReference,
-                    )
-
-                    matches.forEach { (ref, sig) ->
-                        claimedAcrossAll += sig
-                        val matchedSlot = session.participants.firstOrNull { it.referencePubkey == ref }
-                        markSplitParticipantPaidOnChain(session.id, ref, sig)
-                        detectedAny = true
-                        HapticEngine.pulseConfirm(getApplication())
-                        advanceOwnGuardCursorAfterHandledTx(wallet, cluster, sig, System.currentTimeMillis())
-                        if (matchedSlot != null) {
-                            val qty = PriceFormatter.formatTokenQty(matchedSlot.tokenAmount)
-                            showSnackbar("Auto-detected: ${matchedSlot.label} paid $qty ${session.tokenSymbol}")
-                            if (store.tryClaimTransferNotification(wallet, "RECEIVE", sig)) {
-                                val clusterParam = if (cluster == "devnet") "?cluster=devnet" else ""
-                                val solscanUrl = "https://solscan.io/tx/$sig$clusterParam"
-                                NotificationHelper.sendTransferNotification(
-                                    context = getApplication(),
-                                    id = ("RECEIVE:$sig").hashCode(),
-                                    title = "Split bill paid: +$qty ${session.tokenSymbol}",
-                                    body = "${matchedSlot.label} settled their share for ${session.title}.",
-                                    isIncoming = true,
-                                    isError = false,
-                                    explorerUrl = solscanUrl,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (detectedAny) {
-                    refreshWalletState(wallet)
-                    scanOwnWalletProtection(wallet)
-                }
-            } finally {
-                _uiState.update {
-                    it.copy(
-                        isCheckingSplitPayments = false,
-                        lastSplitPaymentCheckMs = System.currentTimeMillis(),
-                    )
-                }
-            }
-        }
-    }
-
-    fun markSplitParticipantPaidOnChain(sessionId: String, referencePubkey: String, signature: String) {
-        val now = System.currentTimeMillis()
-        var changed = false
-        val next = _uiState.value.splitBillSessions.map { s ->
-            if (s.id != sessionId) return@map s
-            val updatedParticipants = s.participants.map { p ->
-                if (!p.isHost && p.referencePubkey == referencePubkey && p.status != SplitPaymentStatus.ON_CHAIN) {
-                    changed = true
-                    p.copy(
-                        status = SplitPaymentStatus.ON_CHAIN,
-                        isPaid = true,
-                        signature = signature,
-                        paidAtMs = now,
-                    )
-                } else {
-                    p
-                }
-            }
-            s.copy(participants = updatedParticipants)
-        }
-        if (changed) {
-            store.saveSplitBillSessions(next)
-            _uiState.update { it.copy(splitBillSessions = next) }
-        }
-    }
-
-    fun toggleSplitParticipantCashPaid(sessionId: String, referencePubkey: String) {
-        val now = System.currentTimeMillis()
-        var changed = false
-        val next = _uiState.value.splitBillSessions.map { s ->
-            if (s.id != sessionId) return@map s
-            val updatedParticipants = s.participants.map { p ->
-                if (!p.isHost && p.referencePubkey == referencePubkey && p.status != SplitPaymentStatus.ON_CHAIN) {
-                    changed = true
-                    val markPaid = p.status != SplitPaymentStatus.CASH
-                    p.copy(
-                        status = if (markPaid) SplitPaymentStatus.CASH else SplitPaymentStatus.UNPAID,
-                        isPaid = markPaid,
-                        paidAtMs = if (markPaid) now else null,
-                    )
-                } else {
-                    p
-                }
-            }
-            s.copy(participants = updatedParticipants)
-        }
-        if (changed) {
-            HapticEngine.pulseConfirm(getApplication())
-            store.saveSplitBillSessions(next)
-            _uiState.update { it.copy(splitBillSessions = next) }
-        }
-    }
-
-    fun deleteSplitBillSession(sessionId: String) {
-        val next = _uiState.value.splitBillSessions.filterNot { it.id == sessionId }
-        store.saveSplitBillSessions(next)
-        _uiState.update { s ->
-            s.copy(
-                splitBillSessions = next,
-                activeSplitBillId = if (s.activeSplitBillId == sessionId) null else s.activeSplitBillId,
-            )
-        }
-        showSnackbar("Split bill removed")
-    }
-
     fun openWalletInspectorSheet() {
         HapticEngine.pulseTick(getApplication())
         _uiState.update {
@@ -7413,12 +7199,6 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isBlank()) return
         val targetCluster = _uiState.value.solanaCluster
         loadOwnWalletHistory(address = clean, loadMore = false)
-        if (_uiState.value.splitBillSessions.any {
-                it.hostWalletAddress == clean && it.cluster == targetCluster && !it.isFullySettled
-            }
-        ) {
-            checkSplitBillPaymentsNow()
-        }
         walletStateJob?.cancel()
         walletStateJob = viewModelScope.launch {
             _uiState.update { it.copy(isCheckingSgt = true) }
@@ -7491,14 +7271,37 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                     HapticEngine.pulseConfirm(getApplication())
                     _uiState.update {
                         it.copy(
-                            isRequestingAirdrop = false,
-                            airdropStatusMessage = "$labelSol SOL sent on Devnet. Updating balance...",
+                            airdropStatusMessage = "+$labelSol SOL sent on Devnet. Updating balance...",
                             airdropStatusIsError = false,
                         )
                     }
                     delay(1_800L)
+                    val refreshedSol = runCatching {
+                        rpcClient.getSolBalance(address, SolanaRpcClient.DEVNET_RPC)
+                    }.getOrNull()
                     refreshWalletState(address)
                     scanOwnWalletProtection(address)
+                    val finalMsg = if (refreshedSol != null && refreshedSol.isFinite()) {
+                        "+$labelSol SOL added to Devnet wallet (${PriceFormatter.formatTokenQty(refreshedSol)} SOL)."
+                    } else {
+                        "+$labelSol SOL added to your Devnet wallet."
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isRequestingAirdrop = false,
+                            solBalanceCluster = refreshedSol ?: it.solBalanceCluster,
+                            airdropStatusMessage = finalMsg,
+                            airdropStatusIsError = false,
+                        )
+                    }
+                    delay(5_500L)
+                    _uiState.update {
+                        if (it.airdropStatusMessage == finalMsg) {
+                            it.copy(airdropStatusMessage = null, airdropStatusIsError = false)
+                        } else {
+                            it
+                        }
+                    }
                 }
                 .onFailure {
                     _uiState.update {
