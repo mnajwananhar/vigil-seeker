@@ -9,12 +9,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.util.Size
+import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
@@ -89,7 +93,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.vigilseeker.app.R
 import com.vigilseeker.app.ui.components.VexMascot
@@ -103,6 +109,9 @@ import com.vigilseeker.app.util.HapticEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Tab 2: Smart Camera Lens & Universal Inspector.
@@ -124,7 +133,18 @@ fun ScanPayScreen(
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
     var torchEnabled by remember { mutableStateOf(false) }
+    var hasFlashUnit by remember { mutableStateOf(false) }
     var manualInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(isScannerActive) {
+        if (!isScannerActive && torchEnabled) {
+            torchEnabled = false
+        }
+    }
+
+    val permPrefs = remember(ctx) {
+        ctx.applicationContext.getSharedPreferences("vigil_scan_prefs", Context.MODE_PRIVATE)
+    }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -144,12 +164,15 @@ fun ScanPayScreen(
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    var permissionRequestedOnce by remember { mutableStateOf(false) }
+    var permissionRequestedOnce by remember {
+        mutableStateOf(permPrefs.getBoolean("camera_requested_once", false))
+    }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasCameraPermission = granted
         permissionRequestedOnce = true
+        permPrefs.edit().putBoolean("camera_requested_once", true).apply()
     }
 
     val permanentlyDenied = !hasCameraPermission &&
@@ -166,6 +189,7 @@ fun ScanPayScreen(
             BorderlessCameraQrPreview(
                 isActive = isScannerActive,
                 torchEnabled = torchEnabled,
+                onHasFlashUnitChanged = { hasFlashUnit = it },
                 onQrDetected = { raw ->
                     HapticEngine.pulseApertureLock(ctx)
                     onScannedText(raw)
@@ -401,7 +425,7 @@ fun ScanPayScreen(
                 )
             }
 
-            if (hasCameraPermission) {
+            if (hasCameraPermission && hasFlashUnit) {
                 Surface(
                     onClick = {
                         HapticEngine.pulseTick(ctx)
@@ -601,15 +625,24 @@ fun ScanPayScreen(
 private fun BorderlessCameraQrPreview(
     isActive: Boolean,
     torchEnabled: Boolean,
+    onHasFlashUnitChanged: (Boolean) -> Unit,
     onQrDetected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnQr by rememberUpdatedState(onQrDetected)
+    val currentOnHasFlash by rememberUpdatedState(onHasFlashUnitChanged)
+    val currentIsActive by rememberUpdatedState(isActive)
     val executor = remember { Executors.newSingleThreadExecutor() }
-    val scanner = remember { BarcodeScanning.getClient() }
-    var lastScanMs by remember { mutableStateOf(0L) }
+    val scanner = remember {
+        val opts = BarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build()
+        BarcodeScanning.getClient(opts)
+    }
+    val lastScanMs = remember { AtomicLong(0L) }
+    val scannerClosed = remember { AtomicBoolean(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     val previewView = remember {
         PreviewView(ctx).apply {
@@ -618,54 +651,100 @@ private fun BorderlessCameraQrPreview(
         }
     }
 
+    // Tap-to-focus on physical phone cameras (essential when scanning dense Solana Pay QRs off another screen)
+    DisposableEffect(previewView, boundCamera) {
+        val cam = boundCamera
+        previewView.setOnTouchListener { view, event ->
+            if (event.action == MotionEvent.ACTION_UP && cam != null) {
+                runCatching {
+                    val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                    val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                        .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                        .build()
+                    cam.cameraControl.startFocusAndMetering(action)
+                }
+                view.performClick()
+            }
+            true
+        }
+        onDispose { previewView.setOnTouchListener(null) }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { scanner.close() }
-            runCatching { executor.shutdown() }
+            scannerClosed.set(true)
+            // Queue scanner.close() behind any in-flight ImageAnalysis frame on the same single-thread executor
+            runCatching {
+                executor.execute { runCatching { scanner.close() } }
+                executor.shutdown()
+            }.onFailure {
+                runCatching { scanner.close() }
+                runCatching { executor.shutdown() }
+            }
         }
     }
 
     LaunchedEffect(torchEnabled, boundCamera) {
-        runCatching { boundCamera?.cameraControl?.enableTorch(torchEnabled) }
+        val cam = boundCamera
+        if (cam != null && cam.cameraInfo.hasFlashUnit()) {
+            runCatching { cam.cameraControl.enableTorch(torchEnabled) }
+        }
     }
 
     DisposableEffect(isActive, lifecycleOwner) {
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
         var provider: ProcessCameraProvider? = null
         var activeAnalysis: ImageAnalysis? = null
-        var disposed = false
+        val disposed = AtomicBoolean(false)
         val listener = Runnable {
-            if (disposed) return@Runnable
+            if (disposed.get()) return@Runnable
             runCatching {
                 val p = providerFuture.get()
-                if (disposed) return@runCatching
+                if (disposed.get()) return@runCatching
                 provider = p
                 p.unbindAll()
                 if (!isActive) {
                     boundCamera = null
                     return@runCatching
                 }
+                val selector = when {
+                    runCatching { p.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(false) ->
+                        CameraSelector.DEFAULT_BACK_CAMERA
+                    runCatching { p.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) }.getOrDefault(false) ->
+                        CameraSelector.DEFAULT_FRONT_CAMERA
+                    else -> return@runCatching
+                }
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
+                val resolutionSelector = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(1280, 960),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                        ),
+                    )
+                    .build()
                 val analysis = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(960, 720))
+                    .setResolutionSelector(resolutionSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 activeAnalysis = analysis
                 analysis.setAnalyzer(executor) { imageProxy ->
                     val mediaImage = imageProxy.image
-                    if (mediaImage != null && !disposed) {
+                    if (mediaImage != null && !disposed.get() && !scannerClosed.get() && currentIsActive) {
                         try {
                             val img = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
                             scanner.process(img)
                                 .addOnSuccessListener { barcodes ->
-                                    if (disposed) return@addOnSuccessListener
+                                    if (disposed.get() || !currentIsActive) return@addOnSuccessListener
                                     val raw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                                    val now = System.currentTimeMillis()
-                                    if (!raw.isNullOrBlank() && now - lastScanMs > 1800L) {
-                                        lastScanMs = now
-                                        currentOnQr(raw)
+                                    if (!raw.isNullOrBlank()) {
+                                        val now = System.currentTimeMillis()
+                                        val prev = lastScanMs.get()
+                                        if (now - prev > 1800L && lastScanMs.compareAndSet(prev, now)) {
+                                            currentOnQr(raw)
+                                        }
                                     }
                                 }
                                 .addOnCompleteListener { imageProxy.close() }
@@ -676,18 +755,21 @@ private fun BorderlessCameraQrPreview(
                         imageProxy.close()
                     }
                 }
-                boundCamera = p.bindToLifecycle(
+                val camera = p.bindToLifecycle(
                     lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    selector,
                     preview,
                     analysis,
                 )
+                boundCamera = camera
+                currentOnHasFlash(camera.cameraInfo.hasFlashUnit())
             }
         }
         providerFuture.addListener(listener, ContextCompat.getMainExecutor(ctx))
         onDispose {
-            disposed = true
+            disposed.set(true)
             runCatching { activeAnalysis?.clearAnalyzer() }
+            runCatching { boundCamera?.cameraControl?.enableTorch(false) }
             runCatching { provider?.unbindAll() }
             boundCamera = null
         }

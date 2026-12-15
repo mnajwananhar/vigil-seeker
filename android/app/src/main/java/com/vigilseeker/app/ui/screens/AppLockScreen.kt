@@ -58,6 +58,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.vigilseeker.app.R
 import com.vigilseeker.app.data.AppSecurityStore
 import com.vigilseeker.app.data.PinSetupMode
@@ -141,9 +142,10 @@ fun AppLockScreen(
 ) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val canBiometric = remember(ctx, biometricEnabled) {
-        biometricEnabled && BiometricAuthHelper.isBiometricAvailable(ctx)
+    var canBiometric by remember(ctx, biometricEnabled) {
+        mutableStateOf(biometricEnabled && BiometricAuthHelper.isBiometricAvailable(ctx))
     }
+    var autoBiometricPrompted by remember { mutableStateOf(false) }
 
     var pinBuffer by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -169,9 +171,10 @@ fun AppLockScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, biometricEnabled) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                canBiometric = biometricEnabled && BiometricAuthHelper.isBiometricAvailable(ctx)
                 syncLockoutNow()
             }
         }
@@ -206,10 +209,15 @@ fun AppLockScreen(
         )
     }
 
-    LaunchedEffect(canBiometric) {
-        if (canBiometric && lockoutRemainingMs <= 0L) {
-            delay(180L)
-            triggerBiometricPrompt()
+    // Trigger BiometricPrompt strictly once the Activity is RESUMED (never while STARTED behind lockscreen)
+    LaunchedEffect(lifecycleOwner, canBiometric) {
+        if (!canBiometric) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (!autoBiometricPrompted && lockoutRemainingMs <= 0L) {
+                autoBiometricPrompted = true
+                delay(150L)
+                triggerBiometricPrompt()
+            }
         }
     }
 
@@ -344,7 +352,9 @@ fun PinSetupScreen(
 ) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val biometricSupported = remember(ctx) { BiometricAuthHelper.isBiometricAvailable(ctx) }
+    var biometricSupported by remember(ctx) {
+        mutableStateOf(BiometricAuthHelper.isBiometricAvailable(ctx))
+    }
 
     // Stage 0 = Verify current PIN (for CHANGE / DISABLE), Stage 1 = Enter new PIN, Stage 2 = Confirm new PIN
     var step by remember(mode) {
@@ -374,7 +384,10 @@ fun PinSetupScreen(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) syncLockoutNow()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                biometricSupported = BiometricAuthHelper.isBiometricAvailable(ctx)
+                syncLockoutNow()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -623,9 +636,10 @@ fun TransactionAuthOverlay(
 ) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val canBiometric = remember(ctx, biometricEnabled) {
-        biometricEnabled && BiometricAuthHelper.isBiometricAvailable(ctx)
+    var canBiometric by remember(ctx, biometricEnabled) {
+        mutableStateOf(biometricEnabled && BiometricAuthHelper.isBiometricAvailable(ctx))
     }
+    var autoBiometricPrompted by remember { mutableStateOf(false) }
     var pinBuffer by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var errorFlash by remember { mutableStateOf(false) }
@@ -649,9 +663,12 @@ fun TransactionAuthOverlay(
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, biometricEnabled) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) syncLockoutNow()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canBiometric = biometricEnabled && BiometricAuthHelper.isBiometricAvailable(ctx)
+                syncLockoutNow()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -680,10 +697,14 @@ fun TransactionAuthOverlay(
         )
     }
 
-    LaunchedEffect(canBiometric) {
-        if (canBiometric && lockoutRemainingMs <= 0L) {
-            delay(120L)
-            triggerBiometric()
+    LaunchedEffect(lifecycleOwner, canBiometric) {
+        if (!canBiometric) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (!autoBiometricPrompted && lockoutRemainingMs <= 0L) {
+                autoBiometricPrompted = true
+                delay(120L)
+                triggerBiometric()
+            }
         }
     }
 

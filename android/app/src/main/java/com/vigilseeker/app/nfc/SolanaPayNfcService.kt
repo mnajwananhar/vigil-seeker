@@ -92,6 +92,13 @@ class Type4TagApduEngine(
 
             // 1a. SELECT by DF Name (P1 = 0x04): NDEF Tag Application AID D2760000850101
             if (p1 == 0x04 && (p2 == 0x00 || p2 == 0x0C)) {
+                // Critical phone-to-phone HCE fix: if VIGIL is NOT actively presenting a Receive QR / Split Bill
+                // payment request, immediately reject AID selection (6A82) so an idle/payer phone never hijacks
+                // the RF link as a dummy Type-4 Tag when tapping another VIGIL phone back-to-back.
+                if (uriProvider().isNullOrBlank()) {
+                    reset()
+                    return SW_FILE_NOT_FOUND
+                }
                 return if (data.contentEquals(NDEF_APP_AID)) {
                     appSelected = true
                     selectedFile = null
@@ -316,6 +323,83 @@ class Type4TagApduEngine(
             val prefix = URI_PREFIX_TABLE.firstOrNull { it.first == prefixCode }?.second.orEmpty()
             val body = String(ndefBytes, cursor, payloadLen - 1, StandardCharsets.UTF_8)
             return prefix + body
+        }
+
+        private val APDU_SELECT_NDEF_APP = byteArrayOf(
+            0x00, 0xA4.toByte(), 0x04, 0x00, 0x07,
+            0xD2.toByte(), 0x76, 0x00, 0x00, 0x85.toByte(), 0x01, 0x01,
+            0x00,
+        )
+        private val APDU_SELECT_CC = byteArrayOf(
+            0x00, 0xA4.toByte(), 0x00, 0x0C, 0x02, 0xE1.toByte(), 0x03,
+        )
+        private val APDU_READ_CC = byteArrayOf(
+            0x00, 0xB0.toByte(), 0x00, 0x00, 0x0F,
+        )
+        private val APDU_READ_NLEN = byteArrayOf(
+            0x00, 0xB0.toByte(), 0x00, 0x00, 0x02,
+        )
+
+        private fun isSwOk(resp: ByteArray): Boolean =
+            resp.size >= 2 &&
+                (resp[resp.size - 2].toInt() and 0xFF) == 0x90 &&
+                (resp[resp.size - 1].toInt() and 0xFF) == 0x00
+
+        /**
+         * Pure ISO 7816-4 / NFC Forum Type 4 Tag reader client used over Android `IsoDep.transceive`
+         * whenever `NfcAdapter.enableReaderMode` discovers another phone emulating an HCE Type-4 Tag
+         * (where Android's built-in `Ndef.get(tag)` often returns null across OEMs).
+         */
+        fun readNdefUriOverIsoDep(transceive: (ByteArray) -> ByteArray): String? {
+            if (!isSwOk(transceive(APDU_SELECT_NDEF_APP))) return null
+
+            // Default to standard NDEF file E104 & safe 200B read chunk, refined by CC if readable
+            var ndefFidHi: Byte = 0xE1.toByte()
+            var ndefFidLo: Byte = 0x04
+            var maxReadChunk = 200
+
+            if (isSwOk(transceive(APDU_SELECT_CC))) {
+                val ccResp = transceive(APDU_READ_CC)
+                if (isSwOk(ccResp) && ccResp.size >= 17) {
+                    val mle = ((ccResp[3].toInt() and 0xFF) shl 8) or (ccResp[4].toInt() and 0xFF)
+                    if (mle in 15..255) maxReadChunk = mle
+                    if (ccResp[7] == 0x04.toByte() && ccResp[8] == 0x06.toByte()) {
+                        ndefFidHi = ccResp[9]
+                        ndefFidLo = ccResp[10]
+                    }
+                }
+            }
+
+            val selectNdef = byteArrayOf(
+                0x00, 0xA4.toByte(), 0x00, 0x0C, 0x02, ndefFidHi, ndefFidLo,
+            )
+            if (!isSwOk(transceive(selectNdef))) return null
+
+            val nlenResp = transceive(APDU_READ_NLEN)
+            if (!isSwOk(nlenResp) || nlenResp.size < 4) return null
+            val nlen = ((nlenResp[0].toInt() and 0xFF) shl 8) or (nlenResp[1].toInt() and 0xFF)
+            if (nlen <= 0 || nlen > MAX_NDEF_FILE_BYTES) return null
+
+            val ndefBytes = ByteArray(nlen)
+            var readSoFar = 0
+            while (readSoFar < nlen) {
+                val offset = 2 + readSoFar
+                val chunkReq = minOf(maxReadChunk, nlen - readSoFar).coerceIn(1, 255)
+                val readCmd = byteArrayOf(
+                    0x00,
+                    0xB0.toByte(),
+                    ((offset ushr 8) and 0xFF).toByte(),
+                    (offset and 0xFF).toByte(),
+                    chunkReq.toByte(),
+                )
+                val chunkResp = transceive(readCmd)
+                if (!isSwOk(chunkResp) || chunkResp.size <= 2) return null
+                val dataLen = chunkResp.size - 2
+                val copyLen = minOf(dataLen, nlen - readSoFar)
+                System.arraycopy(chunkResp, 0, ndefBytes, readSoFar, copyLen)
+                readSoFar += copyLen
+            }
+            return decodeNdefUriMessage(ndefBytes)
         }
     }
 }

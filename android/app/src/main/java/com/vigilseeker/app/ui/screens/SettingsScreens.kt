@@ -303,13 +303,13 @@ fun SettingsHubScreen(
                                         }
                                     }
                                     Text(
-                                        text = if (state.sgt.isGuardianUnlocked) {
-                                            "Seeker Genesis verified, unified wallet"
-                                        } else {
-                                            PriceFormatter.shortAddress(walletAddr, 8, 8)
+                                        text = when {
+                                            state.sgt.hasOnChainSgt -> "Seeker Genesis verified, unified wallet"
+                                            state.sgt.isSeekerHardware -> "Seeker device, unified wallet"
+                                            else -> PriceFormatter.shortAddress(walletAddr, 8, 8)
                                         },
                                         color = VigilPalette.InkMuted,
-                                        fontFamily = if (state.sgt.isGuardianUnlocked) VigilFonts.Body else VigilFonts.Mono,
+                                        fontFamily = if (state.sgt.hasOnChainSgt || state.sgt.isSeekerHardware) VigilFonts.Body else VigilFonts.Mono,
                                         fontSize = 12.sp,
                                     )
                                 }

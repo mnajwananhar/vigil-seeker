@@ -374,8 +374,15 @@ app.get("/api/v1/wallet/:address/sgt", async (req, res) => {
     return;
   }
   const network = req.query.network === "devnet" ? "devnet" : "mainnet";
-  const status = await verifySeekerGenesisToken(address, network);
-  res.json(status);
+  try {
+    const status = await verifySeekerGenesisToken(address, network);
+    res.json(status);
+  } catch (err) {
+    res.status(503).json({
+      error: "Solana RPC unavailable for SGT verification",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
 });
 
 app.get("/api/v1/wallet/:address/xray", async (req, res) => {

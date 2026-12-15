@@ -683,7 +683,7 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
     private var seekerConnect: SeekerConnect<ComponentActivity> = buildSeekerConnect(store.loadSolanaCluster())
 
     private val isSeekerHardware: Boolean = run {
-        val m = "${Build.MANUFACTURER} ${Build.MODEL} ${Build.DEVICE}".lowercase()
+        val m = "${Build.BRAND} ${Build.MANUFACTURER} ${Build.MODEL} ${Build.DEVICE}".lowercase()
         m.contains("seeker") || m.contains("solana mobile")
     }
 
@@ -7394,7 +7394,10 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 SolanaRpcClient.DEVNET_RPC
             }
             val solBal = runCatching { rpcClient.getSolBalance(clean, rpcUrl) }.getOrNull()
-            val (hasSgt, sgtMint) = rpcClient.checkOnChainSgt(clean, SolanaRpcClient.MAINNET_RPC)
+            // Prefer carrier-proof Worker SGT verifier (works even when mobile ISPs block/429 api.mainnet-beta.solana.com),
+            // falling back to direct on-chain Token-2022 RPC inspection if proxy is unreachable.
+            val sgtCheck = apiClient.fetchWalletSgt(_uiState.value.proxyUrl, clean)
+                ?: rpcClient.checkOnChainSgt(clean, SolanaRpcClient.MAINNET_RPC)
             val skrDomain = runCatching {
                 apiClient.resolveSkrReverse(_uiState.value.proxyUrl, clean)
             }.getOrNull()
@@ -7402,6 +7405,9 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             _uiState.update { state ->
+                val sameAddr = state.sgt.address == clean
+                val hasSgt = sgtCheck?.first ?: if (sameAddr) state.sgt.hasOnChainSgt else false
+                val sgtMint = sgtCheck?.second ?: if (sameAddr) state.sgt.sgtMint else null
                 state.copy(
                     solBalanceCluster = solBal ?: state.solBalanceCluster,
                     walletSkrDomain = skrDomain,

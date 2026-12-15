@@ -583,8 +583,19 @@ export default {
           return jsonResponse({ error: "Invalid Solana wallet address" }, 400);
         }
         const network = url.searchParams.get("network") === "devnet" ? "devnet" : "mainnet";
-        const status = await verifySeekerGenesisToken(address, network);
-        return jsonResponse(status, 200, 30);
+        try {
+          const status = await verifySeekerGenesisToken(address, network);
+          return jsonResponse(status, 200, 30);
+        } catch (err) {
+          return jsonResponse(
+            {
+              error: "Solana RPC unavailable for SGT verification",
+              detail: err instanceof Error ? err.message : String(err),
+            },
+            503,
+            0
+          );
+        }
       }
 
       const xrayMatch = path.match(/^\/api\/v1\/wallet\/([^/]+)\/xray$/);

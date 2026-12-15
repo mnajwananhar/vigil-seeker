@@ -27,8 +27,9 @@ import type {
   WalletXrayResponse,
 } from "./types.js";
 
-// Official Solana Mobile Seeker Genesis Token (SGT) Token-2022 Group Address
+// Official Solana Mobile Seeker Genesis Token (SGT) Token-2022 Group Address & Mint Authority
 export const SGT_GROUP_ADDRESS = "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te";
+export const SGT_MINT_AUTHORITY = "GT2zuHVaZQYZSyQMgJPLzvkmyztfyXg2NJunqFp4p3A4";
 const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112";
@@ -208,17 +209,99 @@ async function rpcCall<T>(rpcUrls: string[], method: string, params: unknown[]):
   throw lastErr ?? new Error("All Solana RPC endpoints failed");
 }
 
+function getMainnetIndexedRpcs(): string[] {
+  const custom = getEnv("SOLANA_MAINNET_RPC_URL")?.trim();
+  const list: string[] = [];
+  if (custom && !custom.includes("api.mainnet-beta.solana.com") && !custom.includes("publicnode.com")) {
+    list.push(custom);
+  }
+  // PublicNode blocks indexed getTokenAccountsByOwner with -32602; try mainnet-beta first
+  list.push("https://api.mainnet-beta.solana.com");
+  list.push("https://solana-rpc.publicnode.com");
+  return Array.from(new Set(list));
+}
+
+export function isOfficialSgtMintInfo(info: {
+  mintAuthority?: string | null;
+  extensions?: Array<{
+    extension?: string;
+    state?: { group?: string; metadataAddress?: string };
+  }>;
+} | undefined | null): boolean {
+  if (!info) return false;
+  if (info.mintAuthority !== SGT_MINT_AUTHORITY) return false;
+  const exts = info.extensions ?? [];
+  const hasGroupMember = exts.some(
+    (ext) => ext.extension === "tokenGroupMember" && ext.state?.group === SGT_GROUP_ADDRESS
+  );
+  const hasMetadataPointer = exts.some(
+    (ext) => ext.extension === "metadataPointer" && ext.state?.metadataAddress === SGT_GROUP_ADDRESS
+  );
+  return hasGroupMember && hasMetadataPointer;
+}
+
 /**
- * Verifies whether a Solana address holds a genuine Seeker Genesis Token (SGT)
- * by inspecting Token-2022 accounts and checking TokenGroupMember extension group ownership.
+ * Queries Jupiter Ultra balances API and returns candidate 0-decimal token/NFT mints
+ * (amount >= 1, raw string equals integer uiAmount) — including Token-2022 SGT soulbound mints.
+ * Returns null if all Jupiter Ultra hosts fail so callers can fall back to JSON-RPC or surface 503.
+ */
+async function fetchJupiterUltraNftCandidateMints(address: string): Promise<string[] | null> {
+  const endpoints = [
+    `https://lite-api.jup.ag/ultra/v1/balances/${encodeURIComponent(address)}`,
+    `https://api.jup.ag/ultra/v1/balances/${encodeURIComponent(address)}`,
+  ];
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "VIGIL-Seeker-Proxy/7.1",
+        },
+        signal: AbortSignal.timeout(7_000),
+      });
+      if (!res.ok) continue;
+      const body = (await res.json()) as Record<
+        string,
+        { amount?: string; uiAmount?: number; isFrozen?: boolean }
+      >;
+      if (!body || typeof body !== "object" || Array.isArray(body)) continue;
+      const candidates: string[] = [];
+      for (const [key, entry] of Object.entries(body)) {
+        if (!entry || typeof entry !== "object") continue;
+        if (key === "SOL" || key === NATIVE_SOL_MINT || key.length < 32 || key.length > 44) continue;
+        const ui = Number(entry.uiAmount ?? 0);
+        const rawStr = typeof entry.amount === "string" ? entry.amount.trim() : "";
+        if (Number.isFinite(ui) && ui >= 1 && Number.isInteger(ui) && rawStr === String(Math.trunc(ui))) {
+          candidates.push(key);
+        }
+      }
+      return Array.from(new Set(candidates));
+    } catch {
+      // Try next Jupiter Ultra host or fall back to Solana JSON-RPC
+    }
+  }
+  return null;
+}
+
+/**
+ * Verifies whether a Solana address holds a genuine Seeker Genesis Token (SGT) on Mainnet
+ * by scanning ALL held 0-decimal Token-2022 NFTs in batches of 100 and verifying
+ * mintAuthority, tokenGroupMember group, and metadataPointer per Solana Mobile spec.
  */
 export async function verifySeekerGenesisToken(
   address: string,
   network: "mainnet" | "devnet" = "mainnet"
 ): Promise<WalletSgtStatus> {
-  const rpcs = network === "mainnet" ? getMainnetRpcs() : getDevnetRpcs();
+  const indexedRpcs = network === "mainnet" ? getMainnetIndexedRpcs() : getDevnetRpcs();
+  const readRpcs = network === "mainnet" ? getMainnetRpcs() : getDevnetRpcs();
+  const customMainnet = getEnv("SOLANA_MAINNET_RPC_URL")?.trim() ?? "";
+  const hasDedicatedIndexedRpc =
+    network === "mainnet" &&
+    customMainnet.length > 0 &&
+    !customMainnet.includes("api.mainnet-beta.solana.com") &&
+    !customMainnet.includes("publicnode.com");
 
-  try {
+  const fetchCandidateMintsViaRpc = async (): Promise<string[]> => {
     const accountsRes = await rpcCall<{
       value: Array<{
         account: {
@@ -226,51 +309,128 @@ export async function verifySeekerGenesisToken(
             parsed?: {
               info?: {
                 mint?: string;
-                tokenAmount?: { uiAmount?: number; amount?: string };
+                tokenAmount?: { decimals?: number; uiAmount?: number; amount?: string };
               };
             };
           };
         };
       }>;
-    }>(rpcs, "getTokenAccountsByOwner", [
+    }>(indexedRpcs, "getTokenAccountsByOwner", [
       address,
       { programId: TOKEN_2022_PROGRAM_ID },
       { encoding: "jsonParsed" },
     ]);
 
-    const candidateMints = (accountsRes?.value ?? [])
-      .filter((a) => Number(a.account.data.parsed?.info?.tokenAmount?.amount ?? "0") >= 1)
-      .map((a) => a.account.data.parsed?.info?.mint)
-      .filter((m): m is string => typeof m === "string" && m.length > 20)
-      .slice(0, 20);
+    return Array.from(
+      new Set(
+        (accountsRes?.value ?? [])
+          .filter((a) => {
+            const ta = a.account.data.parsed?.info?.tokenAmount;
+            const rawAmt = Number(ta?.amount ?? "0");
+            const decimals = ta?.decimals ?? -1;
+            return decimals === 0 && rawAmt >= 1;
+          })
+          .map((a) => a.account.data.parsed?.info?.mint)
+          .filter((m): m is string => typeof m === "string" && m.length >= 32 && m.length <= 44)
+      )
+    );
+  };
 
-    if (candidateMints.length > 0) {
-      const mintAccounts = await rpcCall<{
-        value: Array<{
-          data?: {
-            parsed?: {
-              info?: {
-                extensions?: Array<{
-                  extension?: string;
-                  state?: { group?: string };
-                }>;
-              };
-            };
-          };
-        } | null>;
-      }>(rpcs, "getMultipleAccounts", [candidateMints, { encoding: "jsonParsed" }]);
+  let candidateMints: string[] | null = null;
+  let lastErr: unknown = null;
 
-      for (let i = 0; i < (mintAccounts?.value?.length ?? 0); i++) {
-        const extensions = mintAccounts.value[i]?.data?.parsed?.info?.extensions ?? [];
-        const groupMember = extensions.find(
-          (ext) =>
-            ext.extension === "tokenGroupMember" && ext.state?.group === SGT_GROUP_ADDRESS
-        );
-        if (groupMember) {
+  if (network === "mainnet" && !hasDedicatedIndexedRpc) {
+    // Cloudflare Worker edge IPs are rate-limited on api.mainnet-beta.solana.com and blocked (-32602) on PublicNode
+    // for getTokenAccountsByOwner. Use Jupiter Ultra balances to discover candidate 0-decimal mints first,
+    // then verify cryptographic Token-2022 mintAuthority + GroupMember + MetadataPointer on-chain via getMultipleAccounts.
+    candidateMints = await fetchJupiterUltraNftCandidateMints(address);
+    if (candidateMints === null) {
+      try {
+        candidateMints = await fetchCandidateMintsViaRpc();
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+  } else {
+    try {
+      candidateMints = await fetchCandidateMintsViaRpc();
+    } catch (err) {
+      lastErr = err;
+      if (network === "mainnet") {
+        candidateMints = await fetchJupiterUltraNftCandidateMints(address);
+      }
+    }
+  }
+
+  if (candidateMints === null) {
+    throw lastErr ?? new Error("Solana RPC unavailable for SGT verification");
+  }
+
+  type ParsedMintAccount = {
+    data?: {
+      parsed?: {
+        info?: {
+          mintAuthority?: string | null;
+          extensions?: Array<{
+            extension?: string;
+            state?: { group?: string; metadataAddress?: string };
+          }>;
+        };
+      };
+    };
+  } | null;
+
+  for (let offset = 0; offset < candidateMints.length; offset += 100) {
+    const batch = candidateMints.slice(offset, offset + 100);
+    let batchAccounts: ParsedMintAccount[] | null = null;
+    try {
+      const mintAccounts = await rpcCall<{ value: ParsedMintAccount[] }>(
+        readRpcs,
+        "getMultipleAccounts",
+        [batch, { encoding: "jsonParsed" }]
+      );
+      batchAccounts = mintAccounts?.value ?? [];
+    } catch {
+      // PublicNode / free RPCs often 403 getMultipleAccounts from Cloudflare Edge while allowing getAccountInfo.
+      // Fall back to bounded-concurrency getAccountInfo calls and early-exit on first verified SGT.
+      batchAccounts = null;
+    }
+
+    if (batchAccounts !== null) {
+      for (let i = 0; i < Math.min(batchAccounts.length, batch.length); i++) {
+        if (isOfficialSgtMintInfo(batchAccounts[i]?.data?.parsed?.info)) {
           return {
             address,
             hasSgt: true,
-            sgtMint: candidateMints[i],
+            sgtMint: batch[i],
+            checkedGroupAddress: SGT_GROUP_ADDRESS,
+            network,
+            verifiedAt: new Date().toISOString(),
+          };
+        }
+      }
+      continue;
+    }
+
+    const CONCURRENCY = 5;
+    for (let i = 0; i < batch.length; i += CONCURRENCY) {
+      const slice = batch.slice(i, i + CONCURRENCY);
+      const settled = await Promise.all(
+        slice.map(async (mint) => {
+          const res = await rpcCall<{ value: ParsedMintAccount }>(
+            readRpcs,
+            "getAccountInfo",
+            [mint, { encoding: "jsonParsed" }]
+          );
+          return { mint, account: res?.value ?? null };
+        })
+      );
+      for (const item of settled) {
+        if (isOfficialSgtMintInfo(item.account?.data?.parsed?.info)) {
+          return {
+            address,
+            hasSgt: true,
+            sgtMint: item.mint,
             checkedGroupAddress: SGT_GROUP_ADDRESS,
             network,
             verifiedAt: new Date().toISOString(),
@@ -278,8 +438,6 @@ export async function verifySeekerGenesisToken(
         }
       }
     }
-  } catch {
-    // Non-fatal fallback
   }
 
   return {

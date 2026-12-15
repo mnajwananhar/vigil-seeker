@@ -2262,6 +2262,35 @@ class VigilApiClient {
         throw lastErr ?: IllegalStateException("Could not analyze holder clusters right now")
     }
 
+    /**
+     * Queries the carrier-proof Cloudflare Worker `/api/v1/wallet/:address/sgt` endpoint,
+     * which verifies genuine Seeker Genesis Token (SGT) ownership on Solana Mainnet using
+     * Jupiter Ultra + on-chain Token-2022 mintAuthority/tokenGroupMember/metadataPointer proof.
+     * Returns `null` on transient network/503 failure so callers can fall back to direct RPC.
+     */
+    suspend fun fetchWalletSgt(
+        proxyBaseUrl: String,
+        address: String,
+    ): Pair<Boolean, String?>? = withContext(Dispatchers.IO) {
+        val clean = address.trim()
+        if (clean.length !in 32..44) return@withContext null
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        for (proxy in candidateProxies(proxyBaseUrl)) {
+            val res = runCatching {
+                val timeout = if (proxy.startsWith("http://127.") || proxy.startsWith("http://10.0.2.2")) 2_500 else 8_000
+                val raw = httpGet("$proxy/api/v1/wallet/$encoded/sgt", timeoutMs = timeout)
+                val j = JSONObject(raw)
+                if (!j.has("hasSgt")) error("Malformed SGT payload")
+                val hasSgt = j.optBoolean("hasSgt", false)
+                val mint = if (j.isNull("sgtMint")) null else j.optString("sgtMint").trim().takeIf { it.length in 32..44 }
+                hasSgt to mint
+            }
+            if (res.isSuccess) return@withContext res.getOrThrow()
+            if (isNonRetryableClientError(res.exceptionOrNull())) break
+        }
+        null
+    }
+
     private fun extractFriendlyJsonError(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         val jsonStart = raw.indexOf('{')

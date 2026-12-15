@@ -11,6 +11,10 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.nfc.NdefMessage
 import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.nfc.tech.IsoDep
+import android.nfc.tech.Ndef
+import android.os.SystemClock
 import com.vigilseeker.app.nfc.SolanaPayNfcService
 import com.vigilseeker.app.nfc.Type4TagApduEngine
 import android.os.Build
@@ -119,6 +123,7 @@ class MainActivity : FragmentActivity() {
 
     private val viewModel: VigilViewModel by viewModels()
     private var pendingUnlockedIntent: Intent? = null
+    private var lastNfcReadAtMs: Long = 0L
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -350,7 +355,7 @@ class MainActivity : FragmentActivity() {
                                     )
 
                                     VigilTab.SCAN -> ScanPayScreen(
-                                        isScannerActive = !anyFullOverlayOpen && !showSplash,
+                                        isScannerActive = !anyFullOverlayOpen && !anyDialogOpen && !showSplash,
                                         onScannedText = viewModel::handleScannedInput,
                                         onOpenReceive = viewModel::openReceiveSheet,
                                         onOpenWalletInspector = viewModel::openWalletInspectorSheet,
@@ -1226,29 +1231,81 @@ class MainActivity : FragmentActivity() {
             if (SolanaPayNfcService.getActiveSolanaPayUri() != null) return
             val adapter = NfcAdapter.getDefaultAdapter(this) ?: return
             if (!adapter.isEnabled) return
-            val nfcIntent = Intent(this, javaClass).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-            val pendingIntent = PendingIntent.getActivity(this, 7071, nfcIntent, piFlags)
-            val solanaFilter = IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED).apply {
-                addDataScheme("solana")
+
+            // Use Reader Mode in foreground so the payer phone acts purely as an NFC reader (no HCE RF contention
+            // when tapping another Android phone running SolanaPayNfcService back-to-back), reading both standard
+            // NDEF tags and raw IsoDep Type-4 Tag HCE peers.
+            val readerFlags = NfcAdapter.FLAG_READER_NFC_A or
+                NfcAdapter.FLAG_READER_NFC_B or
+                NfcAdapter.FLAG_READER_NFC_F or
+                NfcAdapter.FLAG_READER_NFC_V
+            val readerExtras = Bundle().apply {
+                putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 250)
             }
-            val vigilPayFilter = IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED).apply {
-                addDataScheme("https")
-                addDataAuthority("vigil.dejanmna.my.id", null)
-            }
-            adapter.enableForegroundDispatch(
+            adapter.enableReaderMode(
                 this,
-                pendingIntent,
-                arrayOf(solanaFilter, vigilPayFilter),
-                null,
+                { tag -> handleDiscoveredNfcTag(tag) },
+                readerFlags,
+                readerExtras,
             )
         }
+    }
+
+    private fun handleDiscoveredNfcTag(tag: Tag) {
+        if (viewModel.uiState.value.isAppLocked) return
+        if (SolanaPayNfcService.getActiveSolanaPayUri() != null) return
+        val payload = readSolanaPayPayloadFromTag(tag) ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastNfcReadAtMs < 2_500L) return
+        lastNfcReadAtMs = now
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && !viewModel.uiState.value.isAppLocked) {
+                viewModel.handleScannedInput(payload)
+            }
+        }
+    }
+
+    private fun readSolanaPayPayloadFromTag(tag: Tag): String? {
+        // 1. Standard NDEF read (physical NTAG stickers, NFC cards, and OS-recognized NDEF peers)
+        val fromNdef = runCatching {
+            val ndef = Ndef.get(tag) ?: return@runCatching null
+            val msg = ndef.cachedNdefMessage ?: run {
+                ndef.connect()
+                try {
+                    ndef.ndefMessage
+                } finally {
+                    runCatching { ndef.close() }
+                }
+            }
+            extractUriFromNdefMessage(msg)
+        }.getOrNull()
+        if (!fromNdef.isNullOrBlank()) return fromNdef
+
+        // 2. Direct ISO-DEP Type-4 Tag APDU fallback (guarantees first-tap read across Samsung/Xiaomi/Pixel/Seeker
+        // when another phone emulates SolanaPayNfcService HCE AID D2760000850101)
+        return runCatching {
+            val isoDep = IsoDep.get(tag) ?: return@runCatching null
+            isoDep.timeout = 2_000
+            isoDep.connect()
+            try {
+                Type4TagApduEngine.readNdefUriOverIsoDep { cmd -> isoDep.transceive(cmd) }
+            } finally {
+                runCatching { isoDep.close() }
+            }
+        }.getOrNull()
+    }
+
+    private fun extractUriFromNdefMessage(msg: NdefMessage?): String? {
+        if (msg == null) return null
+        val firstRecord = msg.records?.firstOrNull()
+        return firstRecord?.toUri()?.toString()
+            ?: Type4TagApduEngine.decodeNdefUriMessage(msg.toByteArray())
     }
 
     private fun disableNfcForegroundDispatch() {
         runCatching {
             val adapter = NfcAdapter.getDefaultAdapter(this) ?: return
+            adapter.disableReaderMode(this)
             adapter.disableForegroundDispatch(this)
         }
     }
@@ -1307,9 +1364,9 @@ class MainActivity : FragmentActivity() {
             viewModel.handleDeepLink(openTab, openMint, openSwapMint, openWallet, openSellMint, sellPercent, openLinkUrl)
             return
         }
-        if (hasPayUri && dataUri != null) {
+        if (hasPayUri) {
             consumeHandledIntent(intent)
-            viewModel.handleScannedInput(dataUri)
+            viewModel.handleScannedInput(dataUri!!)
             return
         }
         if (isNfcNdef) {

@@ -85,6 +85,23 @@ class SolanaRpcClient {
         const val SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         const val TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
         const val SGT_GROUP_ADDRESS = "GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te"
+        const val SGT_MINT_AUTHORITY = "GT2zuHVaZQYZSyQMgJPLzvkmyztfyXg2NJunqFp4p3A4"
+
+        /**
+         * Spec-compliant Seeker Genesis Token (SGT) mint validator matching `@solana-mobile/skr-genesis-token`:
+         * requires ALL THREE on-chain proofs on the Token-2022 mint:
+         * 1. `mintAuthority` == GT2zuHVaZQYZSyQMgJPLzvkmyztfyXg2NJunqFp4p3A4
+         * 2. `tokenGroupMember` extension group == GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te
+         * 3. `metadataPointer` extension metadataAddress == GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te
+         */
+        fun isOfficialSgtMint(
+            mintAuthority: String?,
+            tokenGroupMemberGroup: String?,
+            metadataPointerAddress: String?,
+        ): Boolean =
+            mintAuthority == SGT_MINT_AUTHORITY &&
+                tokenGroupMemberGroup == SGT_GROUP_ADDRESS &&
+                metadataPointerAddress == SGT_GROUP_ADDRESS
         const val NATIVE_SOL_MINT = "So11111111111111111111111111111111111111112"
         const val MAINNET_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
         const val DEVNET_USDC_MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
@@ -2077,54 +2094,76 @@ class SolanaRpcClient {
         }
 
     /**
-     * Checks whether the connected wallet owns a Seeker Genesis Token (SGT)
-     * in the official Token-2022 group GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te.
+     * Checks whether the connected wallet owns a genuine Seeker Genesis Token (SGT) on Mainnet.
+     * - Scans ALL non-zero Token-2022 NFT accounts (`decimals == 0`, `amount >= 1`) in batches of 100
+     *   (never truncating at 20 accounts on active wallets).
+     * - Verifies mintAuthority (`GT2zuH...`), tokenGroupMember group (`GT22s8...`), AND metadataPointer
+     *   (`GT22s8...`) so fake Token-2022 mints cannot spoof SGT ownership.
+     * - Returns `null` on transient RPC failure so callers never wipe an already-verified SGT status
+     *   during a public RPC outage/429.
      */
-    suspend fun checkOnChainSgt(address: String, rpcUrl: String = MAINNET_RPC): Pair<Boolean, String?> =
+    suspend fun checkOnChainSgt(address: String, rpcUrl: String = MAINNET_RPC): Pair<Boolean, String?>? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val filter = JSONObject().put("programId", TOKEN_2022_PROGRAM_ID)
                 val cfg = JSONObject().put("encoding", "jsonParsed")
                 val params = JSONArray().put(address).put(filter).put(cfg)
                 val res = rpcPost(rpcUrl, "getTokenAccountsByOwner", params)
-                val accounts = res.optJSONObject("result")?.optJSONArray("value") ?: return@runCatching false to null
+                val accounts = res.optJSONObject("result")?.optJSONArray("value")
+                    ?: return@runCatching null
 
-                val mints = mutableListOf<String>()
-                for (i in 0 until minOf(20, accounts.length())) {
+                // Filter ALL Token-2022 accounts to held NFT candidates (decimals == 0, amount >= 1;
+                // intentionally allows frozen accounts because legitimately held SGTs can be frozen).
+                val mints = LinkedHashSet<String>()
+                for (i in 0 until accounts.length()) {
                     val info = accounts.getJSONObject(i)
                         .optJSONObject("account")
                         ?.optJSONObject("data")
                         ?.optJSONObject("parsed")
-                        ?.optJSONObject("info")
-                    val amount = info?.optJSONObject("tokenAmount")?.optString("amount")?.toLongOrNull() ?: 0L
-                    val mint = info?.optString("mint").orEmpty()
-                    if (amount >= 1L && mint.length > 20) mints += mint
+                        ?.optJSONObject("info") ?: continue
+                    val tokenAmt = info.optJSONObject("tokenAmount") ?: continue
+                    val decimals = tokenAmt.optInt("decimals", -1)
+                    val amount = tokenAmt.optString("amount").toLongOrNull() ?: 0L
+                    val mint = info.optString("mint").orEmpty()
+                    if (decimals == 0 && amount >= 1L && mint.length in 32..44) {
+                        mints += mint
+                    }
                 }
                 if (mints.isEmpty()) return@runCatching false to null
 
-                val multiParams = JSONArray()
-                    .put(JSONArray(mints))
-                    .put(JSONObject().put("encoding", "jsonParsed"))
-                val mintRes = rpcPost(rpcUrl, "getMultipleAccounts", multiParams)
-                val values = mintRes.optJSONObject("result")?.optJSONArray("value") ?: return@runCatching false to null
-                for (i in 0 until values.length()) {
-                    if (values.isNull(i)) continue
-                    val extensions = values.getJSONObject(i)
-                        .optJSONObject("data")
-                        ?.optJSONObject("parsed")
-                        ?.optJSONObject("info")
-                        ?.optJSONArray("extensions") ?: continue
-                    for (j in 0 until extensions.length()) {
-                        val ext = extensions.getJSONObject(j)
-                        if (ext.optString("extension") == "tokenGroupMember" &&
-                            ext.optJSONObject("state")?.optString("group") == SGT_GROUP_ADDRESS
-                        ) {
-                            return@runCatching true to mints[i]
+                for (batch in mints.toList().chunked(100)) {
+                    val multiParams = JSONArray()
+                        .put(JSONArray(batch))
+                        .put(JSONObject().put("encoding", "jsonParsed"))
+                    val mintRes = rpcPost(rpcUrl, "getMultipleAccounts", multiParams)
+                    val values = mintRes.optJSONObject("result")?.optJSONArray("value")
+                        ?: return@runCatching null
+                    for (i in 0 until minOf(values.length(), batch.size)) {
+                        if (values.isNull(i)) continue
+                        val mintInfo = values.getJSONObject(i)
+                            .optJSONObject("data")
+                            ?.optJSONObject("parsed")
+                            ?.optJSONObject("info") ?: continue
+                        val mintAuthority = mintInfo.optString("mintAuthority").ifBlank { null }
+                        val extensions = mintInfo.optJSONArray("extensions") ?: continue
+                        var groupAddr: String? = null
+                        var metadataAddr: String? = null
+                        for (j in 0 until extensions.length()) {
+                            val ext = extensions.getJSONObject(j)
+                            val extName = ext.optString("extension")
+                            val extState = ext.optJSONObject("state") ?: continue
+                            when (extName) {
+                                "tokenGroupMember" -> groupAddr = extState.optString("group").ifBlank { null }
+                                "metadataPointer" -> metadataAddr = extState.optString("metadataAddress").ifBlank { null }
+                            }
+                        }
+                        if (isOfficialSgtMint(mintAuthority, groupAddr, metadataAddr)) {
+                            return@runCatching true to batch[i]
                         }
                     }
                 }
                 false to null
-            }.getOrElse { false to null }
+            }.getOrNull()
         }
 
     /**

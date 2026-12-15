@@ -378,4 +378,32 @@ class DeepAuditRegressionTest {
         assertEquals("$50", com.vigilseeker.app.util.PriceFormatter.formatCompactUsd(50.0))
         assertEquals("$1.5K", com.vigilseeker.app.util.PriceFormatter.formatCompactUsd(1_500.0))
     }
+
+    @Test
+    fun sgtMintValidatorEnforcesAuthorityGroupAndMetadataPointer() {
+        // Real live Mainnet SGT member mint (BvaLsqrhyfrL89p4JmYUh9utnXLLY8PrnMafLCgkczYZ)
+        assertTrue(
+            SolanaRpcClient.isOfficialSgtMint(
+                mintAuthority = SolanaRpcClient.SGT_MINT_AUTHORITY,
+                tokenGroupMemberGroup = SolanaRpcClient.SGT_GROUP_ADDRESS,
+                metadataPointerAddress = SolanaRpcClient.SGT_GROUP_ADDRESS,
+            ),
+        )
+        // Reject spoofed Token-2022 mint missing official mintAuthority
+        assertFalse(
+            SolanaRpcClient.isOfficialSgtMint(
+                mintAuthority = "11111111111111111111111111111111",
+                tokenGroupMemberGroup = SolanaRpcClient.SGT_GROUP_ADDRESS,
+                metadataPointerAddress = SolanaRpcClient.SGT_GROUP_ADDRESS,
+            ),
+        )
+        // Reject spoofed Token-2022 mint missing official metadataPointer
+        assertFalse(
+            SolanaRpcClient.isOfficialSgtMint(
+                mintAuthority = SolanaRpcClient.SGT_MINT_AUTHORITY,
+                tokenGroupMemberGroup = SolanaRpcClient.SGT_GROUP_ADDRESS,
+                metadataPointerAddress = "FakeMetadataAddress1111111111111111111111111",
+            ),
+        )
+    }
 }

@@ -274,7 +274,9 @@ fun VigilReceiveSheet(
         else -> standardReceiveUri
     }
     val nfcAdapter = remember(appCtx) { runCatching { NfcAdapter.getDefaultAdapter(appCtx) }.getOrNull() }
-    val isNfcReady = nfcAdapter != null && nfcAdapter.isEnabled
+    var isNfcReady by remember(nfcAdapter) {
+        mutableStateOf(runCatching { nfcAdapter?.isEnabled == true }.getOrDefault(false))
+    }
     val hostActivity = remember(ctx) {
         var cur: Context? = ctx
         while (cur is ContextWrapper && cur !is Activity) {
@@ -284,10 +286,12 @@ fun VigilReceiveSheet(
     }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
 
-    DisposableEffect(lifecycleOwner, activeNfcUri, hostActivity, isNfcReady, state.isAppLocked) {
+    DisposableEffect(lifecycleOwner, activeNfcUri, hostActivity, nfcAdapter, state.isAppLocked) {
         val cleanUri = activeNfcUri?.takeIf { it.isNotBlank() && !state.isAppLocked }
 
         fun activateHce() {
+            val enabledNow = runCatching { nfcAdapter?.isEnabled == true }.getOrDefault(false)
+            isNfcReady = enabledNow
             SolanaPayNfcService.setActiveSolanaPayUri(cleanUri)
             if (cleanUri != null) {
                 SolanaPayNfcService.setOnNdefDeliveredListener {
@@ -296,8 +300,9 @@ fun VigilReceiveSheet(
                         latestCopyFeedback("NFC tap read by payer")
                     }
                 }
-                if (isNfcReady && hostActivity != null && nfcAdapter != null) {
+                if (enabledNow && hostActivity != null && nfcAdapter != null) {
                     runCatching {
+                        nfcAdapter.disableReaderMode(hostActivity)
                         nfcAdapter.disableForegroundDispatch(hostActivity)
                         CardEmulation.getInstance(nfcAdapter).setPreferredService(
                             hostActivity,

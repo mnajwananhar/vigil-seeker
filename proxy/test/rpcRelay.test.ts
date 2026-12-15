@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALLOWED_RELAY_RPC_METHODS, relaySolanaJsonRpc } from "../src/solanaRpc.js";
+import {
+  ALLOWED_RELAY_RPC_METHODS,
+  SGT_GROUP_ADDRESS,
+  SGT_MINT_AUTHORITY,
+  isOfficialSgtMintInfo,
+  relaySolanaJsonRpc,
+} from "../src/solanaRpc.js";
 
 test("relaySolanaJsonRpc blocks disallowed admin/node methods with 403", async () => {
   const res = await relaySolanaJsonRpc("mainnet", {
@@ -35,4 +41,38 @@ test("ALLOWED_RELAY_RPC_METHODS includes essential wallet and broadcast methods"
   assert.equal(ALLOWED_RELAY_RPC_METHODS.has("getTokenAccountsByOwner"), true);
   assert.equal(ALLOWED_RELAY_RPC_METHODS.has("getBalance"), true);
   assert.equal(ALLOWED_RELAY_RPC_METHODS.has("getSignatureStatuses"), true);
+});
+
+test("isOfficialSgtMintInfo accepts real live SGT schema and rejects spoofed Token-2022 mints", () => {
+  assert.equal(
+    isOfficialSgtMintInfo({
+      mintAuthority: SGT_MINT_AUTHORITY,
+      extensions: [
+        { extension: "metadataPointer", state: { metadataAddress: SGT_GROUP_ADDRESS } },
+        { extension: "tokenGroupMember", state: { group: SGT_GROUP_ADDRESS } },
+      ],
+    }),
+    true
+  );
+  // Spoofed group member without official mintAuthority -> rejected
+  assert.equal(
+    isOfficialSgtMintInfo({
+      mintAuthority: "11111111111111111111111111111111",
+      extensions: [
+        { extension: "metadataPointer", state: { metadataAddress: SGT_GROUP_ADDRESS } },
+        { extension: "tokenGroupMember", state: { group: SGT_GROUP_ADDRESS } },
+      ],
+    }),
+    false
+  );
+  // Missing metadataPointer -> rejected
+  assert.equal(
+    isOfficialSgtMintInfo({
+      mintAuthority: SGT_MINT_AUTHORITY,
+      extensions: [
+        { extension: "tokenGroupMember", state: { group: SGT_GROUP_ADDRESS } },
+      ],
+    }),
+    false
+  );
 });

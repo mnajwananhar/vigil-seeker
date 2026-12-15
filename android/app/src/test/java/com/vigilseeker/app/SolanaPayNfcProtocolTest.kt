@@ -203,23 +203,28 @@ class SolanaPayNfcProtocolTest {
     fun nfcType4_readOnlyProtection_inactiveUri_andResetBehavior() {
         var currentUri: String? = null
         val engine = Type4TagApduEngine(uriProvider = { currentUri })
-
-        // Select AID OK
-        assertSwOk(
-            engine.processCommandApdu(
-                byteArrayOf(
-                    0x00, 0xA4.toByte(), 0x04, 0x00, 0x07,
-                    0xD2.toByte(), 0x76, 0x00, 0x00, 0x85.toByte(), 0x01, 0x01,
-                ),
-            ),
+        val selectAidApdu = byteArrayOf(
+            0x00, 0xA4.toByte(), 0x04, 0x00, 0x07,
+            0xD2.toByte(), 0x76, 0x00, 0x00, 0x85.toByte(), 0x01, 0x01,
         )
-        // Selecting NDEF when Receive screen is closed MUST return 6A82 (File Not Found)
+
+        // When Receive screen is closed (currentUri == null), SELECT AID MUST reject immediately (6A82)
+        // so an idle/payer phone never hijacks phone-to-phone HCE negotiation.
+        assertArrayEquals(
+            Type4TagApduEngine.SW_FILE_NOT_FOUND,
+            engine.processCommandApdu(selectAidApdu),
+        )
+
+        // Activate URI -> SELECT AID succeeds; if URI is cleared before SELECT E104, E104 also rejects (6A82)
+        currentUri = "solana:$recipient?amount=0.1"
+        assertSwOk(engine.processCommandApdu(selectAidApdu))
+        currentUri = null
         assertArrayEquals(
             Type4TagApduEngine.SW_FILE_NOT_FOUND,
             engine.processCommandApdu(byteArrayOf(0x00, 0xA4.toByte(), 0x00, 0x0C, 0x02, 0xE1.toByte(), 0x04)),
         )
 
-        // Now activate URI and verify attacker cannot overwrite payment address via UPDATE BINARY (00 D6)
+        // Re-activate URI and verify attacker cannot overwrite payment address via UPDATE BINARY (00 D6)
         currentUri = "solana:$recipient?amount=0.1"
         assertSwOk(engine.processCommandApdu(byteArrayOf(0x00, 0xA4.toByte(), 0x00, 0x0C, 0x02, 0xE1.toByte(), 0x04)))
         assertArrayEquals(
@@ -239,5 +244,30 @@ class SolanaPayNfcProtocolTest {
             Type4TagApduEngine.SW_FILE_NOT_FOUND,
             engine.processCommandApdu(byteArrayOf(0x00, 0xB0.toByte(), 0x00, 0x00, 0x02)),
         )
+    }
+
+    @Test
+    fun nfcType4_phoneToPhoneIsoDepReaderMatchesHceEngineBitForBit() {
+        val longSplitUri = QrCodeGenerator.buildSolanaPayUri(
+            recipient = recipient,
+            amountSol = 4.25,
+            splTokenMint = usdcMint,
+            referencePubkey = referenceKey,
+            label = "VIGIL Table 7",
+            message = "Split bill dinner with 4 friends - " + "A".repeat(140),
+        )
+        assertTrue(longSplitUri.length > 260)
+        var receiverNotifiedUri: String? = null
+        val receiverHce = Type4TagApduEngine(
+            uriProvider = { longSplitUri },
+            onNdefReadComplete = { receiverNotifiedUri = it },
+        )
+
+        // Drive MainActivity's exact IsoDep reader client directly against SolanaPayNfcService's HCE engine!
+        val payerReadUri = Type4TagApduEngine.readNdefUriOverIsoDep { cmd ->
+            receiverHce.processCommandApdu(cmd)
+        }
+        assertEquals(longSplitUri, payerReadUri)
+        assertEquals(longSplitUri, receiverNotifiedUri)
     }
 }
