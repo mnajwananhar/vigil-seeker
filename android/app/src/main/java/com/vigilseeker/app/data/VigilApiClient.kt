@@ -1322,7 +1322,6 @@ class VigilApiClient {
             coingecko = o.optString("coingecko", "ok"),
             rugcheck = o.optString("rugcheck", "unknown"),
             jupiterShield = o.optString("jupiterShield", "unknown"),
-            dexscreener = o.optString("dexscreener", "unknown"),
         )
     }
 

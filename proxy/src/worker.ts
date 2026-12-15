@@ -177,7 +177,7 @@ export default {
           version: "6.0.0",
           tier: hasKey ? (rawTier === "pro" ? "pro" : "demo") : "public",
           wsRelay: hasKey && rawTier === "pro",
-          apis: ["coingecko-pro", "coingecko-ws-g1", "rugcheck", "jupiter-shield", "jupiter-price-v3", "dexscreener"],
+          apis: ["coingecko-pro", "coingecko-ws-g1", "rugcheck", "jupiter-shield", "jupiter-price-v3"],
           sgtGroupAddress: SGT_GROUP_ADDRESS,
           attribution: ATTRIBUTION,
           timestamp: new Date().toISOString(),

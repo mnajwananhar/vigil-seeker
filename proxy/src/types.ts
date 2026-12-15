@@ -24,7 +24,6 @@ export interface SourcesHealth {
   coingecko: SourceState;
   rugcheck: SourceState;
   jupiterShield: SourceState;
-  dexscreener: SourceState;
 }
 
 export type RoundTripVerdict =

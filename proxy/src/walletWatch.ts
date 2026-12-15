@@ -10,10 +10,8 @@ import {
   normalizeSolanaMint,
 } from "./riskEngine.js";
 import {
-  type DexScreenerSnapshot,
   type JupiterTokenV2Meta,
   evaluateUnifiedTokenRisk,
-  fetchDexScreenerToken,
   fetchJupiterShield,
   fetchJupiterTokensV2Meta,
 } from "./securityClients.js";
@@ -312,15 +310,14 @@ export function buildWatchedTokenSafety(params: {
   roundTrip: RoundTripSimResult | null;
   rwaIssuer: string | null;
   jupMeta?: JupiterTokenV2Meta | null;
-  dexSnap?: DexScreenerSnapshot | null;
 }): WatchedTokenSafety {
-  const { mint, metrics, shieldWarnings, roundTrip, rwaIssuer, jupMeta, dexSnap } = params;
+  const { mint, metrics, shieldWarnings, roundTrip, rwaIssuer, jupMeta } = params;
   const symbol =
     metrics?.symbol || jupMeta?.symbol || params.symbol || mint.slice(0, 4).toUpperCase();
-  const rawLiquidityUsd = Math.max(metrics?.liquidityUsd ?? 0, dexSnap?.liquidityUsd ?? 0);
-  const volume24hUsd = metrics?.volume24hUsd || dexSnap?.volume24hUsd || 0;
-  const fdvUsd = metrics?.fdvUsd || dexSnap?.fdvUsd || jupMeta?.jupMcapUsd || 0;
-  const priceUsd = metrics?.priceUsd || dexSnap?.priceUsd || 0;
+  const rawLiquidityUsd = metrics?.liquidityUsd ?? 0;
+  const volume24hUsd = metrics?.volume24hUsd || 0;
+  const fdvUsd = metrics?.fdvUsd || jupMeta?.jupMcapUsd || 0;
+  const priceUsd = metrics?.priceUsd || 0;
 
   const unified = evaluateUnifiedTokenRisk({
     mint,
@@ -329,12 +326,12 @@ export function buildWatchedTokenSafety(params: {
     liquidityUsd: rawLiquidityUsd,
     volume24hUsd,
     fdvUsd,
-    priceChange5m: dexSnap?.change5m ?? 0,
-    priceChange1h: dexSnap?.change1h ?? 0,
-    priceChange24h: dexSnap?.change24h ?? 0,
-    buys1h: dexSnap?.buys1h ?? 0,
-    sells1h: dexSnap?.sells1h ?? 0,
-    poolAgeHours: dexSnap?.pairAgeHours ?? null,
+    priceChange5m: 0,
+    priceChange1h: 0,
+    priceChange24h: 0,
+    buys1h: 0,
+    sells1h: 0,
+    poolAgeHours: null,
     hasCoingeckoId: Boolean(metrics?.coingeckoCoinId),
     verifiedRwaIssuer: rwaIssuer,
     jupMeta: jupMeta ?? null,
@@ -521,28 +518,9 @@ export async function fetchWalletWatchFeed(params: {
           new Map<string, JupiterTokenV2Meta>(),
         ];
 
-  // DexScreener fallback for tokens missing CoinGecko/Jupiter liquidity so Watch matches Inspect 1-to-1
-  const missingLiqMints = splMintsToAudit
-    .filter((mint) => {
-      const cgLiq = metricsMap.get(mint)?.liquidityUsd ?? 0;
-      const jupLiq = jupV2Map.get(mint)?.jupLiquidityUsd ?? 0;
-      return cgLiq < 10_000 && jupLiq < 10_000;
-    })
-    .slice(0, 6);
-  const dexSnapPairs =
-    missingLiqMints.length > 0
-      ? await Promise.all(
-          missingLiqMints.map(async (mint) => {
-            const out = await fetchDexScreenerToken(mint).catch(() => ({ data: null as DexScreenerSnapshot | null }));
-            return [mint, out.data] as const;
-          })
-        )
-      : ([] as Array<readonly [string, DexScreenerSnapshot | null]>);
-
   const shieldMap = shieldOutcome.data ?? null;
   const roundTripMap = new Map<string, RoundTripSimResult | null>(roundTripPairs);
   const rwaMap = new Map<string, string | null>(rwaPairs);
-  const dexSnapMap = new Map<string, DexScreenerSnapshot | null>(dexSnapPairs);
 
   const safetyByMint = new Map<string, WatchedTokenSafety>();
   for (const mint of splMintsToAudit) {
@@ -557,7 +535,6 @@ export async function fetchWalletWatchFeed(params: {
         roundTrip: roundTripMap.get(mint) ?? null,
         rwaIssuer: rwaMap.get(mint) ?? null,
         jupMeta: jupV2Map.get(mint) ?? null,
-        dexSnap: dexSnapMap.get(mint) ?? null,
       })
     );
   }

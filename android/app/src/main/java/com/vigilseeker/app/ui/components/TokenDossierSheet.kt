@@ -1784,7 +1784,7 @@ private fun DataSourcesDisclosure(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Audit sources (${sources.activeSourceCount}/4)",
+                    text = "Audit sources (${sources.activeSourceCount}/3)",
                     color = VigilPalette.InkSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -1807,7 +1807,6 @@ private fun DataSourcesDisclosure(
                         "CoinGecko" to sources.coingecko,
                         "RugCheck" to sources.rugcheck,
                         "Jupiter Shield" to sources.jupiterShield,
-                        "DexScreener" to sources.dexscreener,
                     ).forEach { (label, status) ->
                         val ok = status.equals("ok", ignoreCase = true)
                         Row(

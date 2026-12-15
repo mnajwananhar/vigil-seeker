@@ -56,10 +56,9 @@ data class SourcesHealth(
     val coingecko: String = "ok",
     val rugcheck: String = "unknown",
     val jupiterShield: String = "unknown",
-    val dexscreener: String = "unknown",
 ) {
     val activeSourceCount: Int
-        get() = listOf(coingecko, rugcheck, jupiterShield, dexscreener).count { it == "ok" }
+        get() = listOf(coingecko, rugcheck, jupiterShield).count { it == "ok" }
 }
 
 @Immutable

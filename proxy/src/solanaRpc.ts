@@ -14,7 +14,6 @@ import {
 import { getEnv } from "./runtimeEnv.js";
 import {
   evaluateUnifiedTokenRisk,
-  fetchDexScreenerToken,
   fetchJupiterShield,
   fetchJupiterTokensV2Meta,
 } from "./securityClients.js";
@@ -665,41 +664,11 @@ export async function scanWalletPortfolioXray(
     });
   }
 
-  // DexScreener fallback for SPL tokens missing CoinGecko/Jupiter price (e.g., fresh Pump.fun / PumpSwap launches)
-  const unpricedMints = mintList
-    .filter((mint) => {
-      const m = tokenMetrics.get(mint);
-      const lp = livePriceMap[mint]?.priceUsd ?? 0;
-      return (!m || m.priceUsd <= 0) && lp <= 0;
-    })
-    .slice(0, 6);
-  const dexFallbackMap = new Map<string, { priceUsd: number; liquidityUsd: number; volume24hUsd: number; fdvUsd: number; change24h: number }>();
-  if (unpricedMints.length > 0) {
-    const dexPairs = await Promise.all(
-      unpricedMints.map(async (mint) => {
-        const out = await fetchDexScreenerToken(mint).catch(() => ({ data: null }));
-        return [mint, out.data] as const;
-      })
-    );
-    for (const [mint, snap] of dexPairs) {
-      if (snap && snap.priceUsd !== null && snap.priceUsd > 0) {
-        dexFallbackMap.set(mint, {
-          priceUsd: snap.priceUsd,
-          liquidityUsd: snap.liquidityUsd,
-          volume24hUsd: snap.volume24hUsd,
-          fdvUsd: snap.fdvUsd,
-          change24h: snap.change24h ?? 0,
-        });
-      }
-    }
-  }
-
   for (const mint of mintList) {
     const balance = balanceByMint.get(mint) ?? 0;
     if (balance <= 0) continue;
     const m = tokenMetrics.get(mint);
     const jupMeta = jupV2Map.get(mint) ?? null;
-    const dexSnap = dexFallbackMap.get(mint) ?? null;
     const shieldWarnings = shieldMap.get(mint) ?? [];
     const shieldFlags: string[] = shieldWarnings.map((w: { type: string }) => w.type);
     const hasCriticalShield = shieldWarnings.some(
@@ -711,8 +680,7 @@ export async function scanWalletPortfolioXray(
       (liveEntry && Number.isFinite(liveEntry.priceUsd) && liveEntry.priceUsd > 0
         ? liveEntry.priceUsd
         : 0) ||
-      (m && m.priceUsd > 0 ? m.priceUsd : 0) ||
-      (dexSnap && dexSnap.priceUsd > 0 ? dexSnap.priceUsd : 0);
+      (m && m.priceUsd > 0 ? m.priceUsd : 0);
 
     const resolvedSymbol = m?.symbol || jupMeta?.symbol || mint.slice(0, 4).toUpperCase();
     const resolvedName = m?.name || jupMeta?.name || "Solana SPL Token";
@@ -745,7 +713,7 @@ export async function scanWalletPortfolioXray(
     const rawChange24h =
       liveEntry && typeof liveEntry.change24h === "number" && Number.isFinite(liveEntry.change24h)
         ? liveEntry.change24h
-        : (dexSnap?.change24h ?? 0);
+        : 0;
     const valueUsd = balance * effectivePriceUsd;
     const isDust = network !== "devnet" && valueUsd < 0.25;
     const rwaIssuer = await lookupSolanaRwaIssuerByMint(mint);
@@ -753,9 +721,9 @@ export async function scanWalletPortfolioXray(
       mint,
       symbol: resolvedSymbol,
       priceUsd: effectivePriceUsd,
-      liquidityUsd: Math.max(m?.liquidityUsd ?? 0, dexSnap?.liquidityUsd ?? 0),
-      volume24hUsd: m?.volume24hUsd || dexSnap?.volume24hUsd || 0,
-      fdvUsd: m?.fdvUsd || dexSnap?.fdvUsd || jupMeta?.jupMcapUsd || 0,
+      liquidityUsd: m?.liquidityUsd ?? 0,
+      volume24hUsd: m?.volume24hUsd || 0,
+      fdvUsd: m?.fdvUsd || jupMeta?.jupMcapUsd || 0,
       priceChange5m: 0,
       priceChange1h: 0,
       priceChange24h: rawChange24h,

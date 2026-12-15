@@ -182,24 +182,6 @@ export interface RugCheckSummary {
   transferFeeRisk: boolean;
 }
 
-export interface DexScreenerSnapshot {
-  priceUsd: number | null;
-  liquidityUsd: number;
-  volume24hUsd: number;
-  fdvUsd: number;
-  change5m: number | null;
-  change1h: number | null;
-  change6h: number | null;
-  change24h: number | null;
-  buys1h: number;
-  sells1h: number;
-  buys24h: number;
-  sells24h: number;
-  pairAgeHours: number | null;
-  imageUrl: string | null;
-  dexId: string | null;
-}
-
 export interface FetchOutcome<T> {
   status: SourceState;
   data: T | null;
@@ -371,68 +353,6 @@ export async function fetchJupiterPricesV3(
     // Caller falls back cleanly to CoinGecko Pro onchain simple price
   }
   return result;
-}
-
-/**
- * DexScreener cross-check snapshot for liquidity, multi-interval momentum (5m/1h/6h/24h),
- * buys/sells, and pair creation age.
- */
-export async function fetchDexScreenerToken(
-  mint: string
-): Promise<FetchOutcome<DexScreenerSnapshot>> {
-  try {
-    const res = await fetch(
-      `https://api.dexscreener.com/tokens/v1/solana/${encodeURIComponent(mint)}`,
-      {
-        headers: { Accept: "application/json", "User-Agent": UA },
-        signal: AbortSignal.timeout(4_500),
-      }
-    );
-    if (!res.ok) {
-      return { status: "unavailable", data: null };
-    }
-    const pairs = (await res.json()) as Array<Record<string, any>>;
-    if (!Array.isArray(pairs) || pairs.length === 0) {
-      return { status: "ok", data: null };
-    }
-    // Sort by USD liquidity descending to get primary active pair
-    const sorted = pairs
-      .slice()
-      .sort((a, b) => toNum(b?.liquidity?.usd) - toNum(a?.liquidity?.usd));
-    const top = sorted[0];
-    const totalLiq = sorted.slice(0, 5).reduce((acc, p) => acc + toNum(p?.liquidity?.usd), 0);
-    const createdMs = toNum(top?.pairCreatedAt, 0);
-    const pairAgeHours = createdMs > 0 ? Math.max(0, (Date.now() - createdMs) / 3_600_000) : null;
-    const pUsd = Number(top?.priceUsd);
-
-    const optNum = (v: unknown): number | null => {
-      const n = Number(v);
-      return v !== null && v !== undefined && Number.isFinite(n) ? n : null;
-    };
-
-    return {
-      status: "ok",
-      data: {
-        priceUsd: Number.isFinite(pUsd) && pUsd > 0 ? pUsd : null,
-        liquidityUsd: totalLiq,
-        volume24hUsd: toNum(top?.volume?.h24),
-        fdvUsd: toNum(top?.fdv ?? top?.marketCap),
-        change5m: optNum(top?.priceChange?.m5),
-        change1h: optNum(top?.priceChange?.h1),
-        change6h: optNum(top?.priceChange?.h6),
-        change24h: optNum(top?.priceChange?.h24),
-        buys1h: toNum(top?.txns?.h1?.buys),
-        sells1h: toNum(top?.txns?.h1?.sells),
-        buys24h: toNum(top?.txns?.h24?.buys),
-        sells24h: toNum(top?.txns?.h24?.sells),
-        pairAgeHours,
-        imageUrl: typeof top?.info?.imageUrl === "string" ? top.info.imageUrl : null,
-        dexId: typeof top?.dexId === "string" ? top.dexId : null,
-      },
-    };
-  } catch (err) {
-    return { status: classifyError(err), data: null };
-  }
 }
 
 export interface SecurityFusionInput {
@@ -783,7 +703,7 @@ export function buildTransparentSecurityChecks(input: SecurityFusionInput): {
       title: "Thin liquidity pool",
       status: "FAIL",
       detail: `Only $${Math.round(effectiveLiquidityUsd).toLocaleString("en-US")} available. High rug or slippage risk.`,
-      source: "CoinGecko + DexScreener",
+      source: "CoinGecko + Jupiter",
     });
   }
 

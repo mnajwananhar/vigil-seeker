@@ -9,7 +9,6 @@ import { getEnv } from "./runtimeEnv.js";
 import {
   buildTransparentSecurityChecks,
   evaluateUnifiedTokenRisk,
-  fetchDexScreenerToken,
   fetchJupiterPricesV3,
   fetchJupiterShield,
   fetchJupiterTokensV2Meta,
@@ -1137,15 +1136,15 @@ export async function fetchTokenAudit(
   timeframe: "1h" | "24h" | "7d" | "30d" = "24h"
 ): Promise<TokenAuditResponse> {
   const clean = tokenAddress.trim();
-  // Split heavy 11-source base audit (60s TTL) from lightweight per-timeframe OHLCV (30s TTL)
+  // Split heavy 10-source base audit (60s TTL) from lightweight per-timeframe OHLCV (30s TTL)
   // so toggling 1H / 24H / 7D / 30D never re-burns security, holders, trades, or round-trip APIs!
   const { data: baseAudit } = await withCache<TokenAuditResponse>(
-    `token_audit_base_v10_${clean}`,
+    `token_audit_base_v11_${clean}`,
     async () => {
       const req = buildOnchainRequest(
         `/networks/solana/tokens/${encodeURIComponent(clean)}?include=top_pools`
       );
-      // Fault-tolerant parallel fusion via Promise.allSettled (includes CoinGecko RWA + Jupiter Tokens v2)
+      // Fault-tolerant parallel fusion via Promise.allSettled (CoinGecko Pro + RugCheck + Jupiter Shield/Tokens v2/Exit Sim)
       const [
         cgBaseRes,
         secBundleRes,
@@ -1154,7 +1153,6 @@ export async function fetchTokenAudit(
         recentTradesRes,
         rugcheckRes,
         shieldRes,
-        dexRes,
         roundTripRes,
         rwaIssuerRes,
         jupV2Res,
@@ -1166,7 +1164,6 @@ export async function fetchTokenAudit(
         fetchTokenRecentTrades(clean),
         fetchRugCheckSummary(clean),
         fetchJupiterShield([clean]),
-        fetchDexScreenerToken(clean),
         simulateRoundTrip(clean, 0.1),
         lookupSolanaRwaIssuerByMint(clean),
         fetchJupiterTokensV2Meta([clean]),
@@ -1174,10 +1171,9 @@ export async function fetchTokenAudit(
 
       const cgJson = cgBaseRes.status === "fulfilled" ? cgBaseRes.value : null;
       const tokenRes = cgJson?.data ?? null;
-      const dexSnap = dexRes.status === "fulfilled" ? dexRes.value.data : null;
       const jupMeta = jupV2Res.status === "fulfilled" ? jupV2Res.value.get(clean) ?? null : null;
 
-      if (!tokenRes && !dexSnap && !jupMeta) {
+      if (!tokenRes && !jupMeta) {
         throw new Error(`Token ${clean} was not found on Solana DEX pools`);
       }
 
@@ -1196,10 +1192,6 @@ export async function fetchTokenAudit(
         shieldRes.status === "fulfilled"
           ? shieldRes.value
           : { status: "unavailable" as const, data: null };
-      const dexOutcome =
-        dexRes.status === "fulfilled"
-          ? dexRes.value
-          : { status: "unavailable" as const, data: null };
       const roundTripSim = roundTripRes.status === "fulfilled" ? roundTripRes.value : null;
       const rwaIssuerName = rwaIssuerRes.status === "fulfilled" ? rwaIssuerRes.value : null;
 
@@ -1207,7 +1199,6 @@ export async function fetchTokenAudit(
         coingecko: tokenRes ? "ok" : "unavailable",
         rugcheck: rugcheckOutcome.status,
         jupiterShield: shieldOutcome.status,
-        dexscreener: dexOutcome.status,
       };
 
       const tokenMap = new Map<string, RawGtResource>();
@@ -1219,35 +1210,31 @@ export async function fetchTokenAudit(
 
       const primaryPool = topPools[0];
 
-      const cgLiq = topPools.reduce((acc, p) => acc + p.liquidityUsd, 0);
-      const rawTotalLiquidityUsd = Math.max(cgLiq, dexSnap?.liquidityUsd ?? 0);
+      const rawTotalLiquidityUsd = topPools.reduce((acc, p) => acc + p.liquidityUsd, 0);
       const volume24hUsd =
         toNum(tokenRes?.attributes?.volume_usd?.h24) ||
         topPools.reduce((acc, p) => acc + p.volume24hUsd, 0) ||
-        dexSnap?.volume24hUsd ||
         0;
       const priceUsd =
         toNum(tokenRes?.attributes?.price_usd) ||
         primaryPool?.priceUsd ||
-        dexSnap?.priceUsd ||
         0;
       const fdvUsd =
         toNum(tokenRes?.attributes?.fdv_usd) ||
         primaryPool?.fdvUsd ||
-        dexSnap?.fdvUsd ||
         jupMeta?.jupMcapUsd ||
         0;
-      const buys1h = topPools.reduce((acc, p) => acc + p.buys1h, 0) || dexSnap?.buys1h || 0;
-      const sells1h = topPools.reduce((acc, p) => acc + p.sells1h, 0) || dexSnap?.sells1h || 0;
+      const buys1h = topPools.reduce((acc, p) => acc + p.buys1h, 0);
+      const sells1h = topPools.reduce((acc, p) => acc + p.sells1h, 0);
       const buys24h =
-        topPools.reduce((acc, p) => acc + (p.buys24h ?? 0), 0) || dexSnap?.buys24h || buys1h;
+        topPools.reduce((acc, p) => acc + (p.buys24h ?? 0), 0) || buys1h;
       const sells24h =
-        topPools.reduce((acc, p) => acc + (p.sells24h ?? 0), 0) || dexSnap?.sells24h || sells1h;
-      const priceChange5m = primaryPool?.priceChange5m ?? dexSnap?.change5m ?? 0;
-      const priceChange1h = primaryPool?.priceChange1h ?? dexSnap?.change1h ?? 0;
-      const priceChange6h = primaryPool?.priceChange6h ?? dexSnap?.change6h ?? 0;
-      const priceChange24h = primaryPool?.priceChange24h ?? dexSnap?.change24h ?? 0;
-      const poolAgeHours = primaryPool?.poolAgeHours ?? dexSnap?.pairAgeHours ?? null;
+        topPools.reduce((acc, p) => acc + (p.sells24h ?? 0), 0) || sells1h;
+      const priceChange5m = primaryPool?.priceChange5m ?? 0;
+      const priceChange1h = primaryPool?.priceChange1h ?? 0;
+      const priceChange6h = primaryPool?.priceChange6h ?? 0;
+      const priceChange24h = primaryPool?.priceChange24h ?? 0;
+      const poolAgeHours = primaryPool?.poolAgeHours ?? null;
       const cgId: string | null = tokenRes?.attributes?.coingecko_coin_id ?? null;
 
       const coingeckoGlobalPriceUsd = cgId ? await fetchCoinGeckoSimplePrice(cgId) : null;
@@ -1364,7 +1351,7 @@ export async function fetchTokenAudit(
         tokenAddress: clean,
         symbol: resolvedSymbol,
         name: resolvedName,
-        imageUrl: resolveLogoUrl(tokenRes?.attributes?.image_url ?? dexSnap?.imageUrl, clean),
+        imageUrl: resolveLogoUrl(tokenRes?.attributes?.image_url ?? jupMeta?.iconUrl, clean),
         priceUsd,
         coingeckoGlobalPriceUsd,
         dexSpreadPct,
