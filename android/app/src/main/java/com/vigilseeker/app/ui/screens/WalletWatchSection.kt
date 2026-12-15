@@ -749,12 +749,11 @@ fun WatchedWalletDetailScreen(
 
             // Editorial Tabs: Tokens | Flow Map | Transactions
             item(key = "watched_detail_tabs") {
-                val txCount = state.watchedDetailHistory.size
                 VigilEditorialTabs(
                     tabs = listOf(
                         if (cleanHoldings.isNotEmpty()) "Tokens (${cleanHoldings.size})" else "Tokens",
                         "Flow Map",
-                        if (txCount > 0) "Transactions ($txCount)" else "Transactions",
+                        "Transactions",
                     ),
                     selectedIndex = activeTabIndex,
                     onSelect = { idx ->

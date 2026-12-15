@@ -489,11 +489,7 @@ fun WalletInspectorSheet(
                                     listOf(
                                         InspectorSectionTab.TOKENS to "Holdings (${xray.tokenCount})",
                                         InspectorSectionTab.FLOW_MAP to "Flow Map",
-                                        InspectorSectionTab.HISTORY to if (state.externalWalletHistory.isNotEmpty()) {
-                                            "History (${state.externalWalletHistory.size})"
-                                        } else {
-                                            "History"
-                                        },
+                                        InspectorSectionTab.HISTORY to "History",
                                     ).forEach { (tab, label) ->
                                         val selected = activeSectionTab == tab
                                         Surface(

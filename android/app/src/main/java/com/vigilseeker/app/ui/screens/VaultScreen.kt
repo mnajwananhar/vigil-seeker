@@ -291,7 +291,6 @@ fun VaultScreen(
                 Box(modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
                     EditorialUnderlinedTabBar(
                         active = activeSectionTab,
-                        historyBadgeCount = mergedOwnHistory.size,
                         onSelect = {
                             HapticEngine.pulseTick(ctx)
                             activeSectionTab = it
@@ -579,16 +578,9 @@ fun VaultScreen(
 @Composable
 private fun EditorialUnderlinedTabBar(
     active: WalletSectionTab,
-    historyBadgeCount: Int,
     onSelect: (WalletSectionTab) -> Unit,
 ) {
-    val tabs = WalletSectionTab.entries.map { tab ->
-        if (tab == WalletSectionTab.HISTORY && historyBadgeCount > 0) {
-            "History ($historyBadgeCount)"
-        } else {
-            tab.label
-        }
-    }
+    val tabs = WalletSectionTab.entries.map { it.label }
     val selectedIdx = WalletSectionTab.entries.indexOf(active).coerceAtLeast(0)
     VigilEditorialTabs(
         tabs = tabs,
