@@ -31,6 +31,12 @@ object NotificationHelper {
     const val EXTRA_SELL_PERCENT = "vigil_extra_sell_percent"
     const val EXTRA_OPEN_WALLET = "vigil_extra_open_wallet"
     const val EXTRA_OPEN_LINK_URL = "vigil_extra_open_link_url"
+    const val EXTRA_OPEN_ALERT_MINT = "vigil_extra_open_alert_mint"
+    const val EXTRA_OPEN_ALERT_SYMBOL = "vigil_extra_open_alert_symbol"
+    const val EXTRA_OPEN_ALERT_PRICE = "vigil_extra_open_alert_price"
+    const val EXTRA_OPEN_ALERT_LIQUIDITY = "vigil_extra_open_alert_liquidity"
+    const val EXTRA_OPEN_ALERT_IMAGE = "vigil_extra_open_alert_image"
+    const val EXTRA_WATCH_WALLET_ADDRESS = "vigil_extra_watch_wallet_address"
 
     fun ensureChannel(context: Context) {
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return

@@ -1112,6 +1112,12 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
         openSellMint: String? = null,
         sellPercent: Int = 100,
         openLinkUrl: String? = null,
+        openAlertMint: String? = null,
+        openAlertSymbol: String? = null,
+        openAlertPriceUsd: Double = 0.0,
+        openAlertLiquidityUsd: Double = 0.0,
+        openAlertImageUrl: String? = null,
+        watchWalletAddress: String? = null,
     ) {
         // Clear any stale foreground overlay sheets and stop running quote/audit jobs so deep links always land cleanly
         auditJob?.cancel()
@@ -1146,6 +1152,34 @@ class VigilViewModel(application: Application) : AndroidViewModel(application) {
             "WALLET", "VAULT" -> selectTab(VigilTab.VAULT)
             "MARKETS", "PULSE" -> selectTab(VigilTab.PULSE)
             "WIDGET_CONFIG" -> openWidgetPreviewSheet()
+        }
+        if (!watchWalletAddress.isNullOrBlank()) {
+            clearSubScreens()
+            selectTab(VigilTab.ALERTS)
+            selectAlertsSection(0)
+            openAddWatchedWalletSheet(prefillAddress = watchWalletAddress.trim())
+            return
+        }
+        if (!openAlertMint.isNullOrBlank() && SolanaMath.isValidBase58Address(openAlertMint)) {
+            clearSubScreens()
+            selectTab(VigilTab.ALERTS)
+            selectAlertsSection(2)
+            val sym = openAlertSymbol?.trim()?.takeIf { it.isNotBlank() } ?: openAlertMint.take(4).uppercase(Locale.US)
+            val price = openAlertPriceUsd.takeIf { it.isFinite() && it > 0.0 }
+                ?: livePrices.value[openAlertMint]?.priceUsd
+                ?: findKnownPriceForMint(openAlertMint)
+                ?: 0.0
+            openNewAlertSheet(
+                preset = AlertTokenPreset(
+                    symbol = sym,
+                    name = sym,
+                    tokenAddress = openAlertMint,
+                    currentPriceUsd = price,
+                    liquidityUsd = openAlertLiquidityUsd.takeIf { it.isFinite() && it > 0.0 } ?: 0.0,
+                    imageUrl = openAlertImageUrl?.takeIf { it.isNotBlank() },
+                ),
+            )
+            return
         }
         if (!openLinkUrl.isNullOrBlank()) {
             openLinkInspector(openLinkUrl)

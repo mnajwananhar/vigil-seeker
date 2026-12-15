@@ -63,6 +63,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
 import com.vigilseeker.app.data.ChartTimeframe
 import com.vigilseeker.app.data.DomainTrustStatus
 import com.vigilseeker.app.data.GuardAlertStore
@@ -72,6 +76,7 @@ import com.vigilseeker.app.data.SecurityCheckItem
 import com.vigilseeker.app.data.SecurityCheckStatus
 import com.vigilseeker.app.data.TokenAuditResult
 import com.vigilseeker.app.data.VigilApiClient
+import com.vigilseeker.app.data.WalletXrayResult
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilSafetySealImage
@@ -86,8 +91,10 @@ import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaInputParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.coroutines.resume
 
 /**
  * Android OS-Exclusive Cross-App Safety Overlay ("VIGIL Quick Audit").
@@ -104,6 +111,7 @@ class QuickAuditActivity : ComponentActivity() {
     }
 
     private val activeRawTextState = mutableStateOf("")
+    private val activeSharedImageUriState = mutableStateOf<Uri?>(null)
     private val requestNonceState = mutableStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -121,11 +129,13 @@ class QuickAuditActivity : ComponentActivity() {
             VigilTheme {
                 QuickAuditOverlayScreen(
                     rawText = activeRawTextState.value,
+                    sharedImageUri = activeSharedImageUriState.value,
                     requestNonce = requestNonceState.value,
                     proxyUrl = store.loadProxyUrl(),
                     connectedWalletAddress = store.loadConnectedWalletAddress(),
                     apiClient = apiClient,
                     onManualSubmit = { manual ->
+                        activeSharedImageUriState.value = null
                         activeRawTextState.value = manual.trim()
                         requestNonceState.value = SystemClock.elapsedRealtime()
                     },
@@ -139,14 +149,23 @@ class QuickAuditActivity : ComponentActivity() {
                     onOpenWalletXray = { addressOrSkr ->
                         openMainDeepLink(openWallet = addressOrSkr)
                     },
+                    onWatchWallet = { address ->
+                        openMainDeepLink(watchWalletAddress = address)
+                    },
                     onOpenLinkFirewall = { url ->
                         openMainDeepLink(openLinkUrl = url)
                     },
                     onOpenScanner = {
                         openMainDeepLink(openTab = "SCAN")
                     },
-                    onOpenAlerts = { mint ->
-                        openMainDeepLink(openTab = "ALERTS", openMint = mint)
+                    onOpenAlerts = { auditResult ->
+                        openMainDeepLink(
+                            openAlertMint = auditResult.tokenAddress,
+                            openAlertSymbol = auditResult.symbol,
+                            openAlertPriceUsd = auditResult.priceUsd,
+                            openAlertLiquidityUsd = auditResult.totalLiquidityUsd,
+                            openAlertImageUrl = auditResult.imageUrl,
+                        )
                     },
                     onOpenSolanaPayUri = { rawUri ->
                         val payIntent = Intent(this, MainActivity::class.java).apply {
@@ -169,14 +188,48 @@ class QuickAuditActivity : ComponentActivity() {
     }
 
     private fun consumeIntent(incoming: Intent?) {
-        val explicit = when (incoming?.action) {
-            Intent.ACTION_PROCESS_TEXT -> incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-            Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)
-            else -> incoming?.getStringExtra(EXTRA_DEMO_TEXT)
-        }.orEmpty().trim()
+        val imageUri = extractSharedImageUri(incoming)
+        val explicit = extractSharedText(incoming)
 
+        activeSharedImageUriState.value = imageUri
         activeRawTextState.value = explicit
         requestNonceState.value = SystemClock.elapsedRealtime()
+    }
+
+    private fun extractSharedImageUri(incoming: Intent?): Uri? {
+        if (incoming?.action != Intent.ACTION_SEND) return null
+        val mime = incoming.type?.lowercase(Locale.US).orEmpty()
+        if (!mime.startsWith("image/")) return null
+        @Suppress("DEPRECATION")
+        val streamUri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        if (streamUri != null) return streamUri
+        val clip = incoming.clipData
+        if (clip != null && clip.itemCount > 0) {
+            return clip.getItemAt(0)?.uri
+        }
+        return null
+    }
+
+    private fun extractSharedText(incoming: Intent?): String {
+        if (incoming == null) return ""
+        val candidates = listOfNotNull(
+            incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString(),
+            incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
+            incoming.getStringExtra(Intent.EXTRA_TEXT),
+            incoming.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
+            incoming.getStringExtra(Intent.EXTRA_SUBJECT),
+            incoming.getStringExtra(EXTRA_DEMO_TEXT),
+            incoming.clipData
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.coerceToText(this)
+                ?.toString(),
+        ).map { it.trim() }.filter { it.isNotEmpty() }
+
+        if (candidates.isEmpty()) return ""
+        // Prefer any candidate that immediately parses as a Solana target; otherwise join distinct non-empty parts
+        candidates.firstOrNull { SolanaInputParser.parse(it) != null }?.let { return it }
+        return candidates.distinct().joinToString("\n")
     }
 
     private fun openMainDeepLink(
@@ -185,6 +238,12 @@ class QuickAuditActivity : ComponentActivity() {
         openSwapMint: String? = null,
         openWallet: String? = null,
         openLinkUrl: String? = null,
+        openAlertMint: String? = null,
+        openAlertSymbol: String? = null,
+        openAlertPriceUsd: Double = 0.0,
+        openAlertLiquidityUsd: Double = 0.0,
+        openAlertImageUrl: String? = null,
+        watchWalletAddress: String? = null,
     ) {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -193,6 +252,14 @@ class QuickAuditActivity : ComponentActivity() {
             openSwapMint?.let { putExtra(NotificationHelper.EXTRA_OPEN_SWAP_MINT, it) }
             openWallet?.let { putExtra(NotificationHelper.EXTRA_OPEN_WALLET, it) }
             openLinkUrl?.let { putExtra(NotificationHelper.EXTRA_OPEN_LINK_URL, it) }
+            openAlertMint?.let {
+                putExtra(NotificationHelper.EXTRA_OPEN_ALERT_MINT, it)
+                openAlertSymbol?.let { sym -> putExtra(NotificationHelper.EXTRA_OPEN_ALERT_SYMBOL, sym) }
+                putExtra(NotificationHelper.EXTRA_OPEN_ALERT_PRICE, openAlertPriceUsd)
+                putExtra(NotificationHelper.EXTRA_OPEN_ALERT_LIQUIDITY, openAlertLiquidityUsd)
+                openAlertImageUrl?.let { img -> putExtra(NotificationHelper.EXTRA_OPEN_ALERT_IMAGE, img) }
+            }
+            watchWalletAddress?.let { putExtra(NotificationHelper.EXTRA_WATCH_WALLET_ADDRESS, it) }
         }
         startActivity(intent)
         finish()
@@ -202,6 +269,7 @@ class QuickAuditActivity : ComponentActivity() {
 @Composable
 private fun QuickAuditOverlayScreen(
     rawText: String,
+    sharedImageUri: Uri?,
     requestNonce: Long,
     proxyUrl: String,
     connectedWalletAddress: String?,
@@ -211,14 +279,37 @@ private fun QuickAuditOverlayScreen(
     onOpenFullDossier: (String) -> Unit,
     onQuickSwap: (String) -> Unit,
     onOpenWalletXray: (String) -> Unit,
+    onWatchWallet: (String) -> Unit,
     onOpenLinkFirewall: (String) -> Unit,
     onOpenScanner: () -> Unit,
-    onOpenAlerts: (String?) -> Unit,
+    onOpenAlerts: (TokenAuditResult) -> Unit,
     onOpenSolanaPayUri: (String) -> Unit,
 ) {
     BackHandler { onDismiss() }
 
-    val parsed = remember(rawText) { SolanaInputParser.parse(rawText) }
+    val ctx = LocalContext.current
+    var decodedQrText by remember(sharedImageUri, requestNonce) { mutableStateOf<String?>(null) }
+    var isDecodingImage by remember(sharedImageUri, requestNonce) { mutableStateOf(sharedImageUri != null) }
+    var imageDecodeError by remember(sharedImageUri, requestNonce) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(sharedImageUri, requestNonce) {
+        val uri = sharedImageUri ?: return@LaunchedEffect
+        isDecodingImage = true
+        imageDecodeError = null
+        val decoded = withContext(Dispatchers.IO) {
+            decodeQrFromImageUri(ctx, uri)
+        }
+        if (!decoded.isNullOrBlank()) {
+            decodedQrText = decoded
+            HapticEngine.pulseTick(ctx)
+        } else {
+            imageDecodeError = "No QR code found in that image. Share a Solana Pay QR, token QR, or paste a CA below."
+        }
+        isDecodingImage = false
+    }
+
+    val effectiveRawText = decodedQrText ?: rawText
+    val parsed = remember(effectiveRawText) { SolanaInputParser.parse(effectiveRawText) }
     val targetPayUri = remember(parsed) {
         (parsed as? ParsedSolanaTarget.SolanaPayUri)?.rawUri
     }
@@ -242,18 +333,19 @@ private fun QuickAuditOverlayScreen(
 
     var isLoading by remember(targetMint, requestNonce) { mutableStateOf(targetMint != null) }
     var audit by remember(targetMint, requestNonce) { mutableStateOf<TokenAuditResult?>(null) }
+    var walletPeek by remember(targetMint, targetSkrDomain, requestNonce) { mutableStateOf<WalletXrayResult?>(null) }
     var isInspectingLink by remember(targetLinkUrl, requestNonce) { mutableStateOf(targetLinkUrl != null) }
     var linkReport by remember(targetLinkUrl, requestNonce) { mutableStateOf<LinkInspectionReport?>(null) }
-    var errorMsg by remember(targetMint, targetLinkUrl, requestNonce) { mutableStateOf<String?>(null) }
+    var errorMsg by remember(targetMint, targetLinkUrl, imageDecodeError, requestNonce) { mutableStateOf(imageDecodeError) }
     var detectedAsWallet by remember(targetMint, requestNonce) { mutableStateOf(false) }
     var manualInput by remember(requestNonce) { mutableStateOf("") }
 
-    val ctx = LocalContext.current
     LaunchedEffect(targetMint, requestNonce) {
         val mint = targetMint ?: return@LaunchedEffect
         isLoading = true
         errorMsg = null
         detectedAsWallet = false
+        walletPeek = null
         val res = withContext(Dispatchers.IO) {
             runCatching { apiClient.auditToken(proxyUrl, mint, ChartTimeframe.H24) }
                 .onFailure { if (it is CancellationException) throw it }
@@ -263,12 +355,23 @@ private fun QuickAuditOverlayScreen(
             audit = loaded
             isLoading = false
         }.onFailure { err ->
-            val notPool = err.message.orEmpty().contains("404")
+            val notPool = err.message.orEmpty().contains("404") ||
+                err.message.orEmpty().contains("No active Solana pool", ignoreCase = true)
             detectedAsWallet = notPool
-            errorMsg = if (notPool) {
-                "Not an active Solana token pool. This address may be a wallet."
+            if (notPool) {
+                // Auto-fetch a live wallet portfolio preview right inside the floating overlay!
+                val peek = withContext(Dispatchers.IO) {
+                    runCatching { apiClient.scanWalletXray(proxyUrl, mint, "mainnet") }.getOrNull()
+                }
+                walletPeek = peek
+                if (peek != null) HapticEngine.pulseTick(ctx)
+                errorMsg = if (peek == null) {
+                    "Not an active Solana token pool. This address may be a wallet."
+                } else {
+                    null
+                }
             } else {
-                "Could not reach VIGIL right now."
+                errorMsg = "Could not reach VIGIL right now."
             }
             isLoading = false
         }
@@ -304,8 +407,8 @@ private fun QuickAuditOverlayScreen(
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        if ((isLoading && targetMint != null) || (isInspectingLink && targetLinkUrl != null)) {
-            // Stage 1 (Shazam): Translucent Warm Carbon resolving pill floating over Telegram / X / Chrome
+        if (isDecodingImage || (isLoading && targetMint != null) || (isInspectingLink && targetLinkUrl != null)) {
+            // Stage 1 (Shazam): Translucent Warm Carbon resolving pill floating over any Android app
             Surface(
                 modifier = Modifier
                     .padding(horizontal = 24.dp, vertical = 32.dp)
@@ -327,10 +430,10 @@ private fun QuickAuditOverlayScreen(
                         showShadow = false,
                     )
                     Text(
-                        text = if (targetMint != null) {
-                            "Scanning ${PriceFormatter.shortAddress(targetMint, 6, 4)}..."
-                        } else {
-                            "Inspecting link & dry-running..."
+                        text = when {
+                            isDecodingImage -> "Reading QR from image..."
+                            targetMint != null -> "Scanning ${PriceFormatter.shortAddress(targetMint, 6, 4)}..."
+                            else -> "Inspecting link & dry-running..."
                         },
                         color = VigilPalette.InkPrimary,
                         fontSize = 14.sp,
@@ -374,7 +477,7 @@ private fun QuickAuditOverlayScreen(
                                 audit = data,
                                 onDismiss = onDismiss,
                                 onQuickSwap = { onQuickSwap(data.tokenAddress) },
-                                onOpenAlerts = { onOpenAlerts(data.tokenAddress) },
+                                onOpenAlerts = { onOpenAlerts(data) },
                                 onOpenFull = { onOpenFullDossier(data.tokenAddress) },
                                 onOpenOfficialMint = onOpenFullDossier,
                             )
@@ -431,48 +534,14 @@ private fun QuickAuditOverlayScreen(
                             }
                         }
                         detectedAsWallet && targetMint != null -> {
-                            OverlayHeaderRow(
-                                title = PriceFormatter.shortAddress(targetMint, 6, 6),
+                            OverlayWalletPeekContent(
+                                address = targetMint,
+                                xray = walletPeek,
+                                fallbackMessage = errorMsg,
                                 onDismiss = onDismiss,
+                                onInspectWallet = { onOpenWalletXray(targetMint) },
+                                onWatchWallet = { onWatchWallet(targetMint) },
                             )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = errorMsg ?: "Not an active token pool. Check it as a Solana wallet instead?",
-                                color = VigilPalette.InkSecondary,
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Button(
-                                    onClick = { onOpenWalletXray(targetMint) },
-                                    modifier = Modifier
-                                        .weight(1.25f)
-                                        .height(48.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = VigilPalette.Volt,
-                                        contentColor = VigilPalette.OnVolt,
-                                    ),
-                                ) {
-                                    Text("Check as wallet", fontWeight = FontWeight.Bold)
-                                }
-                                Surface(
-                                    onClick = onDismiss,
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = VigilPalette.SurfaceMid,
-                                    modifier = Modifier
-                                        .weight(0.75f)
-                                        .height(48.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text("Close", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
                         }
                         else -> {
                             // Zero dead-end fallback: Quick Paste & Audit bar right over Telegram / X / Chrome
@@ -925,7 +994,13 @@ private fun OverlayAuditContent(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Quick buy 0.1 SOL", fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 13.sp)
+                    Text(
+                        text = "Buy ${audit.symbol}",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.5.sp,
+                    )
                 }
                 Surface(
                     onClick = onOpenFull,
@@ -1194,5 +1269,198 @@ private fun OverlayDiffCheckRow(check: SecurityCheckItem) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun OverlayWalletPeekContent(
+    address: String,
+    xray: WalletXrayResult?,
+    fallbackMessage: String?,
+    onDismiss: () -> Unit,
+    onInspectWallet: () -> Unit,
+    onWatchWallet: () -> Unit,
+) {
+    val topClean = remember(xray) {
+        xray?.holdings.orEmpty().filterNot { it.isSpamOrDust }.take(3)
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        OverlayHeaderRow(
+            title = PriceFormatter.shortAddress(address, 6, 6),
+            onDismiss = onDismiss,
+        )
+        Spacer(Modifier.height(6.dp))
+
+        if (xray != null) {
+            val deltaPos = xray.change24hPct >= 0.0
+            val deltaColor = if (deltaPos) VigilPalette.Safe else VigilPalette.Danger
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = PriceFormatter.formatUsdPrice(xray.totalValueUsd),
+                    color = VigilPalette.InkPrimary,
+                    fontFamily = VigilFonts.Display,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 26.sp,
+                    letterSpacing = (-0.6).sp,
+                )
+                Text(
+                    text = "${PriceFormatter.formatSignedPct(xray.change24hPct)} (24h)",
+                    color = deltaColor,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "${xray.tokenCount} ${if (xray.tokenCount == 1) "token" else "tokens"} on Solana Mainnet",
+                    color = VigilPalette.InkSecondary,
+                    fontSize = 12.sp,
+                )
+                if (xray.highRiskCount > 0) {
+                    Text(
+                        text = "${xray.highRiskCount} risky",
+                        color = VigilPalette.Danger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            if (topClean.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    topClean.forEach { h ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = VigilPalette.SurfaceLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    VigilTokenAvatar(
+                                        symbol = h.symbol,
+                                        imageUrl = h.imageUrl,
+                                        size = 30.dp,
+                                        shape = CircleShape,
+                                    )
+                                    Column {
+                                        Text(
+                                            text = h.symbol,
+                                            color = VigilPalette.InkPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${PriceFormatter.formatTokenQty(h.balance)} ${h.symbol}",
+                                            color = VigilPalette.InkMuted,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = PriceFormatter.formatCompactUsd(h.valueUsd),
+                                    color = VigilPalette.InkPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Text(
+                text = fallbackMessage ?: "Solana wallet address detected. Inspect holdings, flow map, and history in VIGIL.",
+                color = VigilPalette.InkSecondary,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onInspectWallet,
+                modifier = Modifier
+                    .weight(1.25f)
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VigilPalette.Volt,
+                    contentColor = VigilPalette.OnVolt,
+                ),
+            ) {
+                Text("Inspect wallet", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+            }
+            Surface(
+                onClick = onWatchWallet,
+                shape = RoundedCornerShape(14.dp),
+                color = VigilPalette.SurfaceMid,
+                modifier = Modifier
+                    .weight(0.85f)
+                    .height(48.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_bell_ping),
+                        contentDescription = null,
+                        tint = VigilPalette.Volt,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text("Watch", color = VigilPalette.InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+private suspend fun decodeQrFromImageUri(context: Context, uri: Uri): String? {
+    val inputImage = runCatching { InputImage.fromFilePath(context, uri) }.getOrNull() ?: return null
+    val options = BarcodeScannerOptions.Builder()
+        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+        .build()
+    val scanner = BarcodeScanning.getClient(options)
+    return try {
+        suspendCancellableCoroutine { cont ->
+            scanner.process(inputImage)
+                .addOnSuccessListener { barcodes ->
+                    val raw = barcodes.firstNotNullOfOrNull { it.rawValue?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    if (cont.isActive) cont.resume(raw)
+                }
+                .addOnFailureListener {
+                    if (cont.isActive) cont.resume(null)
+                }
+        }
+    } finally {
+        runCatching { scanner.close() }
     }
 }

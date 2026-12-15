@@ -1329,6 +1329,12 @@ class MainActivity : FragmentActivity() {
         intent.removeExtra(NotificationHelper.EXTRA_SELL_PERCENT)
         intent.removeExtra(NotificationHelper.EXTRA_OPEN_WALLET)
         intent.removeExtra(NotificationHelper.EXTRA_OPEN_LINK_URL)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_ALERT_MINT)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_ALERT_SYMBOL)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_ALERT_PRICE)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_ALERT_LIQUIDITY)
+        intent.removeExtra(NotificationHelper.EXTRA_OPEN_ALERT_IMAGE)
+        intent.removeExtra(NotificationHelper.EXTRA_WATCH_WALLET_ADDRESS)
         intent.removeExtra(NfcAdapter.EXTRA_NDEF_MESSAGES)
         intent.data = null
         if (intent.action != Intent.ACTION_MAIN) {
@@ -1345,8 +1351,15 @@ class MainActivity : FragmentActivity() {
         val sellPercent = intent.getIntExtra(NotificationHelper.EXTRA_SELL_PERCENT, 100)
         val openWallet = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_WALLET)
         val openLinkUrl = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_LINK_URL)
+        val openAlertMint = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_ALERT_MINT)
+        val openAlertSymbol = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_ALERT_SYMBOL)
+        val openAlertPrice = intent.getDoubleExtra(NotificationHelper.EXTRA_OPEN_ALERT_PRICE, 0.0)
+        val openAlertLiquidity = intent.getDoubleExtra(NotificationHelper.EXTRA_OPEN_ALERT_LIQUIDITY, 0.0)
+        val openAlertImage = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_ALERT_IMAGE)
+        val watchWalletAddress = intent.getStringExtra(NotificationHelper.EXTRA_WATCH_WALLET_ADDRESS)
         val hasDeepLinkExtras = openTab != null || openMint != null || openSwapMint != null ||
-            openSellMint != null || openWallet != null || openLinkUrl != null
+            openSellMint != null || openWallet != null || openLinkUrl != null ||
+            openAlertMint != null || watchWalletAddress != null
         val dataUri = intent.dataString
         val payUri = dataUri?.takeIf { uri ->
             uri.isNotBlank() && run {
@@ -1368,7 +1381,21 @@ class MainActivity : FragmentActivity() {
 
         if (hasDeepLinkExtras) {
             consumeHandledIntent(intent)
-            viewModel.handleDeepLink(openTab, openMint, openSwapMint, openWallet, openSellMint, sellPercent, openLinkUrl)
+            viewModel.handleDeepLink(
+                openTab = openTab,
+                openMint = openMint,
+                openSwapMint = openSwapMint,
+                openWallet = openWallet,
+                openSellMint = openSellMint,
+                sellPercent = sellPercent,
+                openLinkUrl = openLinkUrl,
+                openAlertMint = openAlertMint,
+                openAlertSymbol = openAlertSymbol,
+                openAlertPriceUsd = openAlertPrice,
+                openAlertLiquidityUsd = openAlertLiquidity,
+                openAlertImageUrl = openAlertImage,
+                watchWalletAddress = watchWalletAddress,
+            )
             return
         }
         if (payUri != null) {
