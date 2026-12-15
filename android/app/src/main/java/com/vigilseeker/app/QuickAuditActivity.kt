@@ -165,6 +165,7 @@ class QuickAuditActivity : ComponentActivity() {
     private val requestNonceState = mutableStateOf(0L)
     private val pendingAutoClipboardRead = mutableStateOf(false)
     private var tileBridgeDispatched = false
+    private var pendingTileScanOnStop = false
     private val clipboardRetryRunnables = ArrayList<Runnable>(5)
     private var tileBridgeFallbackRunnable: Runnable? = null
 
@@ -292,6 +293,10 @@ class QuickAuditActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!tileBridgePendingState.value) {
+            // Once QuickAuditActivity is visibly resumed on screen, cleanly dismiss the VoiceInteractionSession overlay
+            VigilVoiceInteractionService.dismissActiveSession()
+        }
         if (pendingAutoClipboardRead.value && !tileBridgePendingState.value) {
             scheduleClipboardReadRetries()
         }
@@ -306,6 +311,25 @@ class QuickAuditActivity : ComponentActivity() {
         }
         if (pendingAutoClipboardRead.value) {
             scheduleClipboardReadRetries()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (pendingTileScanOnStop) {
+            pendingTileScanOnStop = false
+            val appCtx = applicationContext
+            // Fires strictly AFTER QuickAuditActivity's window has transitioned to invisible,
+            // guaranteeing the underlying app (X/WA/Telegram/Chrome) owns top focus for Assist+Screenshot.
+            mainHandler.postDelayed(
+                {
+                    VigilVoiceInteractionService.triggerFullScreenScan(
+                        appCtx,
+                        VigilVoiceInteractionService.SOURCE_QUICK_TILE,
+                    )
+                },
+                350L,
+            )
         }
     }
 
@@ -335,21 +359,19 @@ class QuickAuditActivity : ComponentActivity() {
         tileBridgeDispatched = true
         cancelTileBridgeFallback()
         cancelClipboardRetries()
-        val appCtx = applicationContext
+        if (!VigilVoiceInteractionService.isServiceReady()) {
+            tileBridgePendingState.value = false
+            showScanSweepState.value = true
+            pendingAutoClipboardRead.value = true
+            scheduleClipboardReadRetries()
+            return
+        }
+        pendingTileScanOnStop = true
         mainHandler.postDelayed(
             {
                 if (!isFinishing && !isDestroyed) {
                     finishSilently()
                 }
-                mainHandler.postDelayed(
-                    {
-                        VigilVoiceInteractionService.triggerFullScreenScan(
-                            appCtx,
-                            VigilVoiceInteractionService.SOURCE_QUICK_TILE,
-                        )
-                    },
-                    240L,
-                )
             },
             delayBeforeFinishMs,
         )

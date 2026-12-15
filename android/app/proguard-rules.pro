@@ -7,6 +7,7 @@
 -keep class com.vigilseeker.app.worker.** { *; }
 -keep class com.vigilseeker.app.nfc.** { *; }
 -keep class com.vigilseeker.app.assist.** { *; }
+-keep class com.vigilseeker.app.QuickAuditActivity { *; }
 
 # Keep CameraX & ML Kit Barcode/Text Recognition reflective factories & bundled TFLite wrappers
 -keep class androidx.camera.** { *; }

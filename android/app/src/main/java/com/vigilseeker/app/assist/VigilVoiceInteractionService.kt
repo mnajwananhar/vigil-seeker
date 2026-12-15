@@ -1,10 +1,13 @@
 package com.vigilseeker.app.assist
 
+import android.app.ActivityOptions
 import android.app.assist.AssistContent
 import android.app.assist.AssistStructure
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -62,6 +65,34 @@ class VigilVoiceInteractionService : VoiceInteractionService() {
 
         @Volatile
         private var activeServiceRef: WeakReference<VigilVoiceInteractionService>? = null
+
+        @Volatile
+        private var activeSessionRef: WeakReference<VigilVoiceInteractionSession>? = null
+
+        @Volatile
+        internal var lastSessionShownAtMs: Long = 0L
+
+        private val watchdogHandler = Handler(Looper.getMainLooper())
+
+        internal fun registerActiveSession(session: VigilVoiceInteractionSession) {
+            activeSessionRef = WeakReference(session)
+        }
+
+        internal fun unregisterActiveSession(session: VigilVoiceInteractionSession) {
+            if (activeSessionRef?.get() === session) {
+                activeSessionRef = null
+            }
+        }
+
+        /**
+         * Called by QuickAuditActivity once it is actually resumed and visible on screen,
+         * avoiding Android 14/15 START_ASSISTANT_HIDDEN_SESSION races from calling hide() too early.
+         */
+        fun dismissActiveSession() {
+            watchdogHandler.post {
+                activeSessionRef?.get()?.hideAfterActivityReady()
+            }
+        }
 
         private val scannerLock = Any()
         @Volatile
@@ -134,36 +165,53 @@ class VigilVoiceInteractionService : VoiceInteractionService() {
         ): Boolean {
             val svc = activeServiceRef?.get()
             if (svc != null) {
+                val prevShownMs = lastSessionShownAtMs
                 val args = Bundle().apply {
                     putString(EXTRA_TRIGGER_SOURCE, triggerSource)
                 }
                 val flags = VoiceInteractionSession.SHOW_WITH_ASSIST or
                     VoiceInteractionSession.SHOW_WITH_SCREENSHOT
-                return runCatching {
+                val started = runCatching {
                     svc.showSession(args, flags)
                     Log.i(TAG, "showSession(SHOW_WITH_ASSIST|SHOW_WITH_SCREENSHOT) triggered source=$triggerSource")
                     true
                 }.onFailure { err ->
                     Log.e(TAG, "showSession failed", err)
                 }.getOrDefault(false)
+
+                if (started) {
+                    return true
+                }
             }
 
+            launchFallbackOverlay(context.applicationContext, triggerSource)
+            return false
+        }
+
+        private fun launchFallbackOverlay(
+            context: Context,
+            triggerSource: String,
+        ) {
             val fallbackIntent = Intent(context, QuickAuditActivity::class.java).apply {
                 action = if (triggerSource == SOURCE_QUICK_TILE) {
                     QuickAuditActivity.ACTION_VIGIL_TILE
                 } else {
                     QuickAuditActivity.ACTION_VIGIL_ASSIST
                 }
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                )
                 putExtra(QuickAuditActivity.EXTRA_ASSIST_MODE, true)
                 putExtra(QuickAuditActivity.EXTRA_SHOW_SCAN_SWEEP, true)
+                putExtra(QuickAuditActivity.EXTRA_TILE_BRIDGE_SCAN, false)
                 putExtra(
                     QuickAuditActivity.EXTRA_AUTO_READ_CLIPBOARD,
                     triggerSource == SOURCE_QUICK_TILE,
                 )
             }
             runCatching { context.startActivity(fallbackIntent) }
-            return false
         }
     }
 
@@ -191,18 +239,23 @@ class VigilVoiceInteractionSessionService : VoiceInteractionSessionService() {
     }
 }
 
-private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
+internal class VigilVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
 
     companion object {
         private const val TAG = "VigilAssist"
         // Snappy minimum sweep so scan feels instant yet visibly freezes & scans screen
         private const val MIN_SCAN_SWEEP_MS = 380L
         // Grace period if screenshot OCR/QR finishes but OEM/app never sends AssistStructure
-        private const val ASSIST_OPTIONAL_GRACE_MS = 850L
-        // Generous ceiling so even first cold post-reboot OCR on Telegram completes reliably
-        private const val MAX_SCAN_TIMEOUT_MS = 4800L
-        private const val MAX_OCR_WIDTH_PX = 960
-        private const val MAX_ZXING_DIM_PX = 760
+        private const val ASSIST_OPTIONAL_GRACE_MS = 650L
+        // Grace period if AssistStructure already found a target or screenshot never arrives
+        private const val FAST_TARGET_OCR_GRACE_MS = 450L
+        private const val SCREENSHOT_MISSING_GRACE_MS = 750L
+        // Ceiling for Telegram Canvas / QR-only OCR so scans never hang for 5s
+        private const val MAX_SCAN_TIMEOUT_MS = 2800L
+        private const val MAX_OCR_WIDTH_PX = 640
+        private const val MAX_ZXING_DIM_PX = 680
+        // Backup hide delay after startAssistantActivity in case user presses Back before onResume
+        private const val POST_LAUNCH_HIDE_BACKUP_MS = 1400L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -212,17 +265,22 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
     private var currentTriggerSource = VigilVoiceInteractionService.SOURCE_HOLD_POWER
     private var assistDone = false
     private var screenshotDone = false
+    private var screenshotArrived = false
     private var screenshotBlocked = false
     private val qrPayloads = LinkedHashSet<String>()
     private val rawScreenTexts = ArrayList<String>(96)
     private var pendingLaunchRunnable: Runnable? = null
     private var timeoutRunnable: Runnable? = null
     private var assistGraceRunnable: Runnable? = null
+    private var screenshotMissingRunnable: Runnable? = null
+    private var postLaunchHideRunnable: Runnable? = null
     private var scanView: VigilFullScreenScanView? = null
 
     override fun onCreateContentView(): View {
         runCatching {
             window?.window?.let { win ->
+                win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 WindowCompat.setDecorFitsSystemWindows(win, false)
                 win.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
             }
@@ -238,11 +296,16 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
-        beginFreshSessionIfNeeded(args, forceReset = true)
+        VigilVoiceInteractionService.registerActiveSession(this)
+        VigilVoiceInteractionService.lastSessionShownAtMs = SystemClock.elapsedRealtime()
+        // Only reset if not already actively collecting callbacks for this session
+        beginFreshSessionIfNeeded(args, forceReset = launched.get() || !sessionActive)
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        VigilVoiceInteractionService.registerActiveSession(this)
+        VigilVoiceInteractionService.lastSessionShownAtMs = SystemClock.elapsedRealtime()
         // Never wipe data if onHandleAssist/onHandleScreenshot already arrived during this session!
         beginFreshSessionIfNeeded(args, forceReset = false)
         Log.i(TAG, "onShow source=$currentTriggerSource showFlags=0x${showFlags.toString(16)}")
@@ -269,6 +332,7 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
             ?: VigilVoiceInteractionService.SOURCE_HOLD_POWER
         assistDone = false
         screenshotDone = false
+        screenshotArrived = false
         screenshotBlocked = false
         synchronized(qrPayloads) { qrPayloads.clear() }
         synchronized(rawScreenTexts) { rawScreenTexts.clear() }
@@ -332,6 +396,7 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
         super.onHandleScreenshot(screenshot)
         if (!sessionActive) beginFreshSessionIfNeeded(null, forceReset = true)
         if (launched.get()) return
+        screenshotArrived = true
         if (screenshot == null || screenshot.isRecycled) {
             Log.d(TAG, "onHandleScreenshot received null/recycled bitmap (likely FLAG_SECURE)")
             screenshotBlocked = true
@@ -519,7 +584,37 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
             scheduleDispatchToQuickAudit()
             return
         }
-        // If screenshot QR+OCR already finished but OS never delivered AssistStructure, don't hang 4.8s
+        // Fast-path: if AssistStructure already found a Solana CA/wallet/URL, don't block 3-5s on OCR!
+        if (assistDone && !screenshotDone) {
+            val currentTexts = synchronized(rawScreenTexts) { ArrayList(rawScreenTexts) }
+            val currentQrs = synchronized(qrPayloads) { ArrayList(qrPayloads) }
+            val fastTargets = AssistScreenScanner.combineAndRankScreenTargets(
+                qrPayloads = currentQrs,
+                screenTexts = currentTexts,
+                maxTargets = 2,
+            )
+            if (fastTargets.isNotEmpty() && pendingLaunchRunnable == null) {
+                val elapsed = SystemClock.elapsedRealtime() - sessionStartedAtMs
+                val waitMs = (FAST_TARGET_OCR_GRACE_MS - elapsed).coerceAtLeast(120L)
+                val r = Runnable { dispatchToQuickAuditNow() }
+                pendingLaunchRunnable = r
+                mainHandler.postDelayed(r, waitMs)
+                return
+            }
+            if (!screenshotArrived && screenshotMissingRunnable == null) {
+                val elapsed = SystemClock.elapsedRealtime() - sessionStartedAtMs
+                val waitMs = (SCREENSHOT_MISSING_GRACE_MS - elapsed).coerceAtLeast(150L)
+                val r = Runnable {
+                    if (!launched.get() && !screenshotArrived) {
+                        Log.d(TAG, "Screenshot callback did not arrive in ${SCREENSHOT_MISSING_GRACE_MS}ms, dispatching early")
+                        dispatchToQuickAuditNow()
+                    }
+                }
+                screenshotMissingRunnable = r
+                mainHandler.postDelayed(r, waitMs)
+            }
+        }
+        // If screenshot QR+OCR already finished but OS never delivered AssistStructure, don't hang
         if (screenshotDone && !assistDone && assistGraceRunnable == null) {
             val elapsed = SystemClock.elapsedRealtime() - sessionStartedAtMs
             val waitMs = (ASSIST_OPTIONAL_GRACE_MS - elapsed).coerceAtLeast(120L)
@@ -571,23 +666,52 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
             scanView?.clearFrozenScreenshot()
         }
 
-        // CRITICAL: Hold Power NEVER reads stale clipboard (EXTRA_AUTO_READ_CLIPBOARD = false);
-        // Quick Tile only falls back to clipboard if nothing was detected on screen (e.g. FLAG_SECURE chat).
+        // CRITICAL: Never call hide() synchronously right after startAssistantActivity(intent)!
+        // On Android 14/15/16, calling hide() immediately tears down the session token and causes
+        // START_ASSISTANT_HIDDEN_SESSION / BAL deferral (activity never appears over the foreground app).
+        // QuickAuditActivity.onResume() calls dismissActiveSession() once visible; backup timer guards Back press.
         val intent = Intent(context, QuickAuditActivity::class.java).apply {
             action = if (currentTriggerSource == VigilVoiceInteractionService.SOURCE_QUICK_TILE) {
                 QuickAuditActivity.ACTION_VIGIL_TILE
             } else {
                 QuickAuditActivity.ACTION_VIGIL_ASSIST
             }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            )
             putExtra(QuickAuditActivity.EXTRA_ASSIST_MODE, true)
+            putExtra(QuickAuditActivity.EXTRA_TILE_BRIDGE_SCAN, false)
             putStringArrayListExtra(QuickAuditActivity.EXTRA_ASSIST_CANDIDATES, ArrayList(ranked))
             putExtra(QuickAuditActivity.EXTRA_AUTO_READ_CLIPBOARD, allowTileClipboardFallback)
             putExtra(QuickAuditActivity.EXTRA_SCREENSHOT_BLOCKED, screenshotBlocked && ranked.isEmpty())
         }
-        runCatching { startAssistantActivity(intent) }.onFailure {
+        val launchedViaSession = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startAssistantActivity(intent, ActivityOptions.makeBasic().toBundle())
+            } else {
+                startAssistantActivity(intent)
+            }
+            true
+        }.onFailure { err ->
+            Log.w(TAG, "startAssistantActivity failed, falling back: ${err.message}")
             runCatching { context.startActivity(intent) }
+        }.getOrDefault(false)
+
+        if (!launchedViaSession) {
+            runCatching { hide() }
+        } else {
+            val backupHide = Runnable { hideAfterActivityReady() }
+            postLaunchHideRunnable = backupHide
+            mainHandler.postDelayed(backupHide, POST_LAUNCH_HIDE_BACKUP_MS)
         }
+    }
+
+    internal fun hideAfterActivityReady() {
+        postLaunchHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        postLaunchHideRunnable = null
         runCatching { hide() }
     }
 
@@ -598,6 +722,10 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
         pendingLaunchRunnable = null
         assistGraceRunnable?.let { mainHandler.removeCallbacks(it) }
         assistGraceRunnable = null
+        screenshotMissingRunnable?.let { mainHandler.removeCallbacks(it) }
+        screenshotMissingRunnable = null
+        postLaunchHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        postLaunchHideRunnable = null
     }
 
     override fun onHide() {
@@ -605,6 +733,7 @@ private class VigilVoiceInteractionSession(context: Context) : VoiceInteractionS
         sessionActive = false
         scanView?.stopScanAnimation()
         scanView?.clearFrozenScreenshot()
+        VigilVoiceInteractionService.unregisterActiveSession(this)
         super.onHide()
     }
 }

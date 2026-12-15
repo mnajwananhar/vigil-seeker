@@ -76,7 +76,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:label="Check with VIGIL"
-            android:launchMode="singleTop"
+            android:launchMode="singleInstance"
             android:taskAffinity=""
             android:theme="@style/Theme.VigilSeeker.Overlay">
             <intent-filter>
