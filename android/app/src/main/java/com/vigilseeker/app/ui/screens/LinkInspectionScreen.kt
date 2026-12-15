@@ -50,7 +50,13 @@ import com.vigilseeker.app.data.SecurityCheckStatus
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilAmbientSurface
+import com.vigilseeker.app.ui.components.VigilCard
+import com.vigilseeker.app.ui.components.VigilCheckRowStyle
+import com.vigilseeker.app.ui.components.VigilDangerButton
+import com.vigilseeker.app.ui.components.VigilPrimaryButton
+import com.vigilseeker.app.ui.components.VigilSecondaryButton
 import com.vigilseeker.app.ui.components.VigilSectionOverline
+import com.vigilseeker.app.ui.components.VigilSecurityCheckRow
 import com.vigilseeker.app.ui.components.VigilSubScreenHeader
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
@@ -317,60 +323,16 @@ internal fun LinkInspectionReportBody(
             }
 
             // Security Check Breakdown
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = VigilPalette.SurfaceLow,
-                modifier = Modifier.fillMaxWidth(),
+            VigilCard(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                verticalSpacing = 8.dp,
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    VigilSectionOverline(text = "Firewall Checks")
-                    report.checks.forEachIndexed { idx, chk ->
-                        val statusColor = when (chk.status) {
-                            SecurityCheckStatus.PASS -> VigilPalette.Safe
-                            SecurityCheckStatus.WARN -> VigilPalette.Caution
-                            SecurityCheckStatus.FAIL -> VigilPalette.Danger
-                            SecurityCheckStatus.UNKNOWN -> VigilPalette.InkMuted
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Icon(
-                                painter = painterResource(
-                                    if (chk.status == SecurityCheckStatus.PASS) R.drawable.ic_risk_verified else R.drawable.ic_risk_warning,
-                                ),
-                                contentDescription = null,
-                                tint = statusColor,
-                                modifier = Modifier.size(17.dp).padding(top = 2.dp),
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = chk.title,
-                                    color = VigilPalette.InkPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.5.sp,
-                                )
-                                Text(
-                                    text = chk.detail,
-                                    color = VigilPalette.InkSecondary,
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
-                                )
-                            }
-                        }
-                        if (idx < report.checks.lastIndex) {
-                            HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
-                        }
-                    }
+                VigilSectionOverline(text = "Firewall Checks")
+                report.checks.forEach { chk ->
+                    VigilSecurityCheckRow(
+                        check = chk,
+                        style = VigilCheckRowStyle.DIFF_TINTED,
+                    )
                 }
             }
         }
@@ -383,46 +345,32 @@ internal fun LinkInspectionReportBody(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (isDangerous) {
-                Button(
+                VigilDangerButton(
+                    text = "Block & close link",
                     onClick = onBlockAndClose,
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f)),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.DangerSurface,
-                        contentColor = VigilPalette.Danger,
-                    ),
-                ) {
-                    Text("Block & close link", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                }
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 52.dp,
+                )
             } else {
-                Button(
+                VigilPrimaryButton(
+                    text = if (report.domainStatus == DomainTrustStatus.VERIFIED_OFFICIAL) {
+                        "Open verified ${report.matchedOfficialBrand ?: "site"}"
+                    } else {
+                        "Open in browser (caution)"
+                    },
                     onClick = { onOpenExternal(report.targetUrl) },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.Volt,
-                        contentColor = VigilPalette.OnVolt,
-                    ),
-                ) {
-                    Text(
-                        text = if (report.domainStatus == DomainTrustStatus.VERIFIED_OFFICIAL) {
-                            "Open verified ${report.matchedOfficialBrand ?: "site"}"
-                        } else {
-                            "Open in browser (caution)"
-                        },
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                    )
-                }
-                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 52.dp,
+                )
+                VigilSecondaryButton(
+                    text = "Close",
                     onClick = onBlockAndClose,
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                    shape = RoundedCornerShape(VigilRadius.sm),
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 46.dp,
+                    containerColor = VigilPalette.SurfaceLow,
+                    contentColor = VigilPalette.InkSecondary,
                     border = BorderStroke(1.dp, VigilPalette.Hairline),
-                ) {
-                    Text("Close", color = VigilPalette.InkSecondary, fontSize = 13.5.sp)
-                }
+                )
             }
         }
     }

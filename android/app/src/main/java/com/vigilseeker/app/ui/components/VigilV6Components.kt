@@ -524,50 +524,17 @@ fun VigilPortfolioHealthGauge(
         riskLevel == RiskLevel.MODERATE -> "Review holdings"
         else -> "Holdings clear"
     }
-    var armed by remember(clamped) { mutableStateOf(false) }
-    LaunchedEffect(clamped) { armed = true }
-    val targetSweep = ((clamped / 100f) * 280f).coerceIn(22f, 280f)
-    val sweepAnim by animateFloatAsState(
-        targetValue = if (armed) targetSweep else 22f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
-        label = "portfolio_health_arc",
-    )
-
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(
-            modifier = Modifier.size(84.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val sw = 4.dp.toPx()
-                val inset = sw / 2f + 1.dp.toPx()
-                val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                val topLeft = Offset(inset, inset)
-                drawArc(
-                    color = VigilPalette.SurfaceHigh,
-                    startAngle = 130f,
-                    sweepAngle = 280f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = sw, cap = StrokeCap.Round),
-                )
-                drawArc(
-                    color = tone,
-                    startAngle = 130f,
-                    sweepAngle = sweepAnim,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = sw, cap = StrokeCap.Round),
-                )
-            }
-            VigilSafetySealImage(riskLevel = riskLevel, size = 60.dp)
-        }
+        VigilSafetySealRing(
+            riskLevel = riskLevel,
+            score0To100 = clamped,
+            ringSize = 84.dp,
+            sealSize = 60.dp,
+        )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 text = statusText,

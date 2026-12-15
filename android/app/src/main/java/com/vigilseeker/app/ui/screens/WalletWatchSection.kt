@@ -1,7 +1,5 @@
 package com.vigilseeker.app.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -85,6 +83,8 @@ import com.vigilseeker.app.data.WatchedWalletEvent
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilAmbientSurface
+import com.vigilseeker.app.ui.components.VigilHairline
+import com.vigilseeker.app.ui.components.VigilSearchBar
 import com.vigilseeker.app.ui.components.VigilSkeletonBox
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.WalletFlowBubbleSection
@@ -93,6 +93,7 @@ import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
+import com.vigilseeker.app.util.VigilClipboard
 import java.util.Locale
 
 /**
@@ -123,67 +124,14 @@ internal fun LazyListScope.walletWatchLazyItems(
     // Compact search bar scales smoothly from a few wallets to 100+ followed addresses
     if (allWallets.size >= 2) {
         item(key = "wallet_watch_search_bar") {
-            Surface(
-                shape = RoundedCornerShape(VigilRadius.sm),
-                color = VigilPalette.SurfaceLow,
+            VigilSearchBar(
+                value = watchSearchQuery,
+                onValueChange = onWatchSearchChange,
+                placeholder = "Search ${allWallets.size} wallets by name, .skr, or address",
+                containerColor = VigilPalette.SurfaceLow,
                 border = BorderStroke(0.75.dp, VigilPalette.Hairline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_search),
-                        contentDescription = null,
-                        tint = VigilPalette.InkMuted,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (watchSearchQuery.isEmpty()) {
-                            Text(
-                                text = "Search ${allWallets.size} wallets by name, .skr, or address",
-                                color = VigilPalette.InkMuted,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = watchSearchQuery,
-                            onValueChange = onWatchSearchChange,
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = VigilPalette.InkPrimary,
-                                fontSize = 13.5.sp,
-                            ),
-                            cursorBrush = SolidColor(VigilPalette.Volt),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (watchSearchQuery.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .clickable { onWatchSearchChange("") },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = "Clear search",
-                                tint = VigilPalette.InkMuted,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                }
-            }
+                height = 46.dp,
+            )
         }
     }
 
@@ -651,8 +599,7 @@ fun WatchedWalletDetailScreen(
                             )
                             Surface(
                                 onClick = {
-                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("Solana address", address))
+                                    VigilClipboard.copy(ctx, "Solana address", address, haptic = false)
                                     HapticEngine.pulseConfirm(ctx)
                                     onCopyFeedback("Wallet address copied")
                                 },
@@ -1098,8 +1045,7 @@ fun WatchedWalletDetailScreen(
             currency = state.displayCurrency,
             usdToFiatRate = state.usdToDisplayRate,
             onCopy = { label, value ->
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+                VigilClipboard.copy(ctx, label, value, haptic = false)
                 HapticEngine.pulseConfirm(ctx)
                 onCopyFeedback("$label copied")
             },
@@ -1277,7 +1223,7 @@ private fun SmartMoneyOverlapCard(
 
             signals.forEachIndexed { idx, sig ->
                 if (idx > 0) {
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                 }
                 val walletCount = sig.holdingWalletLabels.size
                 val namesText = sig.holdingWalletLabels.take(3).joinToString(", ") +
@@ -1542,66 +1488,13 @@ fun WatchedWalletsScreen(
                 },
             )
 
-            Surface(
-                shape = RoundedCornerShape(VigilRadius.sm),
-                color = VigilPalette.SurfaceLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_search),
-                        contentDescription = null,
-                        tint = VigilPalette.InkMuted,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (directoryQuery.isEmpty()) {
-                            Text(
-                                text = "Search ${wallets.size} wallets by name or address",
-                                color = VigilPalette.InkMuted,
-                                fontSize = 13.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = directoryQuery,
-                            onValueChange = { directoryQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = VigilPalette.InkPrimary,
-                                fontSize = 13.5.sp,
-                            ),
-                            cursorBrush = SolidColor(VigilPalette.Volt),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (directoryQuery.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .clickable { directoryQuery = "" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = "Clear search",
-                                tint = VigilPalette.InkMuted,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                }
-            }
+            VigilSearchBar(
+                value = directoryQuery,
+                onValueChange = { directoryQuery = it },
+                placeholder = "Search ${wallets.size} wallets by name or address",
+                containerColor = VigilPalette.SurfaceLow,
+                height = 48.dp,
+            )
 
             if (wallets.size >= 2) {
                 val notifyCount = wallets.count { it.notifyEnabled }

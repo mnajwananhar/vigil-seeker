@@ -1,8 +1,5 @@
 package com.vigilseeker.app.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
@@ -88,6 +85,7 @@ import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaMath
+import com.vigilseeker.app.util.VigilClipboard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -392,14 +390,7 @@ fun BuyTokenSheet(
                             }
                         }
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = "Close",
-                            tint = VigilPalette.InkSecondary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    VigilCloseButton(onClick = onDismiss)
                 }
             }
 
@@ -1029,7 +1020,7 @@ fun BuyTokenSheet(
                             }
                             AnimatedVisibility(visible = showLedgerExpanded) {
                                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                                    VigilHairline()
                                     SwapLedgerRow(
                                         label = "Route",
                                         value = quote.routeLabels.take(2).joinToString(" → ").ifBlank { "Jupiter" },
@@ -1393,70 +1384,16 @@ private fun SwapTokenPickerView(
         }
 
         // Search input bar
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = VigilPalette.SurfaceLow,
+        VigilSearchBar(
+            value = state.swapPickerQuery,
+            onValueChange = onQueryChange,
+            placeholder = "Search token, ticker, or mint address",
+            isLoading = state.isSearchingSwapTokens,
+            containerColor = VigilPalette.SurfaceLow,
             border = BorderStroke(0.75.dp, VigilPalette.Hairline),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_search),
-                    contentDescription = null,
-                    tint = VigilPalette.InkMuted,
-                    modifier = Modifier.size(18.dp),
-                )
-                Box(modifier = Modifier.weight(1f)) {
-                    if (state.swapPickerQuery.isEmpty()) {
-                        Text(
-                            text = "Search token, ticker, or mint address",
-                            color = VigilPalette.InkMuted,
-                            fontSize = 14.sp,
-                        )
-                    }
-                    BasicTextField(
-                        value = state.swapPickerQuery,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = VigilPalette.InkPrimary,
-                            fontSize = 14.sp,
-                            fontFamily = VigilFonts.Body,
-                        ),
-                        cursorBrush = SolidColor(VigilPalette.Volt),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (state.isSearchingSwapTokens) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = VigilPalette.Volt,
-                    )
-                } else if (state.swapPickerQuery.isNotEmpty()) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "Clear search",
-                        tint = VigilPalette.InkSecondary,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                HapticEngine.pulseTick(ctx)
-                                onQueryChange("")
-                            },
-                    )
-                }
-            }
-        }
+            height = 46.dp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
 
         // Quick-tap major Solana chips (SOL, USDC, USDT, JUP, BONK, SKR)
         Row(
@@ -1816,22 +1753,20 @@ private fun PostSwapReceiptView(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     SwapLedgerRow("Paid", receipt.inputLabel)
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     SwapLedgerRow("Output", receipt.outputLabel)
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     SwapLedgerRow("Route", receipt.rateSummary)
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     SwapLedgerRow("Network fee", receipt.feeSummary)
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     SwapLedgerRow("Network", formattedCluster)
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Solana Tx", receipt.signatureBase58))
-                                HapticEngine.pulseTick(ctx)
+                                VigilClipboard.copy(ctx, "Solana Tx", receipt.signatureBase58)
                                 onCopyTx(receipt.signatureBase58)
                             }
                             .padding(vertical = 2.dp),

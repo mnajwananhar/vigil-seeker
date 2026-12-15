@@ -92,8 +92,12 @@ import com.vigilseeker.app.ui.components.CoinGeckoFooter
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilAnimatedMetricText
+import com.vigilseeker.app.ui.components.VigilCloseButton
 import com.vigilseeker.app.ui.components.VigilEditorialTabs
+import com.vigilseeker.app.ui.components.VigilEmptyStateCard
+import com.vigilseeker.app.ui.components.VigilHairline
 import com.vigilseeker.app.ui.components.VigilPortfolioHealthGauge
+import com.vigilseeker.app.ui.components.VigilSearchBar
 import com.vigilseeker.app.ui.components.VigilSectionOverline
 import com.vigilseeker.app.ui.components.VigilSkeletonBox
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
@@ -106,6 +110,7 @@ import com.vigilseeker.app.ui.theme.VigilSpacing
 import com.vigilseeker.app.util.CsvStatementExporter
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
+import com.vigilseeker.app.util.VigilClipboard
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -275,8 +280,7 @@ fun VaultScreen(
                             onOpenSend()
                         },
                         onCopyAddress = { addr ->
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Solana address", addr))
+                            VigilClipboard.copy(ctx, "Solana address", addr, haptic = false)
                             HapticEngine.pulseConfirm(ctx)
                             onCopyFeedback("Wallet address copied")
                         },
@@ -556,9 +560,7 @@ fun VaultScreen(
             currency = state.displayCurrency,
             usdToFiatRate = state.usdToDisplayRate,
             onCopy = { label, value ->
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText(label, value))
-                HapticEngine.pulseTick(ctx)
+                VigilClipboard.copy(ctx, label, value)
                 onCopyFeedback("$label copied")
             },
             onSaveContact = onSaveCounterpartyContact?.let { saver ->
@@ -994,21 +996,7 @@ internal fun TransactionDetailSheet(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
-                Surface(
-                    onClick = onDismiss,
-                    shape = CircleShape,
-                    color = VigilPalette.SurfaceMid,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = "Close",
-                            tint = VigilPalette.InkSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
+                VigilCloseButton(onClick = onDismiss, size = 36.dp, iconSize = 16.dp)
             }
 
             // Hero Amount + Status Pill
@@ -1047,19 +1035,19 @@ internal fun TransactionDetailSheet(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TxMetaRow(label = "Status", value = tx.status, valueColor = statusColor)
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                    VigilHairline(modifier = Modifier.padding(horizontal = 16.dp))
                     TxMetaRow(label = "Time", value = dateText)
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                    VigilHairline(modifier = Modifier.padding(horizontal = 16.dp))
                     TxMetaRow(
                         label = "Network",
                         value = if (tx.network.equals("devnet", ignoreCase = true)) "Solana Devnet" else "Solana Mainnet",
                     )
                     if (!tx.protocol.isNullOrBlank()) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                        VigilHairline(modifier = Modifier.padding(horizontal = 16.dp))
                         TxMetaRow(label = "Protocol", value = tx.protocol)
                     }
                     if (!tx.counterparty.isNullOrBlank()) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                        VigilHairline(modifier = Modifier.padding(horizontal = 16.dp))
                         TxMetaRow(
                             label = if (tx.kind == WalletTxKind.RECEIVE) "From" else "To",
                             value = PriceFormatter.shortAddress(tx.counterparty, 6, 6),
@@ -1069,15 +1057,15 @@ internal fun TransactionDetailSheet(
                         )
                     }
                     if (tx.feeSol > 0.0) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                        VigilHairline(modifier = Modifier.padding(horizontal = 16.dp))
                         TxMetaRow(label = "Network fee", value = "${String.format(Locale.US, "%.6f", tx.feeSol)} SOL")
                     }
                     if (!tx.memo.isNullOrBlank()) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                        VigilHairline(modifier = Modifier.padding(horizontal = 16.dp))
                         TxMetaRow(label = "Note", value = tx.memo)
                     }
                     if (tx.signature.isNotBlank()) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                        VigilHairline(modifier = Modifier.padding(horizontal = 16.dp))
                         TxMetaRow(
                             label = "Signature",
                             value = PriceFormatter.shortAddress(tx.signature, 8, 8),
@@ -1936,67 +1924,14 @@ internal fun WalletTokenSearchField(
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(VigilRadius.sm),
-        color = VigilPalette.Canvas.copy(alpha = 0.65f),
-        border = BorderStroke(0.75.dp, VigilPalette.Hairline),
-        modifier = modifier
-            .fillMaxWidth()
-            .height(42.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_search),
-                contentDescription = null,
-                tint = VigilPalette.InkMuted,
-                modifier = Modifier.size(15.dp),
-            )
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "Search $totalTokenCount tokens by name, symbol, or mint",
-                        color = VigilPalette.InkMuted,
-                        fontSize = 12.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = VigilPalette.InkPrimary,
-                        fontSize = 13.sp,
-                    ),
-                    cursorBrush = SolidColor(VigilPalette.Volt),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (query.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable { onQueryChange("") },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "Clear token search",
-                        tint = VigilPalette.InkMuted,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
-        }
-    }
+    VigilSearchBar(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = "Search $totalTokenCount tokens by name, symbol, or mint",
+        containerColor = VigilPalette.Canvas.copy(alpha = 0.65f),
+        height = 42.dp,
+        modifier = modifier,
+    )
 }
 
 private fun LazyListScope.walletOwnTokensLazyItems(
@@ -2017,49 +1952,12 @@ private fun LazyListScope.walletOwnTokensLazyItems(
     // STRICT $0 HONESTY: Never render "100 Holdings clear" on an empty wallet!
     if (xray.holdings.isEmpty() && xray.totalValueUsd < 0.01) {
         item(key = "own_wallet_empty") {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = VigilPalette.SurfaceLow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    VexMascot(mood = VexMood.CALM, size = 84.dp)
-                    Text(
-                        text = "No tokens in this wallet yet",
-                        color = VigilPalette.InkPrimary,
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = "Receive SOL or tokens to inspect liquidity, mint authority, and exit safety across your portfolio.",
-                        color = VigilPalette.InkSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (xray.network.equals("devnet", ignoreCase = true)) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "Get Devnet test SOL in Settings",
-                            color = VigilPalette.Volt,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onOpenSettings() }
-                                .padding(vertical = 4.dp),
-                        )
-                    }
-                }
-            }
+            VigilEmptyStateCard(
+                title = "No tokens in this wallet yet",
+                body = "Receive SOL or tokens to inspect liquidity, mint authority, and exit safety across your portfolio.",
+                linkActionLabel = if (xray.network.equals("devnet", ignoreCase = true)) "Get Devnet test SOL in Settings" else null,
+                onLinkAction = onOpenSettings,
+            )
         }
         return
     }
@@ -2140,7 +2038,7 @@ private fun LazyListScope.walletOwnTokensLazyItems(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     Spacer(Modifier.height(4.dp))
                     VexMascot(mood = VexMood.CALM, size = 64.dp, interactive = false, showShadow = false)
                     Text(
@@ -2181,7 +2079,7 @@ private fun LazyListScope.walletOwnTokensLazyItems(
                             bottom = if (isLastOverall) 6.dp else 0.dp,
                         ),
                 ) {
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     HoldingRow(
                         holding = h,
                         isProtected = h.mint in protectedMints,
@@ -2214,7 +2112,7 @@ private fun LazyListScope.walletOwnTokensLazyItems(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                 ) {
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2257,7 +2155,7 @@ private fun LazyListScope.walletOwnTokensLazyItems(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                 ) {
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2308,7 +2206,7 @@ private fun LazyListScope.walletOwnTokensLazyItems(
                                 bottom = if (isLastDust) 8.dp else 0.dp,
                             ),
                     ) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                        VigilHairline()
                         HoldingRow(
                             holding = q,
                             currency = currency,
@@ -2356,53 +2254,16 @@ internal fun WalletProtectionResultCard(
 
     // STRICT $0 HONESTY: Never render "100 Holdings clear" on an empty wallet!
     if (xray.holdings.isEmpty() && xray.totalValueUsd < 0.01) {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = VigilPalette.SurfaceLow,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                VexMascot(mood = VexMood.CALM, size = 84.dp)
-                Text(
-                    text = "No tokens in this wallet yet",
-                    color = VigilPalette.InkPrimary,
-                    fontFamily = VigilFonts.Display,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = if (isOwnWallet) {
-                        "Receive SOL or tokens to inspect liquidity, mint authority, and exit safety across your portfolio."
-                    } else {
-                        "This address holds no active SPL tokens on ${xray.network}."
-                    },
-                    color = VigilPalette.InkSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    textAlign = TextAlign.Center,
-                )
-                if (isOwnWallet && xray.network.equals("devnet", ignoreCase = true)) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "Get Devnet test SOL in Settings",
-                        color = VigilPalette.Volt,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onOpenSettings() }
-                            .padding(vertical = 4.dp),
-                    )
-                }
-            }
-        }
+        VigilEmptyStateCard(
+            title = "No tokens in this wallet yet",
+            body = if (isOwnWallet) {
+                "Receive SOL or tokens to inspect liquidity, mint authority, and exit safety across your portfolio."
+            } else {
+                "This address holds no active SPL tokens on ${xray.network}."
+            },
+            linkActionLabel = if (isOwnWallet && xray.network.equals("devnet", ignoreCase = true)) "Get Devnet test SOL in Settings" else null,
+            onLinkAction = onOpenSettings,
+        )
         return
     }
 
@@ -2447,7 +2308,7 @@ internal fun WalletProtectionResultCard(
             }
 
             if (isSearching && visibleClean.isEmpty()) {
-                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                VigilHairline()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2464,7 +2325,7 @@ internal fun WalletProtectionResultCard(
                     )
                 }
             } else if (visibleClean.isNotEmpty()) {
-                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                VigilHairline()
                 Column {
                     visibleClean.forEachIndexed { idx, h ->
                         HoldingRow(
@@ -2476,11 +2337,11 @@ internal fun WalletProtectionResultCard(
                             onClick = { onInspectHoldingMint(h.mint) },
                         )
                         if (idx < visibleClean.lastIndex) {
-                            HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                            VigilHairline()
                         }
                     }
                     if (!isSearching && cleanHoldings.size > WALLET_INITIAL_VISIBLE_TOKENS) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                        VigilHairline()
                         val remaining = (cleanHoldings.size - visibleLimit).coerceAtLeast(0)
                         Row(
                             modifier = Modifier
@@ -2512,7 +2373,7 @@ internal fun WalletProtectionResultCard(
             }
 
             if (!isSearching && quarantined.isNotEmpty()) {
-                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                VigilHairline()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2548,7 +2409,7 @@ internal fun WalletProtectionResultCard(
                                 onClick = { onInspectHoldingMint(q.mint) },
                             )
                             if (idx < minOf(30, quarantined.size) - 1) {
-                                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                                VigilHairline()
                             }
                         }
                     }

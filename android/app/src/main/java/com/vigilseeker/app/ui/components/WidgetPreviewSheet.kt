@@ -656,11 +656,7 @@ fun WidgetPreviewSheet(
                                         }
                                     }
                                     if (idx < state.widgetWatchEntries.lastIndex) {
-                                        HorizontalDivider(
-                                            color = VigilPalette.Hairline,
-                                            thickness = 0.5.dp,
-                                            modifier = Modifier.padding(horizontal = 14.dp),
-                                        )
+                                        VigilHairline(modifier = Modifier.padding(horizontal = 14.dp))
                                     }
                                 }
                             }
@@ -669,75 +665,17 @@ fun WidgetPreviewSheet(
 
                     if (state.widgetWatchEntries.size < 4) {
                         // Borderless Tonal Search Bar to add ANY Solana token (USDG, cbBTC, JUP, etc.)
-                        Surface(
-                            shape = RoundedCornerShape(VigilRadius.md),
-                            color = VigilPalette.SurfaceLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_search),
-                                    contentDescription = null,
-                                    tint = VigilPalette.InkMuted,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Box(modifier = Modifier.weight(1f)) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = "Search token or paste Solana address",
-                                            color = VigilPalette.InkMuted,
-                                            fontSize = 13.sp,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = searchQuery,
-                                        onValueChange = { q ->
-                                            searchQuery = q
-                                            onSearchTokens(q)
-                                        },
-                                        singleLine = true,
-                                        textStyle = TextStyle(
-                                            color = VigilPalette.InkPrimary,
-                                            fontSize = 13.sp,
-                                        ),
-                                        cursorBrush = SolidColor(VigilPalette.Volt),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                if (state.isSearchingWidgetTokens) {
-                                    CircularProgressIndicator(
-                                        color = VigilPalette.Volt,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                } else if (searchQuery.isNotEmpty()) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                searchQuery = ""
-                                                onSearchTokens("")
-                                            },
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_close),
-                                            contentDescription = "Clear search",
-                                            tint = VigilPalette.InkMuted,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        VigilSearchBar(
+                            value = searchQuery,
+                            onValueChange = { q ->
+                                searchQuery = q
+                                onSearchTokens(q)
+                            },
+                            placeholder = "Search token or paste Solana address",
+                            isLoading = state.isSearchingWidgetTokens,
+                            containerColor = VigilPalette.SurfaceLow,
+                            height = 48.dp,
+                        )
 
                         if (searchQuery.trim().length >= 2 && state.widgetSearchResults.isNotEmpty()) {
                             Surface(

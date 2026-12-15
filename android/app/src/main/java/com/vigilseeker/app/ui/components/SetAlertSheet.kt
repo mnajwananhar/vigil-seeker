@@ -203,73 +203,17 @@ fun SetAlertSheet(
             // 51M+ Token Search Picker (borderless tonal search + list)
             if (showTokenPicker && editTarget == null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = VigilPalette.SurfaceMid,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_search),
-                                contentDescription = null,
-                                tint = VigilPalette.InkMuted,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        text = "Search any Solana token or paste CA",
-                                        color = VigilPalette.InkMuted,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = {
-                                        searchQuery = it
-                                        onSearchTokens(it)
-                                    },
-                                    singleLine = true,
-                                    textStyle = TextStyle(color = VigilPalette.InkPrimary, fontSize = 14.sp),
-                                    cursorBrush = SolidColor(VigilPalette.Volt),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            if (state.isSearchingAlertTokens) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = VigilPalette.Volt,
-                                )
-                            } else if (searchQuery.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            searchQuery = ""
-                                            onSearchTokens("")
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_close),
-                                        contentDescription = "Clear search",
-                                        tint = VigilPalette.InkMuted,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    VigilSearchBar(
+                        value = searchQuery,
+                        onValueChange = {
+                            searchQuery = it
+                            onSearchTokens(it)
+                        },
+                        placeholder = "Search any Solana token or paste CA",
+                        isLoading = state.isSearchingAlertTokens,
+                        containerColor = VigilPalette.SurfaceMid,
+                        height = 46.dp,
+                    )
 
                     val suggestions: List<PoolRadarItem> = if (searchQuery.trim().length >= 2) {
                         state.alertSearchResults

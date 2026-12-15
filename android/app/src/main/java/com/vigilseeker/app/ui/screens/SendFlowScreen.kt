@@ -1,7 +1,5 @@
 package com.vigilseeker.app.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -87,6 +85,8 @@ import com.vigilseeker.app.ui.components.VigilNumericKeypad
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilAmbientSurface
+import com.vigilseeker.app.ui.components.VigilCloseButton
+import com.vigilseeker.app.ui.components.VigilHairline
 import com.vigilseeker.app.ui.components.VigilSubScreenHeader
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.rememberReducedMotion
@@ -97,6 +97,7 @@ import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaMath
+import com.vigilseeker.app.util.VigilClipboard
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
@@ -732,21 +733,12 @@ private fun SendRecipientStep(
                             )
                         }
                         if (recipientInput.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(VigilPalette.SurfaceMid)
-                                    .vigilPressable(scaleDown = 0.92f) { onInputChange("") },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_close),
-                                    contentDescription = "Clear",
-                                    tint = VigilPalette.InkSecondary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
+                            VigilCloseButton(
+                                onClick = { onInputChange("") },
+                                size = 36.dp,
+                                iconSize = 15.dp,
+                                contentDescription = "Clear",
+                            )
                         }
                     }
 
@@ -760,9 +752,8 @@ private fun SendRecipientStep(
                             modifier = Modifier
                                 .height(40.dp)
                                 .vigilPressable(scaleDown = 0.96f) {
-                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    val pasted = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim()
-                                    if (!pasted.isNullOrBlank()) onInputChange(pasted)
+                                    val pasted = VigilClipboard.readText(ctx)
+                                    if (pasted.isNotBlank()) onInputChange(pasted)
                                 },
                         ) {
                             Row(
@@ -1278,7 +1269,7 @@ private fun SendAmountStep(
                         exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
                     ) {
                         Column {
-                            HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                            VigilHairline()
                             availableAssets.forEachIndexed { idx, opt ->
                                 val isChosen = opt.mint.equals(selectedAsset.mint, ignoreCase = true)
                                 Row(
@@ -1640,18 +1631,18 @@ private fun SendReviewStep(
                         value = if (state.solanaCluster == "devnet") "Solana Devnet" else "Solana Mainnet",
                         valueColor = if (state.solanaCluster == "devnet") VigilPalette.Caution else VigilPalette.InkPrimary,
                     )
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     ReviewDetailRow(
                         label = "Asset",
                         value = if (asset.isNativeSol) "Native SOL" else "${asset.name} (SPL token)",
                     )
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     ReviewDetailRow(
                         label = "Network fee",
                         value = "~0.000005 SOL",
                     )
                     if (!asset.isNativeSol) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                        VigilHairline()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1917,30 +1908,29 @@ private fun SendReceiptStep(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ReviewDetailRow(label = "To", value = receipt.recipientLabel)
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     ReviewDetailRow(
                         label = "Address",
                         value = PriceFormatter.shortAddress(receipt.recipientAddress, 6, 6),
                         mono = true,
                     )
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     ReviewDetailRow(
                         label = "Network",
                         value = if (receipt.cluster.equals("devnet", ignoreCase = true)) "Solana Devnet" else "Solana Mainnet",
                     )
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     ReviewDetailRow(label = "Fee", value = receipt.feeSummary)
                     if (receipt.memo.isNotBlank()) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                        VigilHairline()
                         ReviewDetailRow(label = "Note", value = receipt.memo)
                     }
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Solana transaction", receipt.signatureBase58))
+                                VigilClipboard.copy(ctx, "Solana transaction", receipt.signatureBase58, haptic = false)
                                 HapticEngine.pulseConfirm(ctx)
                                 onCopyFeedback("Transaction signature copied")
                             },
@@ -2338,7 +2328,7 @@ private fun SendFirewallCard(
                             fontSize = 11.5.sp,
                             lineHeight = 16.sp,
                         )
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                        VigilHairline()
                         Text(
                             text = "${report.poisonedLookalikeLabel ?: "Trusted wallet"} (saved/recent)",
                             color = VigilPalette.Safe,

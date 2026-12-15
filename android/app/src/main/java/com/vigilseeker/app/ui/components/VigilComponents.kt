@@ -1180,7 +1180,7 @@ fun CoinGeckoFooter(modifier: Modifier = Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+        VigilHairline()
         Spacer(Modifier.height(4.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,

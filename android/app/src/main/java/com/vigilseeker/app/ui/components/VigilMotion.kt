@@ -316,7 +316,7 @@ fun VigilEditorialTabs(
             }
         }
         if (showBottomHairline) {
-            HorizontalDivider(thickness = 0.5.dp, color = VigilPalette.Hairline)
+            VigilHairline()
         }
     }
 }

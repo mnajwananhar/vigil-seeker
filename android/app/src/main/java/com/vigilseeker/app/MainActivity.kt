@@ -2,8 +2,6 @@ package com.vigilseeker.app
 
 import android.Manifest
 import android.app.PendingIntent
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -116,6 +114,7 @@ import com.vigilseeker.app.ui.theme.VigilTheme
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.NotificationHelper
 import com.vigilseeker.app.util.PriceFormatter
+import com.vigilseeker.app.util.VigilClipboard
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
@@ -644,8 +643,7 @@ class MainActivity : FragmentActivity() {
                                         onOpenWalletCleanup = viewModel::openWalletCleanupSheet,
                                         onConnectWallet = { viewModel.connectWallet(this@MainActivity) },
                                         onCopyAddress = { addr ->
-                                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Solana address", addr))
+                                            VigilClipboard.copy(this@MainActivity, "Solana address", addr, haptic = false)
                                             HapticEngine.pulseConfirm(this@MainActivity)
                                             viewModel.showSnackbar("Wallet address copied")
                                         },
@@ -1415,10 +1413,7 @@ class MainActivity : FragmentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !viewModel.uiState.value.isAppLocked) {
-            val clip = runCatching {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-            }.getOrNull()
+            val clip = VigilClipboard.readText(this).ifBlank { null }
             viewModel.checkClipboardText(clip)
         }
     }

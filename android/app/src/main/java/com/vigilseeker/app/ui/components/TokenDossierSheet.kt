@@ -87,6 +87,7 @@ import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.ExitPlanEvaluator
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
+import com.vigilseeker.app.util.VigilClipboard
 import java.util.Locale
 import kotlin.math.abs
 
@@ -221,9 +222,7 @@ fun TokenDossierSheet(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable(enabled = mint.isNotBlank()) {
-                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("Solana Mint", mint))
-                                    HapticEngine.pulseTick(ctx)
+                                    VigilClipboard.copy(ctx, "Solana Mint", mint)
                                     onCopyAddress(mint)
                                 }
                                 .padding(vertical = 2.dp),
@@ -257,17 +256,10 @@ fun TokenDossierSheet(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "Close",
-                        tint = VigilPalette.InkSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                VigilCloseButton(onClick = onDismiss, size = 36.dp)
             }
 
-            HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+            VigilHairline()
 
             when {
                 isLoading && audit == null && pool == null -> {
@@ -775,7 +767,7 @@ fun TokenDossierSheet(
                                     }
                                 }
 
-                                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                                VigilHairline()
 
                                 // Joined 4-window momentum strip
                                 Row(
@@ -963,13 +955,9 @@ fun TokenDossierSheet(
                                     ) {
                                         Column(modifier = Modifier.fillMaxWidth()) {
                                             checks.forEachIndexed { idx, chk ->
-                                                WhoopSecurityCheckRow(chk)
+                                                VigilSecurityCheckRow(chk, style = VigilCheckRowStyle.WHOOP_EXPANDABLE)
                                                 if (idx < checks.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = VigilPalette.Hairline,
-                                                        thickness = 0.5.dp,
-                                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                                    )
+                                                    VigilHairline(modifier = Modifier.padding(horizontal = 14.dp))
                                                 }
                                             }
                                         }
@@ -1070,9 +1058,7 @@ fun TokenDossierSheet(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .clickable {
-                                                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                            cm.setPrimaryClip(ClipData.newPlainText("Holder Address", h.address))
-                                                            HapticEngine.pulseTick(ctx)
+                                                            VigilClipboard.copy(ctx, "Holder Address", h.address)
                                                             onCopyAddress(h.address)
                                                         }
                                                         .padding(horizontal = 14.dp, vertical = 11.dp),
@@ -1154,7 +1140,7 @@ fun TokenDossierSheet(
                                                     }
                                                 }
                                                 if (idx < holders.take(10).lastIndex) {
-                                                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 14.dp))
+                                                    VigilHairline(modifier = Modifier.padding(horizontal = 14.dp))
                                                 }
                                             }
                                         }
@@ -1359,7 +1345,7 @@ fun TokenDossierSheet(
                                                     }
                                                 }
                                                 if (idx < visibleTrades.take(15).lastIndex) {
-                                                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                                                    VigilHairline()
                                                 }
                                             }
                                         }
@@ -1557,61 +1543,25 @@ private fun SafetyInstrumentBay(
 ) {
     val safetyTone = riskToneColor(riskLevel)
     val healthPct = (100 - riskScore).coerceIn(4, 99)
-    var armed by remember(riskLevel, riskScore) { mutableStateOf(false) }
-    LaunchedEffect(riskLevel, riskScore) { armed = true }
-    val ringSweep by animateFloatAsState(
-        targetValue = if (armed) (healthPct / 100f) * 280f else 18f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
-        label = "safety_ring_sweep",
-    )
 
-    Surface(
-        shape = RoundedCornerShape(VigilRadius.lg),
-        color = VigilPalette.SurfaceLow,
+    VigilCard(
         border = if (prominent || riskLevel == RiskLevel.HIGH || riskLevel == RiskLevel.CRITICAL) {
             BorderStroke(1.dp, safetyTone.copy(alpha = 0.35f))
         } else null,
-        modifier = Modifier.fillMaxWidth(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalSpacing = 14.dp,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                // Bespoke CNC Metallic Safety Seal wrapped inside an open WHOOP precision arc
-                Box(
-                    modifier = Modifier.size(84.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val sw = 4.dp.toPx()
-                        val inset = sw / 2f + 1.dp.toPx()
-                        val sz = Size(size.width - inset * 2f, size.height - inset * 2f)
-                        drawArc(
-                            color = VigilPalette.SurfaceHigh,
-                            startAngle = 130f,
-                            sweepAngle = 280f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = sz,
-                            style = Stroke(width = sw, cap = StrokeCap.Round),
-                        )
-                        drawArc(
-                            color = safetyTone,
-                            startAngle = 130f,
-                            sweepAngle = ringSweep,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = sz,
-                            style = Stroke(width = sw, cap = StrokeCap.Round),
-                        )
-                    }
-                    VigilSafetySealImage(riskLevel = riskLevel, size = 60.dp)
-                }
+            VigilSafetySealRing(
+                riskLevel = riskLevel,
+                score0To100 = healthPct,
+                ringSize = 84.dp,
+                sealSize = 60.dp,
+            )
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -1641,7 +1591,7 @@ private fun SafetyInstrumentBay(
                     "HIGH_EXIT_LOSS", "HONEYPOT" -> VigilPalette.Danger
                     else -> VigilPalette.InkMuted
                 }
-                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                VigilHairline()
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1684,82 +1634,6 @@ private fun SafetyInstrumentBay(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun WhoopSecurityCheckRow(check: SecurityCheckItem) {
-    var expanded by remember(check.id) { mutableStateOf(check.status != SecurityCheckStatus.PASS) }
-    val tone = when (check.status) {
-        SecurityCheckStatus.PASS -> VigilPalette.Safe
-        SecurityCheckStatus.WARN -> VigilPalette.Caution
-        SecurityCheckStatus.FAIL -> VigilPalette.Danger
-        SecurityCheckStatus.UNKNOWN -> VigilPalette.InkMuted
-    }
-    val activeBarIndex = when (check.status) {
-        SecurityCheckStatus.FAIL -> 0
-        SecurityCheckStatus.WARN -> 1
-        SecurityCheckStatus.PASS -> 2
-        SecurityCheckStatus.UNKNOWN -> -1
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { expanded = !expanded }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = check.title,
-                color = VigilPalette.InkPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(10.dp))
-            // WHOOP-style 3-segment precision bar (Poor | Caution | Clear)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                for (barIdx in 0..2) {
-                    val lit = barIdx == activeBarIndex
-                    Box(
-                        modifier = Modifier
-                            .width(12.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(if (lit) tone else VigilPalette.SurfaceHigh),
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                Icon(
-                    painter = painterResource(R.drawable.ic_v_chevron_down),
-                    contentDescription = null,
-                    tint = VigilPalette.InkMuted,
-                    modifier = Modifier
-                        .size(14.dp)
-                        .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
-                )
-            }
-        }
-        AnimatedVisibility(visible = expanded) {
-            Text(
-                text = check.detail,
-                color = VigilPalette.InkSecondary,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
     }
 }
 

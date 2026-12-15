@@ -66,6 +66,7 @@ import com.vigilseeker.app.ui.components.NewsSkeletonRow
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilEditorialTabs
+import com.vigilseeker.app.ui.components.VigilSearchBar
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
@@ -233,67 +234,15 @@ fun NewsScreen(
         }
 
         // 2. Borderless Tonal Headline / Ticker Filter Bar
-        Surface(
-            shape = RoundedCornerShape(VigilRadius.sm),
-            color = VigilPalette.SurfaceLow,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-                .height(46.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 14.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_search),
-                    contentDescription = "Filter news",
-                    tint = VigilPalette.InkMuted,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (filterQuery.isEmpty()) {
-                        Text(
-                            text = "Filter headlines, sources, or tickers",
-                            color = VigilPalette.InkMuted,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                        )
-                    }
-                    BasicTextField(
-                        value = filterQuery,
-                        onValueChange = { filterQuery = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = VigilPalette.InkPrimary,
-                            fontSize = 14.sp,
-                        ),
-                        cursorBrush = SolidColor(VigilPalette.Volt),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = { keyboard?.hide() },
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (filterQuery.isNotEmpty()) {
-                    IconButton(onClick = { filterQuery = "" }) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = "Clear filter",
-                            tint = VigilPalette.InkMuted,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
-        }
+        VigilSearchBar(
+            value = filterQuery,
+            onValueChange = { filterQuery = it },
+            placeholder = "Filter headlines, sources, or tickers",
+            onSubmit = { keyboard?.hide() },
+            containerColor = VigilPalette.SurfaceLow,
+            height = 46.dp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
 
         Spacer(Modifier.height(6.dp))
 

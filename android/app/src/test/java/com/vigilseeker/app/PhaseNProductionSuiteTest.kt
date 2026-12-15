@@ -349,6 +349,7 @@ class PhaseNProductionSuiteTest {
             "java/com/vigilseeker/app/ui/components/SetExitPlanSheet.kt",
             "java/com/vigilseeker/app/ui/components/WalletCleanupSheet.kt",
             "java/com/vigilseeker/app/ui/components/WidgetPreviewSheet.kt",
+            "java/com/vigilseeker/app/ui/components/VigilDesignPrimitives.kt",
         )
         val stringLiteralRegex = Regex("\"([^\"\\\\]|\\\\.)*\"")
         phaseNUiFiles.forEach { relPath ->

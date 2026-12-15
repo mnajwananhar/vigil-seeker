@@ -2,7 +2,6 @@ package com.vigilseeker.app.ui.screens
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -106,6 +105,7 @@ import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilSpacing
 import com.vigilseeker.app.util.HapticEngine
+import com.vigilseeker.app.util.VigilClipboard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.concurrent.Executors
@@ -511,8 +511,7 @@ fun ScanPayScreen(
                             .size(40.dp)
                             .clip(CircleShape)
                             .clickable {
-                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                val clip = VigilClipboard.readText(ctx)
                                 if (clip.isNotBlank()) {
                                     HapticEngine.pulseTick(ctx)
                                     manualInput = clip

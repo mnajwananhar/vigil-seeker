@@ -93,6 +93,10 @@ import com.vigilseeker.app.ui.components.CoinGeckoFooter
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilAmbientSurface
+import com.vigilseeker.app.ui.components.VigilCard
+import com.vigilseeker.app.ui.components.VigilEmptyStateCard
+import com.vigilseeker.app.ui.components.VigilHairline
+import com.vigilseeker.app.ui.components.VigilSearchBar
 import com.vigilseeker.app.ui.components.VigilSectionOverline
 import com.vigilseeker.app.ui.components.VigilSubScreenHeader
 import com.vigilseeker.app.ui.components.vigilPressable
@@ -102,6 +106,7 @@ import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaMath
+import com.vigilseeker.app.util.VigilClipboard
 import java.util.Locale
 
 /**
@@ -907,8 +912,7 @@ fun AddressBookScreen(
                                     shape = RoundedCornerShape(9.dp),
                                     color = VigilPalette.SurfaceHigh,
                                     modifier = Modifier.vigilPressable(scaleDown = 0.94f) {
-                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                        val clip = VigilClipboard.readText(ctx)
                                         if (clip.isNotBlank()) {
                                             addressInput = clip
                                             formError = null
@@ -1016,92 +1020,20 @@ fun AddressBookScreen(
             }
 
             if (state.addressBookContacts.size >= 3) {
-                Surface(
-                    shape = RoundedCornerShape(13.dp),
-                    color = VigilPalette.SurfaceLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_search),
-                            contentDescription = null,
-                            tint = VigilPalette.InkMuted,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (query.isEmpty()) {
-                                Text("Search saved contacts", color = VigilPalette.InkMuted, fontSize = 13.5.sp)
-                            }
-                            BasicTextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = VigilPalette.InkPrimary, fontSize = 13.5.sp),
-                                cursorBrush = SolidColor(VigilPalette.Volt),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        if (query.isNotEmpty()) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .clickable { query = "" },
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_close),
-                                    contentDescription = "Clear search",
-                                    tint = VigilPalette.InkMuted,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+                VigilSearchBar(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "Search saved contacts",
+                    containerColor = VigilPalette.SurfaceLow,
+                    height = 46.dp,
+                )
             }
 
             if (filteredContacts.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = VigilPalette.SurfaceLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        VexMascot(
-                            mood = VexMood.CALM,
-                            size = 84.dp,
-                        )
-                        Text(
-                            text = if (state.addressBookContacts.isEmpty()) "No saved contacts yet" else "No matching contacts",
-                            color = VigilPalette.InkPrimary,
-                            fontFamily = VigilFonts.Display,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                        )
-                        Text(
-                            text = "Save frequent Solana wallets or .skr domains to avoid address-poisoning mistakes when sending SOL or SPL tokens.",
-                            color = VigilPalette.InkSecondary,
-                            fontSize = 12.5.sp,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 18.sp,
-                        )
-                    }
-                }
+                VigilEmptyStateCard(
+                    title = if (state.addressBookContacts.isEmpty()) "No saved contacts yet" else "No matching contacts",
+                    body = "Save frequent Solana wallets or .skr domains to avoid address-poisoning mistakes when sending SOL or SPL tokens.",
+                )
             } else {
                 SettingsGroupCard {
                     filteredContacts.forEachIndexed { idx, contact ->
@@ -1616,8 +1548,7 @@ fun NetworkDiagnosticsScreen(
                                         .fillMaxWidth()
                                         .height(44.dp)
                                         .vigilPressable(scaleDown = 0.97f) {
-                                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("Solana address", state.walletAddress))
+                                            VigilClipboard.copy(ctx, "Solana address", state.walletAddress)
                                             runCatching {
                                                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://faucet.solana.com")))
                                             }
@@ -1741,22 +1672,12 @@ private fun SettingsSectionLabel(text: String) {
 private fun SettingsGroupCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = VigilPalette.SurfaceLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
-    }
+    VigilCard(content = content)
 }
 
 @Composable
 private fun SettingsHairline() {
-    HorizontalDivider(
-        color = VigilPalette.Hairline,
-        thickness = 0.5.dp,
-        modifier = Modifier.padding(horizontal = 16.dp),
-    )
+    VigilHairline(modifier = Modifier.padding(horizontal = 16.dp))
 }
 
 @Composable

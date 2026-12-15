@@ -79,6 +79,8 @@ import com.vigilseeker.app.ui.components.CoinGeckoFooter
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
 import com.vigilseeker.app.ui.components.VigilEditorialTabs
+import com.vigilseeker.app.ui.components.VigilHairline
+import com.vigilseeker.app.ui.components.VigilSearchBar
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.components.vigilPressable
 import com.vigilseeker.app.ui.theme.VigilFonts
@@ -846,64 +848,13 @@ fun AlertsScreen(
                 // Slim search bar appears automatically when user tracks 4+ alerts
                 if (state.alerts.size >= 4) {
                     item(key = "alerts_search") {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = VigilPalette.SurfaceLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(start = 13.dp, end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_search),
-                                    contentDescription = null,
-                                    tint = VigilPalette.InkMuted,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(9.dp))
-                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = "Filter ${state.alerts.size} alerts by token",
-                                            color = VigilPalette.InkMuted,
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        singleLine = true,
-                                        textStyle = TextStyle(
-                                            color = VigilPalette.InkPrimary,
-                                            fontFamily = VigilFonts.Body,
-                                            fontSize = 13.sp,
-                                        ),
-                                        cursorBrush = SolidColor(VigilPalette.Volt),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { searchQuery = "" },
-                                        modifier = Modifier.size(34.dp),
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_close),
-                                            contentDescription = "Clear filter",
-                                            tint = VigilPalette.InkMuted,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        VigilSearchBar(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = "Filter ${state.alerts.size} alerts by token",
+                            containerColor = VigilPalette.SurfaceLow,
+                            height = 42.dp,
+                        )
                     }
                 }
 
@@ -951,7 +902,7 @@ fun AlertsScreen(
                                 }
                             }
                         }
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                        VigilHairline()
                     }
                 }
 
@@ -1125,7 +1076,7 @@ fun AlertsScreen(
                                         )
                                     }
                                 }
-                                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                                VigilHairline()
 
                                 groupAlerts.forEachIndexed { idx, alert ->
                                     SwipeableAlertLedgerRow(

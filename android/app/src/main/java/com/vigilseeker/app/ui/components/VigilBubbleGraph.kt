@@ -1,7 +1,5 @@
 package com.vigilseeker.app.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
@@ -96,6 +94,7 @@ import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.BubbleGraphLayoutEngine
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
+import com.vigilseeker.app.util.VigilClipboard
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -2229,13 +2228,11 @@ internal fun SelectedFlowNodeCard(
                         softWrap = false,
                     )
                     if (onDismiss != null) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
+                        VigilCloseButton(
+                            onClick = onDismiss,
+                            size = 28.dp,
+                            iconSize = 13.dp,
                             contentDescription = "Close inspector",
-                            tint = VigilPalette.InkMuted,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable(onClick = onDismiss),
                         )
                     }
                 }
@@ -2324,7 +2321,7 @@ internal fun SelectedFlowNodeCard(
             }
 
             if (node.hop > 0 && node.entityType != BubbleEntityType.DEX) {
-                HorizontalDivider(color = VigilPalette.Hairline)
+                VigilHairline()
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2560,13 +2557,11 @@ internal fun SelectedClusterNodeCard(
                         softWrap = false,
                     )
                     if (onDismiss != null) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
+                        VigilCloseButton(
+                            onClick = onDismiss,
+                            size = 28.dp,
+                            iconSize = 13.dp,
                             contentDescription = "Close inspector",
-                            tint = VigilPalette.InkMuted,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable(onClick = onDismiss),
                         )
                     }
                 }
@@ -2661,7 +2656,7 @@ internal fun SelectedClusterNodeCard(
             }
 
             if (!node.excludedFromRisk || node.entityType == BubbleEntityType.CEX) {
-                HorizontalDivider(color = VigilPalette.Hairline)
+                VigilHairline()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2955,9 +2950,7 @@ private fun compactBubbleLabel(raw: String, radiusPx: Float): String {
 }
 
 internal fun copyToClipboard(ctx: Context, value: String) {
-    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("Solana address", value))
-    HapticEngine.pulseTick(ctx)
+    VigilClipboard.copy(ctx, "Solana address", value)
 }
 
 internal fun openSolscanAddress(ctx: Context, address: String, network: String) {

@@ -1,7 +1,5 @@
 package com.vigilseeker.app.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -65,6 +63,7 @@ import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.ui.theme.VigilSpacing
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
+import com.vigilseeker.app.util.VigilClipboard
 import java.util.Locale
 
 /**
@@ -1402,6 +1401,5 @@ private fun CleanupErrorCard(
 }
 
 private fun copyToClipboard(ctx: Context, label: String, value: String) {
-    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText(label, value))
+    VigilClipboard.copy(ctx, label, value, haptic = false)
 }

@@ -91,6 +91,7 @@ import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.QrCodeGenerator
+import com.vigilseeker.app.util.VigilClipboard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -419,44 +420,17 @@ fun VigilReceiveSheet(
                 ) {
 
             if (walletAddr == null) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 44.dp, bottom = 24.dp, start = 16.dp, end = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    VexMascot(mood = VexMood.CALM, size = 108.dp)
-                    Text(
-                        text = "Connect wallet to receive",
-                        color = VigilPalette.InkPrimary,
-                        fontFamily = VigilFonts.Display,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = "Generate your Solana Pay QR code, payment link, and NFC tap request.",
-                        color = VigilPalette.InkSecondary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onOpenWallet()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VigilPalette.Volt,
-                            contentColor = VigilPalette.OnVolt,
-                        ),
-                        modifier = Modifier.height(48.dp),
-                    ) {
-                        Text("Connect wallet", fontWeight = FontWeight.Bold)
-                    }
-                }
+                VigilEmptyStateCard(
+                    title = "Connect wallet to receive",
+                    body = "Generate your Solana Pay QR code, payment link, and NFC tap request.",
+                    mascotSize = 104.dp,
+                    primaryActionLabel = "Connect wallet",
+                    onPrimaryAction = {
+                        onDismiss()
+                        onOpenWallet()
+                    },
+                    modifier = Modifier.padding(top = 24.dp),
+                )
             } else {
                 val shouldRenderQr = !editingRequestAmount && state.lastReceivedPaymentNotice == null
                 val qrBitmap by produceState<Bitmap?>(
@@ -727,9 +701,13 @@ fun VigilReceiveSheet(
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .vigilPressable(scaleDown = 0.97f, haptic = false) {
-                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     val hasAmountLink = standardTokenAmt > 0.0 && standardShareLink != null
-                                    cm?.setPrimaryClip(ClipData.newPlainText("VIGIL payment link", if (hasAmountLink) standardShareLink else walletAddr))
+                                    VigilClipboard.copy(
+                                        ctx,
+                                        "VIGIL payment link",
+                                        if (hasAmountLink) standardShareLink else walletAddr,
+                                        haptic = false,
+                                    )
                                     HapticEngine.pulseConfirm(ctx)
                                     onCopyFeedback(
                                         if (hasAmountLink) "Copied clickable payment link" else "Wallet address copied",
@@ -944,19 +922,18 @@ private fun ReceivePaymentReceiptView(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ReceiveLedgerRow(label = "From", value = notice.senderLabel)
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     ReceiveLedgerRow(label = "Network", value = formattedCluster)
                     if (!notice.memo.isNullOrBlank()) {
-                        HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                        VigilHairline()
                         ReceiveLedgerRow(label = "Note", value = notice.memo)
                     }
-                    HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                    VigilHairline()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Solana transaction", notice.signatureBase58))
+                                VigilClipboard.copy(ctx, "Solana transaction", notice.signatureBase58, haptic = false)
                                 HapticEngine.pulseConfirm(ctx)
                                 onCopyFeedback("Transaction signature copied")
                             },

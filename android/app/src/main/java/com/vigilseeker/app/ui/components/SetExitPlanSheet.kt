@@ -539,7 +539,7 @@ fun SetExitPlanSheet(
                                 }
                             }
                             if (editTarget == null && walletSplChoices.size > 1) {
-                                HorizontalDivider(color = VigilPalette.Hairline, thickness = 0.5.dp)
+                                VigilHairline()
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.End,

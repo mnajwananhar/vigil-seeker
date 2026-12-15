@@ -105,7 +105,15 @@ import com.vigilseeker.app.data.VigilApiClient
 import com.vigilseeker.app.data.WalletXrayResult
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
+import com.vigilseeker.app.ui.components.VigilCheckRowStyle
+import com.vigilseeker.app.ui.components.VigilCloseButton
+import com.vigilseeker.app.ui.components.VigilDangerButton
+import com.vigilseeker.app.ui.components.VigilPrimaryButton
 import com.vigilseeker.app.ui.components.VigilSafetySealImage
+import com.vigilseeker.app.ui.components.VigilSearchBar
+import com.vigilseeker.app.ui.components.VigilSecondaryButton
+import com.vigilseeker.app.ui.components.VigilSecurityCheckRow
+import com.vigilseeker.app.ui.components.VigilSheetHandle
 import com.vigilseeker.app.ui.components.VigilTokenAvatar
 import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
@@ -115,6 +123,7 @@ import com.vigilseeker.app.util.NotificationHelper
 import com.vigilseeker.app.util.ParsedSolanaTarget
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaInputParser
+import com.vigilseeker.app.util.VigilClipboard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -375,15 +384,7 @@ class QuickAuditActivity : ComponentActivity() {
 
     private fun tryAutoReadClipboard(): Boolean {
         if (activeRawTextState.value.isNotBlank() || activeSharedImageUriState.value != null) return true
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-        val rawClip = runCatching {
-            cm.primaryClip
-                ?.takeIf { it.itemCount > 0 }
-                ?.getItemAt(0)
-                ?.coerceToText(this)
-                ?.toString()
-        }.getOrNull().orEmpty()
-        val clipText = AssistScreenScanner.sanitizeInvisibleChars(rawClip).trim()
+        val clipText = VigilClipboard.readText(this)
         if (clipText.isEmpty()) return false
 
         // Extract prioritized CAs / .skr / dApp links from messy WA/Telegram/X chat copies
@@ -777,13 +778,9 @@ private fun QuickAuditOverlayScreen(
                         .navigationBarsPadding()
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(36.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(if (showGlow) VigilPalette.Volt.copy(alpha = 0.75f) else VigilPalette.BorderSubtle),
+                    VigilSheetHandle(
+                        accent = showGlow,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
                     )
                     Spacer(Modifier.height(10.dp))
 
@@ -928,74 +925,25 @@ private fun QuickAuditOverlayScreen(
                                 lineHeight = 18.sp,
                             )
                             Spacer(Modifier.height(12.dp))
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = VigilPalette.SurfaceLow,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(start = 14.dp, end = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                        if (manualInput.isEmpty()) {
-                                            Text(
-                                                text = "Paste Solana CA, link, or .skr",
-                                                color = VigilPalette.InkMuted,
-                                                fontSize = 14.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        BasicTextField(
-                                            value = manualInput,
-                                            onValueChange = { manualInput = it },
-                                            singleLine = true,
-                                            textStyle = TextStyle(
-                                                color = VigilPalette.InkPrimary,
-                                                fontFamily = VigilFonts.Body,
-                                                fontSize = 14.sp,
-                                            ),
-                                            cursorBrush = SolidColor(VigilPalette.Volt),
-                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                            keyboardActions = KeyboardActions(
-                                                onSearch = {
-                                                    if (manualInput.isNotBlank()) onManualSubmit(manualInput)
-                                                },
-                                            ),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
-                                            if (clip.isNotBlank()) {
-                                                manualInput = clip
-                                                onManualSubmit(clip)
-                                            }
-                                        },
-                                        modifier = Modifier.size(38.dp),
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_v_paste),
-                                            contentDescription = "Paste",
-                                            tint = VigilPalette.Volt,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
+                            VigilSearchBar(
+                                value = manualInput,
+                                onValueChange = { manualInput = it },
+                                placeholder = "Paste Solana CA, link, or .skr",
+                                showSearchIcon = false,
+                                showPasteButton = true,
+                                onPasteSubmit = { clip -> onManualSubmit(clip) },
+                                onSubmit = { if (manualInput.isNotBlank()) onManualSubmit(manualInput) },
+                                containerColor = VigilPalette.SurfaceLow,
+                                height = 48.dp,
+                            )
                             Spacer(Modifier.height(12.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Button(
+                                VigilPrimaryButton(
+                                    text = if (manualInput.isNotBlank()) "Audit token" else "Scan screen",
+                                    leadingIconRes = if (manualInput.isBlank()) R.drawable.ic_action_scan else null,
                                     onClick = {
                                         if (manualInput.isNotBlank()) {
                                             onManualSubmit(manualInput)
@@ -1003,40 +951,13 @@ private fun QuickAuditOverlayScreen(
                                             onRescanScreen()
                                         }
                                     },
-                                    modifier = Modifier
-                                        .weight(1.25f)
-                                        .height(48.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = VigilPalette.Volt,
-                                        contentColor = VigilPalette.OnVolt,
-                                    ),
-                                ) {
-                                    if (manualInput.isBlank()) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_action_scan),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(17.dp),
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                    }
-                                    Text(
-                                        text = if (manualInput.isNotBlank()) "Audit token" else "Scan screen",
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                                Surface(
+                                    modifier = Modifier.weight(1.25f),
+                                )
+                                VigilSecondaryButton(
+                                    text = "Scan QR",
                                     onClick = onOpenScanner,
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = VigilPalette.SurfaceMid,
-                                    modifier = Modifier
-                                        .weight(0.75f)
-                                        .height(48.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text("Scan QR", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
+                                    modifier = Modifier.weight(0.75f),
+                                )
                             }
                             if (isAssistMode && !VigilVoiceInteractionService.isServiceReady()) {
                                 Spacer(Modifier.height(10.dp))
@@ -1136,26 +1057,7 @@ private fun OverlayHeaderRow(
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Surface(
-                onClick = onDismiss,
-                shape = CircleShape,
-                color = VigilPalette.SurfaceMid,
-                modifier = Modifier.size(34.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "Close",
-                        tint = VigilPalette.InkSecondary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
-        }
+        VigilCloseButton(onClick = onDismiss, size = 34.dp)
     }
 }
 
@@ -1248,21 +1150,7 @@ private fun OverlayAuditContent(
                 size = 42.dp,
             )
             Spacer(Modifier.width(6.dp))
-            Surface(
-                onClick = onDismiss,
-                shape = CircleShape,
-                color = VigilPalette.SurfaceMid,
-                modifier = Modifier.size(34.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "Close overlay",
-                        tint = VigilPalette.InkSecondary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
+            VigilCloseButton(onClick = onDismiss, size = 34.dp, contentDescription = "Close overlay")
         }
 
         Spacer(Modifier.height(12.dp))
@@ -1385,7 +1273,7 @@ private fun OverlayAuditContent(
                 audit.securityChecks.take(4)
             }
             checksToDisplay.forEach { chk ->
-                OverlayDiffCheckRow(chk)
+                VigilSecurityCheckRow(chk, style = VigilCheckRowStyle.DIFF_TINTED)
             }
         }
 
@@ -1397,80 +1285,29 @@ private fun OverlayAuditContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (isHoneypot) {
-                Button(
+                VigilDangerButton(
+                    text = "Block & close",
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .weight(1.25f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f)),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.DangerSurface,
-                        contentColor = VigilPalette.Danger,
-                    ),
-                ) {
-                    Text("Block & close", fontWeight = FontWeight.Bold)
-                }
-                Surface(
+                    modifier = Modifier.weight(1.25f),
+                )
+                VigilSecondaryButton(
+                    text = "Open details",
                     onClick = onOpenFull,
-                    shape = RoundedCornerShape(14.dp),
-                    color = VigilPalette.SurfaceMid,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("Open details", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                    modifier = Modifier.weight(1f),
+                )
             } else {
-                Button(
+                VigilPrimaryButton(
+                    text = "Buy ${audit.symbol}",
+                    leadingIconRes = R.drawable.ic_swap,
                     onClick = onQuickSwap,
-                    modifier = Modifier
-                        .weight(1.25f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.Volt,
-                        contentColor = VigilPalette.OnVolt,
-                    ),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_swap),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Buy ${audit.symbol}",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 13.5.sp,
-                    )
-                }
-                Surface(
+                    modifier = Modifier.weight(1.25f),
+                )
+                VigilSecondaryButton(
+                    text = "Open",
+                    leadingIconRes = R.drawable.ic_v_external,
                     onClick = onOpenFull,
-                    shape = RoundedCornerShape(14.dp),
-                    color = VigilPalette.SurfaceMid,
-                    modifier = Modifier
-                        .weight(0.75f)
-                        .height(48.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_v_external),
-                            contentDescription = null,
-                            tint = VigilPalette.InkPrimary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text("Open", color = VigilPalette.InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                }
+                    modifier = Modifier.weight(0.75f),
+                )
                 Surface(
                     onClick = onOpenAlerts,
                     modifier = Modifier.size(48.dp),
@@ -1568,21 +1405,7 @@ private fun OverlayLinkFirewallContent(
                 )
             }
             Spacer(Modifier.width(6.dp))
-            Surface(
-                onClick = onDismiss,
-                shape = CircleShape,
-                color = VigilPalette.SurfaceMid,
-                modifier = Modifier.size(34.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "Close overlay",
-                        tint = VigilPalette.InkSecondary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
+            VigilCloseButton(onClick = onDismiss, size = 34.dp, contentDescription = "Close overlay")
         }
 
         Spacer(Modifier.height(10.dp))
@@ -1600,7 +1423,7 @@ private fun OverlayLinkFirewallContent(
                 lineHeight = 17.sp,
             )
             report.checks.take(3).forEach { chk ->
-                OverlayDiffCheckRow(chk)
+                VigilSecurityCheckRow(chk, style = VigilCheckRowStyle.DIFF_TINTED)
             }
         }
 
@@ -1611,108 +1434,29 @@ private fun OverlayLinkFirewallContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (isDangerous) {
-                Button(
+                VigilDangerButton(
+                    text = "Block & close",
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .weight(1.25f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, VigilPalette.Danger.copy(alpha = 0.52f)),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.DangerSurface,
-                        contentColor = VigilPalette.Danger,
-                    ),
-                ) {
-                    Text("Block & close", fontWeight = FontWeight.Bold)
-                }
-                Surface(
+                    modifier = Modifier.weight(1.25f),
+                )
+                VigilSecondaryButton(
+                    text = "Full report",
                     onClick = onOpenInVigil,
-                    shape = RoundedCornerShape(14.dp),
-                    color = VigilPalette.SurfaceMid,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("Full report", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                    modifier = Modifier.weight(1f),
+                )
             } else {
-                Button(
+                VigilPrimaryButton(
+                    text = "Continue to site",
                     onClick = {
                         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(report.targetUrl))) }
                         onDismiss()
                     },
-                    modifier = Modifier
-                        .weight(1.15f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = VigilPalette.Volt,
-                        contentColor = VigilPalette.OnVolt,
-                    ),
-                ) {
-                    Text("Continue to site", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-                Surface(
-                    onClick = onOpenInVigil,
-                    shape = RoundedCornerShape(14.dp),
-                    color = VigilPalette.SurfaceMid,
-                    modifier = Modifier
-                        .weight(0.95f)
-                        .height(48.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("Full report", color = VigilPalette.InkPrimary, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OverlayDiffCheckRow(check: SecurityCheckItem) {
-    val (bg, tint, iconRes) = when (check.status) {
-        SecurityCheckStatus.PASS -> Triple(VigilPalette.SafeDiffTint, VigilPalette.Safe, R.drawable.ic_check_circle)
-        SecurityCheckStatus.WARN -> Triple(VigilPalette.CautionDiffTint, VigilPalette.Caution, R.drawable.ic_risk_warning)
-        SecurityCheckStatus.FAIL -> Triple(VigilPalette.DangerDiffTint, VigilPalette.Danger, R.drawable.ic_risk_warning)
-        SecurityCheckStatus.UNKNOWN -> Triple(VigilPalette.SurfaceLow, VigilPalette.InkMuted, R.drawable.ic_risk_warning)
-    }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = bg,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(9.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = check.title,
-                    color = VigilPalette.InkPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1.15f),
                 )
-                Text(
-                    text = check.detail,
-                    color = VigilPalette.InkSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 2,
-                    lineHeight = 15.sp,
-                    overflow = TextOverflow.Ellipsis,
+                VigilSecondaryButton(
+                    text = "Full report",
+                    onClick = onOpenInVigil,
+                    modifier = Modifier.weight(0.95f),
                 )
             }
         }

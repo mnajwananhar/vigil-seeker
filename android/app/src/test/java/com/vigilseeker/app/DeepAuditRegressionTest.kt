@@ -551,18 +551,28 @@ class DeepAuditRegressionTest {
         assertTrue(assistSrc.contains("warmUpMlKitModelsAsync"))
         assertTrue(assistSrc.contains("bgExecutor"))
 
-        // 6. Wallet Portfolio Health gauge matches Token Safety Seal 1:1 (bespoke mascot seal, zero numeric score)
+        // 6. Wallet Portfolio Health gauge and Token Safety Seal share 1 modular VigilSafetySealRing (zero numeric score)
         val componentsSrc = File(appMainDir(), "java/com/vigilseeker/app/ui/components/VigilV6Components.kt").readText()
+        val primitivesSrc = File(appMainDir(), "java/com/vigilseeker/app/ui/components/VigilDesignPrimitives.kt").readText()
+        val tokenDossierSrc = File(appMainDir(), "java/com/vigilseeker/app/ui/components/TokenDossierSheet.kt").readText()
         val gaugeStart = componentsSrc.indexOf("fun VigilPortfolioHealthGauge")
         assertTrue("Expected VigilPortfolioHealthGauge in VigilV6Components.kt", gaugeStart >= 0)
-        val gaugeSection = componentsSrc.substring(gaugeStart, (gaugeStart + 3200).coerceAtMost(componentsSrc.length))
+        val gaugeSection = componentsSrc.substring(gaugeStart, (gaugeStart + 2400).coerceAtMost(componentsSrc.length))
         assertTrue(
-            "Wallet health gauge must render bespoke VigilSafetySealImage matching Token screen",
-            gaugeSection.contains("VigilSafetySealImage(riskLevel = riskLevel, size = 60.dp)"),
+            "Wallet health gauge must delegate to modular VigilSafetySealRing",
+            gaugeSection.contains("VigilSafetySealRing("),
         )
         assertFalse(
             "Wallet health gauge must not render raw numeric score inside ring",
             gaugeSection.contains("text = \"\$clamped\""),
+        )
+        assertTrue(
+            "Token dossier must share modular VigilSafetySealRing",
+            tokenDossierSrc.contains("VigilSafetySealRing("),
+        )
+        assertTrue(
+            "VigilSafetySealRing must render bespoke VigilSafetySealImage",
+            primitivesSrc.contains("VigilSafetySealImage(riskLevel = riskLevel, size = sealSize)"),
         )
 
         // 7. Single modular NotificationHelper builder using unified brand logo color (#FF6A2B)
@@ -575,5 +585,29 @@ class DeepAuditRegressionTest {
         assertTrue(notifSrc.contains("BRAND_VERMILION = 0xFFFF6A2B.toInt()"))
         assertFalse("NotificationHelper must not tint app badge green", notifSrc.contains("0xFF1FC98E"))
         assertFalse("NotificationHelper must not tint app badge red", notifSrc.contains("0xFFFF4D5E"))
+
+        // 8. Modular UI primitives & single-source-of-truth clipboard contract
+        val linkSrc = File(appMainDir(), "java/com/vigilseeker/app/ui/screens/LinkInspectionScreen.kt").readText()
+        val quickAuditSrc = File(appMainDir(), "java/com/vigilseeker/app/QuickAuditActivity.kt").readText()
+        assertTrue("TokenDossierSheet must use VigilSecurityCheckRow", tokenDossierSrc.contains("VigilSecurityCheckRow("))
+        assertTrue("LinkInspectionScreen must use VigilSecurityCheckRow", linkSrc.contains("VigilSecurityCheckRow("))
+        assertTrue("QuickAuditActivity must use VigilSecurityCheckRow", quickAuditSrc.contains("VigilSecurityCheckRow("))
+
+        val javaRoot = File(appMainDir(), "java/com/vigilseeker/app")
+        val allKt = javaRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        val rawClipboardFiles = allKt
+            .filter { it.name != "VigilClipboard.kt" && it.readText().contains("CLIPBOARD_SERVICE") }
+            .map { it.name }
+        assertTrue(
+            "All clipboard access must go through modular VigilClipboard; found raw CLIPBOARD_SERVICE in $rawClipboardFiles",
+            rawClipboardFiles.isEmpty(),
+        )
+        val searchBarUsers = allKt
+            .filter { it.name != "VigilDesignPrimitives.kt" && it.readText().contains("VigilSearchBar(") }
+            .map { it.name }
+        assertTrue(
+            "Expected modular VigilSearchBar reused across >= 8 screens, found ${searchBarUsers.size}: $searchBarUsers",
+            searchBarUsers.size >= 8,
+        )
     }
 }

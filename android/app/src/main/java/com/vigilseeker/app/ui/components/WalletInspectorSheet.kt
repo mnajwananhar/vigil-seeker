@@ -1,8 +1,5 @@
 package com.vigilseeker.app.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -64,6 +61,7 @@ import com.vigilseeker.app.ui.theme.VigilFonts
 import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
+import com.vigilseeker.app.util.VigilClipboard
 
 private enum class InspectorSectionTab {
     TOKENS,
@@ -141,24 +139,11 @@ fun WalletInspectorSheet(
                         fontWeight = FontWeight.Bold,
                         fontSize = 24.sp,
                     )
-                    Surface(
-                        onClick = {
-                            HapticEngine.pulseTick(ctx)
-                            onDismiss()
-                        },
-                        shape = CircleShape,
-                        color = VigilPalette.SurfaceMid,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = "Close",
-                                tint = VigilPalette.InkSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
+                    VigilCloseButton(
+                        onClick = onDismiss,
+                        size = 40.dp,
+                        iconSize = 16.dp,
+                    )
                 }
             }
 
@@ -223,8 +208,7 @@ fun WalletInspectorSheet(
                                     .size(38.dp)
                                     .clip(CircleShape)
                                     .clickable {
-                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                        val clip = VigilClipboard.readText(ctx)
                                         if (clip.isNotBlank()) {
                                             HapticEngine.pulseTick(ctx)
                                             onAddressChange(clip)
@@ -292,64 +276,24 @@ fun WalletInspectorSheet(
                     }
 
                     xray == null -> {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = VigilPalette.SurfaceLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 28.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                VexMascot(
-                                    mood = VexMood.SCAN,
-                                    size = 96.dp,
-                                )
-                                Text(
-                                    text = "Audit any Solana wallet",
-                                    color = VigilPalette.InkPrimary,
-                                    fontFamily = VigilFonts.Display,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Text(
-                                    text = "Inspect token risk exposure, 24h portfolio change, spam dust, and full on-chain history before you trade or send SOL.",
-                                    color = VigilPalette.InkSecondary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Surface(
-                                    onClick = {
-                                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
-                                        HapticEngine.pulseTick(ctx)
-                                        keyboard?.hide()
-                                        if (clip.isNotBlank()) {
-                                            onAddressChange(clip)
-                                            onRunCheck(clip)
-                                        } else {
-                                            onCopyFeedback("Copy a Solana address or .skr domain first")
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = VigilPalette.SurfaceMid,
-                                ) {
-                                    Text(
-                                        text = "Paste address to scan",
-                                        color = VigilPalette.Volt,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    )
+                        VigilEmptyStateCard(
+                            title = "Audit any Solana wallet",
+                            body = "Inspect token risk exposure, 24h portfolio change, spam dust, and full on-chain history before you trade or send SOL.",
+                            mood = VexMood.SCAN,
+                            mascotSize = 96.dp,
+                            linkActionLabel = "Paste address to scan",
+                            onLinkAction = {
+                                val clip = VigilClipboard.readText(ctx)
+                                HapticEngine.pulseTick(ctx)
+                                keyboard?.hide()
+                                if (clip.isNotBlank()) {
+                                    onAddressChange(clip)
+                                    onRunCheck(clip)
+                                } else {
+                                    onCopyFeedback("Copy a Solana address or .skr domain first")
                                 }
-                            }
-                        }
+                            },
+                        )
                     }
 
                     else -> {
@@ -372,8 +316,7 @@ fun WalletInspectorSheet(
                                             .weight(1f)
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable {
-                                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                cm.setPrimaryClip(ClipData.newPlainText("Solana address", xray.address))
+                                                VigilClipboard.copy(ctx, "Solana address", xray.address, haptic = false)
                                                 HapticEngine.pulseConfirm(ctx)
                                                 onCopyFeedback("Wallet address copied")
                                             }
@@ -596,9 +539,7 @@ fun WalletInspectorSheet(
             currency = state.displayCurrency,
             usdToFiatRate = state.usdToDisplayRate,
             onCopy = { label, value ->
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText(label, value))
-                HapticEngine.pulseTick(ctx)
+                VigilClipboard.copy(ctx, label, value)
                 onCopyFeedback("$label copied")
             },
             onOpenExplorer = { url ->

@@ -1,7 +1,5 @@
 package com.vigilseeker.app.ui.components
 
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +62,7 @@ import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
 import com.vigilseeker.app.util.SolanaMath
+import com.vigilseeker.app.util.VigilClipboard
 
 /**
  * Full-screen Warm Matte Carbon page for adding or editing an external Watched Solana Wallet:
@@ -193,8 +192,7 @@ fun AddWatchedWalletSheet(
                         if (!isEditing) {
                             Surface(
                                 onClick = {
-                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                    val clip = VigilClipboard.readText(ctx)
                                     if (clip.isNotEmpty()) {
                                         HapticEngine.pulseTick(ctx)
                                         onClearError()

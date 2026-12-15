@@ -1,7 +1,5 @@
 package com.vigilseeker.app.ui.screens
 
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -91,6 +89,7 @@ import com.vigilseeker.app.data.TrendingDuration
 import com.vigilseeker.app.ui.components.CoinGeckoFooter
 import com.vigilseeker.app.ui.components.VexMascot
 import com.vigilseeker.app.ui.components.VexMood
+import com.vigilseeker.app.ui.components.VigilCloseButton
 import com.vigilseeker.app.ui.components.VigilEditorialTabs
 import com.vigilseeker.app.ui.components.VigilLivePriceText
 import com.vigilseeker.app.ui.components.VigilSkeletonBox
@@ -101,6 +100,7 @@ import com.vigilseeker.app.ui.theme.VigilPalette
 import com.vigilseeker.app.ui.theme.VigilRadius
 import com.vigilseeker.app.util.HapticEngine
 import com.vigilseeker.app.util.PriceFormatter
+import com.vigilseeker.app.util.VigilClipboard
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
@@ -372,8 +372,7 @@ fun PulseScreen(
                 } else {
                     IconButton(
                         onClick = {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                            val clip = VigilClipboard.readText(ctx)
                             if (clip.isNotBlank()) {
                                 onSearchChange(clip)
                                 onSearchSubmit(clip)
@@ -454,14 +453,14 @@ fun PulseScreen(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
-                    IconButton(onClick = onDismissClipboard, modifier = Modifier.size(30.dp)) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = "Dismiss",
-                            tint = VigilPalette.InkMuted,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
+                    VigilCloseButton(
+                        onClick = onDismissClipboard,
+                        size = 30.dp,
+                        iconSize = 13.dp,
+                        containerColor = VigilPalette.SurfaceLow,
+                        iconTint = VigilPalette.InkMuted,
+                        contentDescription = "Dismiss",
+                    )
                 }
             }
         }
