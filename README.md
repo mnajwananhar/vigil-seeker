@@ -113,10 +113,11 @@ adb install -r release/vigil-seeker-v1.0.0.apk
 ```
 
 Quick test flow (safe on Devnet, no real funds needed):
-1. **Screen Scan:** Open **Settings -> Quick Scan, Widget & Alerts**, set VIGIL as Digital Assistant (enable screen context & screenshot) or tap **Add tile**. Open X or Chrome on any Solana CA or URL, hold Power 2s (or tap **VIGIL Scan** in Quick Settings), and inspect the floating audit.
-2. **Markets & Bubble Forensics:** On **Markets**, browse **Trending** and **Stocks**. Open any token, check **Exit simulation**, switch to **Holders**, open **Full screen**, and toggle **Connected only**.
-3. **Wallet Watch:** Open **Alerts -> Wallet Watch**, inspect a whale wallet, open **Flow Map**, and tap **Trace deeper**.
-4. **Real Connect & Sign on Devnet:** Go to **Settings -> Network -> Solana Devnet**, then open **Wallet -> Connect wallet**. Test **Receive** (`$5` dynamic QR / NFC), **Send** (verify Send Guard `6+6` review and sign a Devnet transfer), **Hide balances**, **Swap**, and **Earn**.
+1. **Screen Scan:** Open **Settings -> Quick Scan, Widget & Alerts**, set VIGIL as Digital Assistant (enable screen context & screenshot) or tap **Add tile**. Open X, Telegram, WhatsApp, or Chrome on any Solana CA, QR code, or URL and hold Power 2s to freeze and audit the screen (or copy any CA/link and tap **VIGIL Scan** in Quick Settings).
+2. **Markets & Bubble Forensics:** On **Markets**, browse **Trending**, **Stocks**, and **Watchlist**. Open any token to inspect the OHLCV chart and **Exit simulation**, switch to **Holders**, open **Full screen**, and toggle **Connected only**.
+3. **Wallet Watch & Alerts:** Open **Alerts -> Wallet Watch**, inspect a whale wallet, open **Flow Map**, and tap **Trace deeper** up to Layer 3. Switch to **Price Alerts** or **Exit Plans** to view live guards.
+4. **Real Connect & Sign on Devnet:** Go to **Settings -> Network -> Solana Devnet**, then open **Wallet -> Connect wallet** (Solflare, Phantom, or Seed Vault). Test **Receive** (`$5` dynamic QR / NFC), **Send** (verify Send Guard `6+6` review and sign a Devnet transfer), **Hide balances**, **Swap**, **Batch Sell**, **Earn**, and **Manage token accounts**.
+5. **Home Screen Widget & Security:** Open **Settings -> Quick Scan, Widget & Alerts -> Home screen widget**, choose **Watched tokens** (or **Wallet portfolio**), and tap **Pin to home screen**. Open **Settings -> Security & Privacy** to test the **6-digit PIN** lock and **Link & Blink Firewall**.
 
 ### Option B: Build from Source
 
