@@ -16,7 +16,7 @@ VIGIL fixes that at the Android OS level.
 ### 1. Scan Any Screen (OS-Level Android Overlay)
 Turn on Screen Radar once inside **Settings -> Quick Scan, Widget & Alerts**. After that, VIGIL works over X, Telegram, WhatsApp, Chrome, or Gallery without copying text or switching apps.
 - **Hold Power 2s (Android Digital Assistant):** Freezes the current screen, reads QR codes, Solana contract addresses (including wrapped multi-line CAs), `.skr` names, and URLs via `AssistStructure` and ML Kit OCR/Barcode, runs a live 0.1 SOL round-trip exit test on Jupiter plus CoinGecko fair-price checks, and floats the audit right over the app.
-- **Quick Settings Tile (`VIGIL Scan`):** Swipe down the Android control panel and tap the VIGIL tile to scan the screen on any Android phone.
+- **Quick Settings Tile (`VIGIL Scan`):** Swipe down the Android control panel and tap the VIGIL tile to collapse the shade, run the scan sweep, and automatically audit copied CAs, links, or `.skr` names right over any app.
 
 | Screen Scan & Widget Setup | Floating Audit over X (`Hold Power 2s`) | Phishing Blocked over X (`Quick Tile`) |
 | :---: | :---: | :---: |
@@ -57,21 +57,29 @@ Outside the three core pillars, VIGIL covers the rest of your daily mobile workf
 | :---: | :---: | :---: |
 | ![Solana News](docs/screenshots/10_solana_news.png) | ![Markets Trending](docs/screenshots/11_markets_trending.png) | ![Tokenized Stocks](docs/screenshots/12_tokenized_stocks.png) |
 
-| Connected Wallet | Hide Balances Privacy Mode | Jupiter Swap |
+| Markets Watchlist | Scan QR & CA / Blink | Connected Wallet |
 | :---: | :---: | :---: |
-| ![Wallet Home](docs/screenshots/13_wallet_home.png) | ![Hide Balances](docs/screenshots/22_wallet_hide_balances.png) | ![Jupiter Swap](docs/screenshots/14_swap_jupiter.png) |
+| ![Markets Watchlist](docs/screenshots/28_markets_watchlist.png) | ![Scan QR Tab](docs/screenshots/31_scan_qr_tab.png) | ![Wallet Home](docs/screenshots/13_wallet_home.png) |
 
-| Multi-Token Batch Sell | SOL Liquid Staking | Price & Liquidity Alerts |
+| Hide Balances Privacy Mode | Jupiter Swap | Multi-Token Batch Sell |
 | :---: | :---: | :---: |
-| ![Batch Sell](docs/screenshots/21_batch_sell.png) | ![SOL Earn](docs/screenshots/15_sol_earn.png) | ![Price Alerts](docs/screenshots/20_alerts_exit_plans.png) |
+| ![Hide Balances](docs/screenshots/22_wallet_hide_balances.png) | ![Jupiter Swap](docs/screenshots/14_swap_jupiter.png) | ![Batch Sell](docs/screenshots/21_batch_sell.png) |
+
+| SOL Liquid Staking | Manage Token Accounts | Price & Liquidity Alerts |
+| :---: | :---: | :---: |
+| ![SOL Earn](docs/screenshots/15_sol_earn.png) | ![Token Accounts](docs/screenshots/29_token_accounts.png) | ![Price Alerts](docs/screenshots/20_alerts_exit_plans.png) |
 
 | Jupiter Trigger Exit Plans | Phishing Blocked (Link Firewall) | Verified Protocol Domain |
 | :---: | :---: | :---: |
 | ![Exit Plans](docs/screenshots/26_exit_plans.png) | ![Link Firewall](docs/screenshots/16_link_firewall.png) | ![Verified Link](docs/screenshots/24_link_firewall_safe.png) |
 
-| 6-Digit PIN & `FLAG_SECURE` | Categorized Settings | Android Home Widget |
-| :---: | :---: | :---: |
-| ![Security PIN](docs/screenshots/17_security_pin.png) | ![Settings](docs/screenshots/19_settings_quick_scan.png) | ![Home Widget](docs/screenshots/18_home_widget.png) |
+| 6-Digit PIN & `FLAG_SECURE` | Categorized Settings |
+| :---: | :---: |
+| ![Security PIN](docs/screenshots/17_security_pin.png) | ![Settings](docs/screenshots/19_settings_quick_scan.png) |
+
+| Widget Setup (`Watched Tokens`) | Pinned Android Home Screen Widget |
+| :---: | :---: |
+| ![Widget Config](docs/screenshots/30_widget_config.png) | ![Pinned Home Widget](docs/screenshots/18_home_widget.png) |
 
 ---
 
